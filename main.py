@@ -351,14 +351,14 @@ async def startup_event():
     async def run_ai_trade_engine():
         while True:
             try:
-                # Otonom avcı, makro risk ve YZ sentezlerini çalıştırır
-                await asyncio.to_thread(live_trade_manager.get_live_prices, fetch_new=True)
+                # auto_runner tarafından zaten güncellenen fiyatları önbellekten kullan (Sıfır çift istek)
+                await asyncio.to_thread(live_trade_manager.get_live_prices, fetch_new=False)
                 
-                # YENİ: Askıda kalan, dolmayan emirlerin tespiti ve İptal/Vazgeçilmesi
+                # Askıda kalan, dolmayan emirlerin tespiti ve İptal/Vazgeçilmesi
                 await asyncio.to_thread(live_trade_manager.check_and_cancel_stale_orders)
             except Exception as e:
                 logger.error(f"[AI Trade Engine Loop] Hata: {e}")
-            await asyncio.sleep(4) # Hızlandırıldı: Dashboard'un canlı akması için 4 saniyeye düşürüldü
+            await asyncio.sleep(10) # 10 saniyeye dengelendi
 
     asyncio.create_task(run_ai_trade_engine())
     
@@ -665,6 +665,7 @@ app.include_router(market_router, prefix="/api/market")
 app.include_router(position_router, prefix="/api/positions")
 app.include_router(engine_router, prefix="/api")
 app.include_router(memory_router, prefix="/api/experience-memory")
+app.include_router(memory_router, prefix="/api/memory")
 app.include_router(intelligence_router, prefix="/api/llm-intelligence")
 app.include_router(indicators_router, prefix="/api/indicators")
 app.include_router(profit_advisor_router, prefix="/api/profit-advisor")
@@ -674,4 +675,4 @@ app.include_router(ai_chat_router)
 app.include_router(copilot_router)
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

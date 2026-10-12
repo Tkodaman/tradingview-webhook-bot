@@ -15,7 +15,7 @@ from services.market_feed.live_stream import live_trade_manager
 
 class AlpacaTradeStream:
     def __init__(self):
-        if settings.trading_mode == "PAPER":
+        if settings.trading_mode == "PAPER" or (settings.alpaca_api_key and settings.alpaca_api_key.startswith("PK")):
             self.ws_url = "wss://paper-api.alpaca.markets/stream"
         else:
             self.ws_url = "wss://api.alpaca.markets/stream"
@@ -63,9 +63,11 @@ class AlpacaTradeStream:
                     if is_authorized:
                         logger.info("[ALPACA WS] Yetkilendirme başarılı.")
                     else:
-                        logger.error(f"[ALPACA WS] Yetkilendirme hatası: {auth_data}")
+                        retry_count += 1
+                        backoff = min(2 ** retry_count, 60)
+                        logger.error(f"[ALPACA WS] Yetkilendirme hatası: {auth_data} (Soğuma: {backoff}s)")
                         self.is_connected = False
-                        await asyncio.sleep(10)
+                        await asyncio.sleep(backoff)
                         continue
                         
                     sub_payload = {

@@ -538,6 +538,136 @@ class LiveTradeManager:
             self.is_macro_standby = macro_eval.get("is_standby_required", False)
             self.macro_standby_reason = macro_eval.get("message", "")
 
+        # 1. SHADOW POSITIONS EVALUATION (O(K) Hızlı Tek Geçiş - Sıfır Darboğaz)
+        if fetch_new and self.shadow_positions:
+            closed_any = False
+            for pid, pos in list(self.shadow_positions.items()):
+                if "CLOSED" in pos.status:
+                    continue
+                m_data = self.market_prices.get(pos.symbol)
+                if not m_data:
+                    continue
+                curr = float(m_data.get("price", pos.current_price) or pos.current_price)
+                if curr <= 0:
+                    continue
+                pos.current_price = curr
+                pnl_pct = round(((curr - pos.entry_price) / pos.entry_price) * 100.0, 2)
+                pos.unrealized_pnl = round((curr - pos.entry_price) * pos.quantity, 2)
+                pos.unrealized_pnl_pct = pnl_pct
+                
+                # Süre Hesaplama (Zaman Stopu Denetimi)
+                try:
+                    if getattr(pos, 'opened_at', None):
+                        if 'UTC' in pos.opened_at:
+                            opened_dt = datetime.strptime(pos.opened_at.replace(' UTC', ''), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                        else:
+                            opened_dt = datetime.fromisoformat(pos.opened_at)
+                        duration = int((datetime.now(timezone.utc) - opened_dt).total_seconds() / 60)
+                    else:
+                        duration = 0
+                except Exception:
+                    duration = 0
+
+                is_closed = False
+                is_success = False
+                exit_reason = "UNKNOWN"
+
+                if pos.side == "BUY":
+                    if curr >= pos.target_profit_price:
+                        if not getattr(pos, 'partial_profit_taken', False):
+                            pos.partial_profit_taken = True
+                            pos.stop_loss_price = round(pos.entry_price * 1.002, 8)
+                            pos.target_profit_price = round(pos.entry_price * 1.50, 8)
+                            logger.info(f"🚀 [SHADOW MOONBAG] {pos.symbol} %4+ hedefine ulaştı! %50 kâr kilitlendi, SL Giriş Fiyatına (Breakeven: ${pos.stop_loss_price}) çekildi, kalan %50 trende bırakıldı.")
+                            continue
+                        else:
+                            is_closed = True
+                            is_success = True
+                            exit_reason = "TAKE_PROFIT_RUNNER"
+                    elif curr <= pos.stop_loss_price:
+                        try:
+                            from services.risk_engine.dynamic_sl_tp import wick_shield
+                            should_exit, reason, _ = wick_shield.evaluate_sl_breach(
+                                pos.id, pos.symbol, curr, pos.stop_loss_price, is_crypto=(pos.market == "CRYPTO")
+                            )
+                            if should_exit:
+                                is_closed = True
+                                is_success = (curr >= pos.entry_price)
+                                exit_reason = "STOP_LOSS_TRIGGERED"
+                        except Exception:
+                            is_closed = True
+                            is_success = (curr >= pos.entry_price)
+                            exit_reason = "STOP_LOSS_TRIGGERED"
+                    else:
+                        try:
+                            from services.risk_engine.dynamic_sl_tp import wick_shield
+                            wick_shield.reset_breach(pos.id, pos.symbol)
+                        except Exception:
+                            pass
+                else: # SELL
+                    if curr <= pos.target_profit_price:
+                        is_closed = True
+                        is_success = True
+                        exit_reason = "TAKE_PROFIT_SELL"
+                    elif curr >= pos.stop_loss_price:
+                        try:
+                            from services.risk_engine.dynamic_sl_tp import wick_shield
+                            should_exit, reason, _ = wick_shield.evaluate_sl_breach(
+                                pos.id, pos.symbol, curr, pos.stop_loss_price, is_crypto=(pos.market == "CRYPTO")
+                            )
+                            if should_exit:
+                                is_closed = True
+                                is_success = (curr <= pos.entry_price)
+                                exit_reason = "STOP_LOSS_SELL"
+                        except Exception:
+                            is_closed = True
+                            is_success = (curr <= pos.entry_price)
+                            exit_reason = "STOP_LOSS_SELL"
+                    else:
+                        try:
+                            from services.risk_engine.dynamic_sl_tp import wick_shield
+                            wick_shield.reset_breach(pos.id, pos.symbol)
+                        except Exception:
+                            pass
+
+                # ⏳ STALE / TIME-BASED STOP (Zaman Aşımı & Fırsat Maliyeti Kalkanı)
+                if not is_closed and duration > 0:
+                    if duration >= 4320 or (duration >= 2880 and abs(pnl_pct) < 1.5):
+                        is_closed = True
+                        is_success = (pnl_pct > 0)
+                        exit_reason = "TIME_EXPIRY_STALE"
+                    
+                if is_closed:
+                    pos.status = "SHADOW_CLOSED"
+                    try:
+                        from services.engine.shadow_archive_engine import shadow_archive_engine
+                        shadow_archive_engine.record_shadow_closed(
+                            pos=pos, exit_price=curr, exit_reason=exit_reason,
+                            is_success=is_success, duration_mins=duration
+                        )
+                    except Exception as se:
+                        logger.error(f"[SHADOW ARCHIVE RECORD ERROR] {se}")
+
+                    try:
+                        from services.engine.trade_journal_learning import trade_journal_engine
+                        trade_journal_engine.evaluate_shadow_trade_autopsy(
+                            symbol=pos.symbol, side=pos.side, entry_price=pos.entry_price,
+                            exit_price=curr, pnl_pct=pnl_pct, duration_mins=duration, success=is_success
+                        )
+                    except Exception as e:
+                        logger.error(f"[SHADOW EVAL ERROR] {e}")
+
+                    del self.shadow_positions[pid]
+                    closed_any = True
+
+            if closed_any:
+                try:
+                    from services.engine.shadow_archive_engine import shadow_archive_engine
+                    shadow_archive_engine.save_active_positions(self.shadow_positions)
+                except Exception:
+                    pass
+
+        # 2. DICT TRANSFORMATION
         updated_data = {}
         for sym, data in self.market_prices.items():
             is_open, _, _ = market_hours_validator.is_market_open(sym)
@@ -548,78 +678,6 @@ class LiveTradeManager:
             high = data["high"]
             low = data["low"]
             market_type = data["market"]
-
-            if fetch_new:
-                # --- SHADOW POSITION CHECK ---
-                for pid, pos in list(self.shadow_positions.items()):
-                    if "SHADOW_OPEN" not in pos.status:
-                        continue
-                    if pos.symbol == sym:
-                        curr = price
-                        pos.current_price = curr
-                        pnl_pct = round(((curr - pos.entry_price) / pos.entry_price) * 100.0, 2)
-                        
-                        is_closed = False
-                        is_success = False
-                        if pos.side == "BUY":
-                            if curr >= pos.target_profit_price:
-                                is_closed = True
-                                is_success = True
-                            elif curr <= pos.stop_loss_price:
-                                try:
-                                    from services.risk_engine.dynamic_sl_tp import wick_shield
-                                    should_exit, reason, _ = wick_shield.evaluate_sl_breach(
-                                        pos.id, pos.symbol, curr, pos.stop_loss_price, is_crypto=(pos.market == "CRYPTO")
-                                    )
-                                    if should_exit:
-                                        is_closed = True
-                                        is_success = False
-                                except Exception:
-                                    is_closed = True
-                                    is_success = False
-                            else:
-                                try:
-                                    from services.risk_engine.dynamic_sl_tp import wick_shield
-                                    wick_shield.reset_breach(pos.id, pos.symbol)
-                                except Exception:
-                                    pass
-                        else: # SELL
-                            if curr <= pos.target_profit_price:
-                                is_closed = True
-                                is_success = True
-                            elif curr >= pos.stop_loss_price:
-                                try:
-                                    from services.risk_engine.dynamic_sl_tp import wick_shield
-                                    should_exit, reason, _ = wick_shield.evaluate_sl_breach(
-                                        pos.id, pos.symbol, curr, pos.stop_loss_price, is_crypto=(pos.market == "CRYPTO")
-                                    )
-                                    if should_exit:
-                                        is_closed = True
-                                        is_success = False
-                                except Exception:
-                                    is_closed = True
-                                    is_success = False
-                            else:
-                                try:
-                                    from services.risk_engine.dynamic_sl_tp import wick_shield
-                                    wick_shield.reset_breach(pos.id, pos.symbol)
-                                except Exception:
-                                    pass
-                            
-                        if is_closed:
-                            pos.status = "SHADOW_CLOSED"
-                            try:
-                                from services.engine.trade_journal_learning import trade_journal_engine
-                                opened_dt = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M UTC")
-                                duration = int((datetime.now(timezone.utc).replace(tzinfo=None) - opened_dt).total_seconds() / 60)
-                                trade_journal_engine.evaluate_shadow_trade_autopsy(
-                                    symbol=pos.symbol, side=pos.side, entry_price=pos.entry_price,
-                                    exit_price=curr, pnl_pct=pnl_pct, duration_mins=duration, success=is_success
-                                )
-                            except Exception as e:
-                                logger.error(f"[SHADOW EVAL ERROR] {e}")
-                            del self.shadow_positions[pid]
-                # -----------------------------
 
             updated_data[sym] = {
                 "symbol": sym,
@@ -644,6 +702,16 @@ class LiveTradeManager:
             if self.auto_trade_enabled:
                 self._autonomous_opportunity_hunter()
 
+            # 🏛️ DARWIN GLADYATÖR ARENASI: Saat Başı Top-4 Snapshot & Geçmiş Denetim
+            try:
+                from services.engine.darwin_tournament_engine import darwin_tournament_engine
+                darwin_tournament_engine.take_hourly_snapshot(updated_data)
+                darwin_tournament_engine.evaluate_pending_rounds(updated_data)
+            except Exception as e:
+                pass
+
+        self.market_ticks = updated_data
+
         return {
             "timestamp": datetime.now(TRT).strftime("%Y-%m-%d %H:%M:%S UTC+3"),
             "account_balance": self.total_account_equity,
@@ -666,10 +734,38 @@ class LiveTradeManager:
         if not is_open:
             logger.info(f"🛑 [SHADOW REJECTED] {symbol} piyasası kapalı. Çöp otonom veri birikimini önlemek için işlem reddedildi.")
             return None
+
+        # 🧬 DARWİNİZM DERSİ 1: 24 SAAT TOKSİK KARANTİNA KONTROLÜ (Gölge Arena Gerçek Protokol İkizidir!)
+        try:
+            from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
+            is_paused, p_reason = consecutive_loss_breaker.is_trading_paused(symbol)
+            if is_paused:
+                logger.warning(f"🛡️ [SHADOW BLOCKED] {symbol} 24 saatlik karantinada! ({p_reason}). Gölge işlem açılmadı.")
+                return None
+        except Exception:
+            pass
+
+        # 🎯 DİJİTAL İKİZ KASA DİSİPLİNİ: Gerçek Canlı Kotası (Kripto Max 6, Hisse Max 12)
+        shadow_open_in_market = sum(1 for p in self.shadow_positions.values() if p.market == market and "SHADOW_OPEN" in p.status)
+        shadow_max_allowed = 6 if market == "CRYPTO" else 12
+        if shadow_open_in_market >= shadow_max_allowed:
+            logger.info(f"🚧 [SHADOW KOTA DOLU] {symbol} Gölge Arena {market} kotası dolu ({shadow_open_in_market}/{shadow_max_allowed}). Gerçek kasa disiplini korundu.")
+            return None
+
+        # Zaten açık olan bir gölge pozisyon varsa tekrar açma (Mükerrerlik engeli)
+        for existing_p in self.shadow_positions.values():
+            if existing_p.symbol.upper() == symbol.upper() and "SHADOW_OPEN" in existing_p.status:
+                logger.info(f"ℹ️ [SHADOW SKIPPED] {symbol} zaten gölge arenada açık.")
+                return None
             
         pos_id = f"SHADOW-{symbol}-{int(time.time())}"
         target_profit_price = round(entry_price_override * (1 + (tp_pct / 100)), 8)
         stop_loss_price = round(entry_price_override * (1 - (sl_pct / 100)), 8)
+
+        # Gerçek kasa simülasyonu: 100$ tahsisat ve net lot miktarı
+        simulated_capital = 100.0
+        qty = round(simulated_capital / entry_price_override, 6) if entry_price_override > 0 else 1.0
+        nominal_val = round(qty * entry_price_override, 2) if entry_price_override > 0 else simulated_capital
 
         pos = ActivePosition(
             id=pos_id,
@@ -678,17 +774,22 @@ class LiveTradeManager:
             side=side,
             entry_price=entry_price_override,
             current_price=entry_price_override,
-            quantity=0,
-            nominal_value=0,
+            quantity=qty,
+            nominal_value=nominal_val,
             target_profit_price=target_profit_price,
             stop_loss_price=stop_loss_price,
-            break_even_trigger_price=0,
+            break_even_trigger_price=round(entry_price_override * 1.025, 8),
             opened_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             status=f"SHADOW_OPEN ({reason})",
             is_paper=True
         )
         self.shadow_positions[pos_id] = pos
-        logger.info(f"[SHADOW TRADE] {symbol} sanal olarak işleme alındı. Neden: {reason}")
+        try:
+            from services.engine.shadow_archive_engine import shadow_archive_engine
+            shadow_archive_engine.save_active_positions(self.shadow_positions)
+        except Exception:
+            pass
+        logger.info(f"🧬 [SHADOW DIGITAL TWIN] {symbol} elit sinyal gerçek kasa disipliniyle (100$ tahsis) gölgede açıldı. Neden: {reason}")
         return pos
 
     def open_position(self, symbol: str, capital: Optional[float] = None, side: str = "BUY", tp_pct: float = 3.0, sl_pct: float = 1.5, entry_price_override: Optional[float] = None, atr_value: float = 0.0, use_chandelier_exit: bool = True, qty_override: Optional[float] = None, status: str = "OPEN", confidence_score: Optional[float] = None, entry_indicators: Optional[Dict[str, Any]] = None, is_manual: bool = False) -> Optional[ActivePosition]:
@@ -760,6 +861,26 @@ class LiveTradeManager:
             open_count = len(stock_positions)
             allocated = sum(p.nominal_value for p in stock_positions)
             available = 8000.0 - allocated
+
+        # 🛡️ SEKTÖR DİVERSİFİKASYON KORUMASI:
+        # Tek bir sektöre (örn: Yarıiletken/Çip) kümelenip aynı anda çöküş yaşamayı önle!
+        SECTOR_MAP = {
+            "AMD": "SEMICONDUCTOR", "NVDA": "SEMICONDUCTOR", "MRVL": "SEMICONDUCTOR",
+            "SMCI": "SEMICONDUCTOR", "AVGO": "SEMICONDUCTOR", "INTC": "SEMICONDUCTOR", "QCOM": "SEMICONDUCTOR",
+            "STX": "HARDWARE", "WDC": "HARDWARE", "DELL": "HARDWARE", "HPQ": "HARDWARE",
+            "CRWD": "CYBERSECURITY", "PANW": "CYBERSECURITY", "FTNT": "CYBERSECURITY", "ZS": "CYBERSECURITY",
+            "AAPL": "TECH_CONSUMER", "MSFT": "TECH_SOFTWARE", "GOOGL": "TECH_INTERNET", "META": "TECH_SOCIAL",
+            "AMZN": "TECH_ECOMMERCE", "TSLA": "AUTO_EV", "COST": "RETAIL", "PEP": "CONSUMER_DEFENSIVE"
+        }
+        sym_sector = SECTOR_MAP.get(sym, "OTHER")
+        if sym_sector != "OTHER" and market != "CRYPTO" and not is_manual:
+            same_sector_count = sum(
+                1 for p in self.positions.values()
+                if p.status in ["OPEN", "PENDING_BROKER"] and SECTOR_MAP.get(p.symbol, "OTHER") == sym_sector
+            )
+            if same_sector_count >= 2:
+                logger.warning(f"🛡️ [SEKTÖR KORUMASI] {sym} ({sym_sector}) sektöründen zaten {same_sector_count} açık pozisyon var (Maks 2). Aşırı korelasyon riskini önlemek için işlem reddedildi.")
+                return None
         
         if (open_count >= max_pos or available < 10.0 or capital > available) and not is_manual:
             msg = f"[{sym}] Bütçe veya Pozisyon Limiti dolu! İstenen: ${capital:.1f}, Serbest Nakit: ${available:.1f}. Emir reddedildi."
@@ -1270,108 +1391,16 @@ class LiveTradeManager:
         self.sync_with_db()
         
         # === MAKSİMUM GÜNLÜK ZARAR (DAILY DRAWDOWN) KİLL-SWITCH ===
-        today = datetime.now(TRT).strftime("%Y-%m-%d")
+        # Otonom bot tam kapasite çalışır. Pozisyonların SL, TP, Trailing Stop ve Zaman Aşımı
+        # değerlendirmeleri kesintisiz devam eder.
         
-        from core.config import settings
-        
-        # KOMUTAN EMRİ (ACİL): Kill-Switch TAMAMEN KALDIRILDI. Otonom bot tam kapasite, kesintisiz çalışacak.
-        return
-        
-        # KOMUTAN EMRİ: PAPER (Sanal) modda Kill-Switch ASLA devreye girmeyecek.
-        if settings.trading_mode == "PAPER":
-            return
-            
-        daily_net_pnl = self.daily_stats.get(today, {}).get("net_pnl", 0.0)
-        max_loss_limit = -1.0 * (settings.crypto_paper_budget * 0.05)  # %5 Kasadan Erime
-        
-        # --- YENİ: DİNAMİK ŞALTER (Regime-based Cooldown) BYPASS LİMİT ESNEMESİ ---
-        if getattr(self, "kill_switch_bypassed_date", "") == today:
-            max_loss_limit = -1.0 * (settings.crypto_paper_budget * 0.10)  # V-Shape onayı aldıysak %10'a esnet
-        
-        # Anlık (unrealized) kripto zararını hesapla
-        unrealized_crypto_pnl = 0.0
-        for p in self.positions.values():
-            if p.status == "OPEN" and p.market == "CRYPTO":
-                curr_price = self.market_prices.get(p.symbol, {}).get("price", p.current_price)
-                if curr_price > 0:
-                    if p.side == "BUY":
-                        unrealized_crypto_pnl += (curr_price - p.entry_price) * p.quantity
-                    else:
-                        unrealized_crypto_pnl += (p.entry_price - curr_price) * p.quantity
-                        
-        if (daily_net_pnl + unrealized_crypto_pnl) <= max_loss_limit:
-            if not getattr(self, "kill_switch_triggered_today", False) or getattr(self, "kill_switch_date", "") != today:
-                logger.error(f"🚨 [KILL-SWITCH TETİKLENDİ] Günlük zarar limiti aşıldı! Net PnL: {daily_net_pnl:.2f} + Unrealized: {unrealized_crypto_pnl:.2f} <= {max_loss_limit:.2f}. Kripto işlemleri kapatılıyor.")
-                try:
-                    from services.risk_engine.reversal_engine import reversal_engine
-                    reversal_engine.wake_up_call(True)
-                except Exception as e:
-                    logger.error(f"Reversal Engine wake_up hatası: {e}")
-                from services.engine.bot_thought_stream import bot_thought_stream
-                bot_thought_stream.add("🚨 KILL-SWITCH", "SİSTEM", f"Günlük %5 erime sınırına ulaşıldı (Zarar: ${(daily_net_pnl + unrealized_crypto_pnl):.2f}). Tüm açık kripto işlemleri acil durduruluyor ve bugün için yeni işlem kilitlendi.", "ERROR")
-                self.kill_switch_triggered_today = True
-                self.kill_switch_date = today
-                self.is_macro_standby = True
-                self.macro_standby_reason = "Günlük maksimum zarar (Drawdown) Kill-Switch devrede. Bugün işlem yok."
-                
-                # Tüm kriptoları kapat (SADECE GERÇEK İŞLEMLERİ)
-                # Komutan Emri: Paper (Sanal) işlemler sonuna kadar gözlemlemek için bypass edilir.
-                from core.config import settings
-                for pid, p in list(self.positions.items()):
-                    if p.status == "OPEN" and p.market == "CRYPTO":
-                        if getattr(p, "is_paper", False) or settings.trading_mode == "PAPER":
-                            logger.info(f"🛡️ [GÖLGE/PAPER BYPASS] {p.symbol} işlemi Kill-Switch'ten muaf tutuldu (Paper Mod).")
-                            continue
-                        self.close_position(pid, "CLOSED_KILL_SWITCH")
-                        
-            # --- YENİ: DİP AVCISI TARAMASI (Sadece Kill-Switch Aktifken Çalışır) ---
-            try:
-                from services.risk_engine.reversal_engine import reversal_engine
-                if getattr(self, "kill_switch_triggered_today", False) and getattr(self, "kill_switch_date", "") == today:
-                    reversal_engine.scan_and_execute(self.market_prices, settings.crypto_paper_budget)
-            except Exception as e:
-                logger.error(f"Reversal Engine tarama hatası: {e}")
-                
-            # --- YENİ: DİNAMİK ŞALTER (Regime-Based Cooldown) ---
-            # BTCUSDT verisine bakarak piyasanın kan banyosundan çıkıp çıkmadığını anla
-            btc_data = self.market_prices.get("BTCUSDT", {})
-            if btc_data:
-                btc_rsi = float(btc_data.get("rsi", 0.0))
-                btc_cmf = float(btc_data.get("cmf", 0.0))
-                btc_macd = float(btc_data.get("macd", 0.0))
-                
-                # Eğer BTC V-Shape Recovery yapıyorsa (RSI > 52, Kurumsal Para (CMF) giriyor, MACD yeşil)
-                if btc_rsi > 52.0 and btc_cmf > 0.05 and btc_macd > 0.0:
-                    logger.info("🟢 [DİNAMİK ŞALTER] BTC V-Shape Recovery! Piyasa toparlandı. Kill-Switch İPTAL.")
-                    from services.engine.bot_thought_stream import bot_thought_stream
-                    bot_thought_stream.add("🟢 ŞALTER İPTALİ", "SİSTEM", "Bitcoin toparlanma gösterdi (RSI>52, CMF Pozitif). Kan banyosu bitti. Dinamik Şalter tetiklendi, sistem tekrar ava çıkıyor.", "INFO")
-                    
-                    self.kill_switch_triggered_today = False
-                    self.kill_switch_bypassed_date = today # Bugün için limiti %10'a esnet
-                    self.is_macro_standby = False
-                    self.macro_standby_reason = ""
-                    
-                    try:
-                        from services.risk_engine.reversal_engine import reversal_engine
-                        reversal_engine.wake_up_call(False) # Dip Avcısını tekrar uyut
-                    except:
-                        pass
-                    
-                    return # Bu frame'i atla, bir sonraki döngüde normal çalışsın
-                    
-            return # Zaten kill-switch var, değerlendirme yapma
-
-        # Kill Switch aktif değilse Dip Avcısını uykuda tut
-        try:
-            from services.risk_engine.reversal_engine import reversal_engine
-            if reversal_engine.is_active:
-                reversal_engine.wake_up_call(False)
-        except:
-            pass
-
         for pos_id, pos in list(self.positions.items()):
             if pos.status != "OPEN":
                 continue
+
+            # DOKTRİN REFORMU: 6 saat gibi rastgele süre kısıtlarıyla kârdaki veya sağlıklı pozisyonları
+            # alakasız şekilde kapatma (CLOSED_MAX_6H_TIMEOUT) iptal edildi.
+            # Pozisyon hedefine (TP) veya izleyen stopuna (Trailing Stop) sadık kalır.
 
             # Hayalet Senkronizasyon (Ghost Position Loop) Koruması:
             # Piyasa kapalıyken yerel Stop Loss / Take Profit değerlendirmesi yapma.
@@ -1448,36 +1477,11 @@ class LiveTradeManager:
                 except Exception as e:
                     pass
 
-                # === HACİM BAZLI ÇIKIŞLAR (EXHAUSTION & PANIC STOP) ===
-                if pos.market == "CRYPTO":
-                    if pct > 1.5 or pct < -0.8:
-                        try:
-                            from services.broker.market_data_fetcher import data_fetcher
-                            df_vol = data_fetcher.get_ohlcv(search_sym, "CRYPTO", "5m", 30)
-                            if df_vol is not None and not df_vol.empty and len(df_vol) >= 20:
-                                df_vol['Volume_SMA20'] = df_vol['Volume'].rolling(20).mean()
-                                vol_sma = df_vol['Volume_SMA20'].iloc[-1]
-                                current_vol = df_vol['Volume'].iloc[-1]
-                                if pd.notna(vol_sma) and vol_sma > 0:
-                                    # 1. Hacim Tükenmesi (Sadece Kârdayken)
-                                    if pct > 1.5 and current_vol < (vol_sma * 0.35):
-                                        if is_open:
-                                            logger.warning(f"📉 [VOLUME EXHAUSTION] {pos.symbol} alıcılar tükendi (Vol: {current_vol:.1f}/Ort: {vol_sma:.1f}). Kâr: %{pct:.2f}. Çıkılıyor.")
-                                            from services.engine.bot_thought_stream import bot_thought_stream
-                                            bot_thought_stream.add("💸 HACİM KURUMASI", pos.symbol, f"Alıcılar tükendi, fiyat yakında çökebilir. %{pct:.2f} kâr cepte.", "WARNING")
-                                            self.close_position(pos_id, "CLOSED_VOLUME_EXHAUSTION")
-                                            continue
-                                            
-                                    # 2. Erken Panik Stop (Balina Boşaltımı) (Sadece Zarardayken)
-                                    elif pct < -0.8 and current_vol > (vol_sma * 3.0):
-                                        if is_open:
-                                            logger.error(f"🚨 [EARLY PANIC STOP] {pos.symbol} devasa hacimli düşüş! (Vol: {current_vol:.1f}/Ort: {vol_sma:.1f}). Zarar: %{pct:.2f}. Stop beklenmeden kaçılıyor!")
-                                            from services.engine.bot_thought_stream import bot_thought_stream
-                                            bot_thought_stream.add("🚨 PANİK SATIŞI", pos.symbol, f"Balina tahtayı yıkıyor! Normal stop'u beklemeden %{pct:.2f} zararla fişi çektim.", "ERROR")
-                                            self.close_position(pos_id, "CLOSED_EARLY_PANIC_STOP")
-                                            continue
-                        except Exception as e:
-                            logger.error(f"[VOLUME EXIT ERROR] {e}")
+                # DOKTRİN REFORMU: 5 dakikalık gürültülü barlarda erken panik satışı (CLOSED_EARLY_PANIC_STOP)
+                # veya sağlıklı dinlenmelerde hacim kuruması (CLOSED_VOLUME_EXHAUSTION) yüzünden
+                # alakasız satış yapılması KESİNLİKLE YASAKLANDI.
+                # Balinaların %5.68 iğne attığı piyasada -%0.8'de panik satışı yapmak balinanın kucağına mal bırakmaktır.
+                # Kârı Dinamik Trailing Stop korur, riski Yapısal Stop-Loss (pos.stop_loss_price) keser.
 
                 # AKILLI ÇIKIŞ (Erken Kâr Alma)
                 # Eğer pozisyon %1.5'tan fazla kârdaysa ve momentum zayıflıyorsa (RSI aşırı şişmiş vs. veya hacim düştüyse)
@@ -1543,21 +1547,21 @@ class LiveTradeManager:
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
-                # 2. TP KONTROLÜ VE MOONBAG STRATEJİSİ (Parçalı Kâr)
+                # 2. TP KONTROLÜ VE MOONBAG STRATEJİSİ (Parçalı Kâr: %4 Hedefinde %50 Kâr Cebe, Kalan Breakeven ile Uzaya)
                 if curr_price >= pos.target_profit_price:
                     if is_open:
                         if not pos.partial_profit_taken:
-                            logger.info(f"🚀 [MOONBAG] {pos.symbol} Ana hedefe (TP: ${pos.target_profit_price}) ulaştı! %60 Kâr cebe atılıyor (Golden Lock), kalanı trendin sonuna kadar iz sürücüye bırakılıyor.")
-                            self._take_partial_profit(pos_id, ratio=0.60)
-                            # Kalanı uzaya bırak (Sanal TP'yi çok uzağa taşı ki sadece iz sürücü stop çıkarsın)
-                            pos.target_profit_price = round(pos.entry_price * 1.60, 8) # %60 daha yukarı
+                            logger.info(f"🚀 [MOONBAG / KÂR KİLİDİ] {pos.symbol} Ana hedefe (TP: ${pos.target_profit_price}) ulaştı! %50 Kâr cebe atılıyor (Golden Lock), kalan %50 Giriş Fiyatına (Breakeven) kilitlenip trendin sonuna kadar koşmaya bırakılıyor.")
+                            self._take_partial_profit(pos_id, ratio=0.50)
+                            # Kalan %50'yi uzaya bırak (Sanal TP'yi çok uzağa taşı ki sadece iz sürücü stop çıkarsın)
+                            pos.target_profit_price = round(pos.entry_price * 1.50, 8) # %50 daha yukarı
                             continue
                         else:
                             # Zaten partial aldıysa ve "uzay" TP'sine de çarptıysa komple kapat
                             self.close_position(pos_id, "CLOSED_TP")
                             continue
 
-                # 3. SL / Trailing Stop Kontrolü (İĞNE TUZAĞI KESİCİSİ - ZAMAN TEYİDİ)
+                # 3. SL / Trailing Stop Kontrolü (İĞNE TUZAĞI KESİCİSİ - 5 DAKİKA ZAMAN TEYİDİ)
                 if curr_price <= pos.stop_loss_price:
                     if is_open:
                         # Eğer Trailing stop aktifse anında kes (Kâr kilidi patlamış demektir, acıma yok!)
@@ -1583,12 +1587,12 @@ class LiveTradeManager:
                         # İğne Filtresi: İlk sarktığında süreci başlat
                         if sl_hit_marker == 0:
                             pos.sl_hit_timestamp = now_ts
-                            logger.info(f"⏳ [WICK-SHIELD] {pos.symbol} SL bölgesine iğne attı. 3 Dakikalık mum kapanış teyidi (180 sn) bekleniyor...")
+                            logger.info(f"⏳ [WICK-SHIELD] {pos.symbol} SL bölgesine iğne attı. 5 Dakikalık mum kapanış teyidi (300 sn) bekleniyor...")
                             continue
                             
-                        # Zaman Kuralı: 3 dk (180 saniye) boyunca SL altında kalırsa mum gövdesiyle kırılmıştır, kes.
-                        if (now_ts - sl_hit_marker) > 180:
-                            logger.warning(f"🛑 [WICK-SHIELD CONFIRMED] {pos.symbol} 3 dakika boyunca SL altında kaldı (Mum Kapanış Teyidi Alındı). Kestirip atılıyor.")
+                        # Zaman Kuralı: 5 dk (300 saniye) boyunca SL altında kalırsa mum gövdesiyle kırılmıştır, kes.
+                        if (now_ts - sl_hit_marker) > 300:
+                            logger.warning(f"🛑 [WICK-SHIELD CONFIRMED] {pos.symbol} 5 dakika boyunca SL altında kaldı (Mum Kapanış Teyidi Alındı). Kestirip atılıyor.")
                             self.close_position(pos_id, "CLOSED_SL")
                             continue
                 else:

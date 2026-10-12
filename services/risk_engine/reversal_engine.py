@@ -16,7 +16,7 @@ class ReversalEngine:
         self.is_active = False
         
         # Hedef Havuzu (Eski statik liste yerine dinamik property eklendi)
-        self._fallback_symbols = ["BINANCE:FETUSDT", "BINANCE:SUIUSDT", "BINANCE:DOGEUSDT", "BINANCE:SOLUSDT"]
+        self._fallback_symbols = ["BINANCE:FETUSDT", "BINANCE:SUIUSDT", "BINANCE:AVAXUSDT", "BINANCE:SOLUSDT"]
         
         # 2. Dinamik Eşikler
         self.base_entry_rsi = 25.0

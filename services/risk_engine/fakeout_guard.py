@@ -71,11 +71,14 @@ class FakeoutGuard:
             logger.debug(f"[FAKEOUT GUARD HR3] {symbol} {reason}")
             return FakeoutResult(is_fakeout=True, reason=reason, confidence=0.95)
 
-        # HR4: Düşük Volatilite (Chop Zone) Tuzagı (Asya Seansı ve Testere Piyasası Koruması)
-        # atr_pct < 1.0 demek fiyat hic oynamıyor demektir. Burada yuzde 0.8 artıs "kırılım" gibi gosterilir ama
-        # hacim (vol_ratio) 2.0 altında oldugu icin gercek bir para girisi yoktur. Kesinlikle Fakeout'tur!
-        if atr_pct < 1.0 and change_pct > 0.8 and vol_ratio < 2.0:
-            reason = f"[HR4] CHOP ZONE TRAP: ATR={atr_pct:.2f}%<1.0 + Vol={vol_ratio:.2f}<2.0 (Yalancı Kırılım)"
+        # HR4: Düşük Volatilite (Chop Zone) Tuzağı (Asya Seansı ve Testere Piyasası Koruması)
+        is_crypto = ("USDT" in symbol.upper() or symbol.upper().endswith("BTC") or "/" in symbol)
+        min_atr_thresh = 0.80 if is_crypto else 0.15
+        min_vol_thresh = 1.80 if is_crypto else 0.75
+        
+        # Eğer CMF pozitifse veya kurumsal para girişi varsa, testere tuzağı değildir
+        if cmf <= 0.0 and atr_pct < min_atr_thresh and change_pct > 0.8 and vol_ratio < min_vol_thresh:
+            reason = f"[HR4] CHOP ZONE TRAP: ATR={atr_pct:.2f}%<{min_atr_thresh} + Vol={vol_ratio:.2f}<{min_vol_thresh} (Yalancı Kırılım)"
             logger.debug(f"[FAKEOUT GUARD HR4] {symbol} {reason}")
             return FakeoutResult(is_fakeout=True, reason=reason, confidence=0.99)
 

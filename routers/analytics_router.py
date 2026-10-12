@@ -46,7 +46,11 @@ def get_thought_stream():
     """
     Fakeout Guard, Stop-Hunt Evader ve Korelasyon Filtresi'nin canlı "neden bekliyorum/koruyorum" akışı.
     """
-    return {"thoughts": bot_thought_stream.get_recent(60)}
+    return {
+        "thoughts": bot_thought_stream.get_recent(80),
+        "crypto_thoughts": bot_thought_stream.get_crypto_recent(40),
+        "stock_thoughts": bot_thought_stream.get_stock_recent(40),
+    }
 
 @router.get("/ai-opportunities")
 async def get_ai_opportunities():
@@ -139,9 +143,58 @@ def get_shadow_active():
     from services.market_feed.live_stream import live_trade_manager
     active_shadows = []
     for pos in live_trade_manager.shadow_positions.values():
-        if pos.status == "OPEN":
+        if "CLOSED" not in pos.status:
             active_shadows.append(pos.model_dump())
     return {"active_shadows": active_shadows}
+
+
+@router.post("/shadow-flush-stale")
+@router.get("/shadow-flush-stale")
+def flush_stale_shadow_positions(min_hours: float = 24.0, max_pnl_abs: float = 0.5):
+    """
+    Geçmiş Zombi Pozisyonların Toplu Arşivlenmesi (One-Time / On-Demand Flush):
+    24 saatten eski ve %0.5'ten az kımıldamış / testerede donmuş gölge pozisyonları
+    temizler, kalıcı arşive gönderir ve yarışma arenasını tazeler.
+    """
+    from services.market_feed.live_stream import live_trade_manager
+    from services.engine.shadow_archive_engine import shadow_archive_engine
+    from datetime import datetime, timezone
+    
+    now = datetime.now(timezone.utc)
+    flushed = []
+    
+    for pid, pos in list(live_trade_manager.shadow_positions.items()):
+        if "CLOSED" in pos.status:
+            continue
+        opened_str = getattr(pos, 'opened_at', '')
+        try:
+            if 'UTC' in opened_str:
+                opened_dt = datetime.strptime(opened_str.replace(' UTC', ''), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            else:
+                opened_dt = datetime.fromisoformat(opened_str)
+            age_hours = (now - opened_dt).total_seconds() / 3600.0
+        except Exception:
+            age_hours = 999.0
+            
+        pnl = float(pos.unrealized_pnl_pct or 0.0)
+        if age_hours >= min_hours and abs(pnl) <= max_pnl_abs:
+            pos.status = "SHADOW_CLOSED"
+            shadow_archive_engine.record_shadow_closed(
+                pos=pos, exit_price=pos.current_price, exit_reason="ONE_TIME_STALE_FLUSH",
+                is_success=(pnl >= 0), duration_mins=int(age_hours * 60)
+            )
+            del live_trade_manager.shadow_positions[pid]
+            flushed.append({"symbol": pos.symbol, "age_hours": round(age_hours, 1), "pnl_pct": pnl})
+            
+    if flushed:
+        shadow_archive_engine.save_active_positions(live_trade_manager.shadow_positions)
+        
+    return {
+        "status": "SUCCESS",
+        "flushed_count": len(flushed),
+        "remaining_active": len(live_trade_manager.shadow_positions),
+        "flushed_positions": flushed
+    }
 
 
 @router.get("/darwin-stance")
@@ -162,5 +215,68 @@ def trigger_darwin_evolution_now():
     from services.engine.darwin_evolution_engine import darwin_evolution_engine
     darwin_evolution_engine.execute_darwinian_synthesis(reason="KULLANICI MANUEL SENTEZ TALEBİ")
     return darwin_evolution_engine.get_evolution_summary()
+
+
+@router.get("/darwin-podium-audit")
+def get_darwin_podium_audit():
+    """
+    İlk 4 Yarış Adayı (Podium) Birikim, Canlı Doğrulama ve Geri Çekilme Analitik Raporu.
+    Kullanıcı Direktifi: 'ilk 4 varlık kutucugunu biriktirerek dogrumu başarılı analiz etmişmiyim
+    yarıştırmışmıyım darwinz yarıştırarak oluşan geçmiş bilgilerde esneterek yapılandırmalıyız'
+    """
+    from services.engine.darwin_podium_tracker import darwin_podium_tracker
+    return darwin_podium_tracker.get_podium_analytics()
+
+
+@router.get("/whale-wick-radar")
+def get_whale_wick_radar():
+    """
+    Balina Panik İğnesi & Likidasyon Avı Radarı (Canlı İğne Mesafeleri ve Çöküş Anatomisi).
+    Kullanıcı Direktifi: 'çöküş panik esnasında balinalar ne kadar iğne atıyor seviyelerini ve mesafelerini davranışları ölçmek için harika fırsat!'
+    """
+    from services.engine.whale_wick_detector import whale_wick_detector
+    from services.data_ingestion.tradingview_live_client import tradingview_live_client
+    
+    live_data = tradingview_live_client.fetch_live_market_data()
+    return whale_wick_detector.analyze_universe_wicks(live_data)
+
+
+@router.get("/regime-council")
+def get_regime_council():
+    """
+    Tier-2: 5 Ajanlı Otonom Rejim ve Senaryo Konseyi (Karar ve Eylem Planı Raporu).
+    Kullanıcı Direktifi: 'tüm rejimleri kokla, sahaya ajanlar sal, konsey masaya yatırsın...'
+    """
+    from services.engine.autonomous_council import autonomous_council
+    from services.engine.whale_wick_detector import whale_wick_detector
+    from services.data_ingestion.tradingview_live_client import tradingview_live_client
+    
+    live_data = tradingview_live_client.fetch_live_market_data()
+    wick_stats = whale_wick_detector.analyze_universe_wicks(live_data)
+    return autonomous_council.convene_regime_council(market_data=live_data, wick_stats=wick_stats)
+
+
+@router.get("/shadow-archive")
+def get_shadow_archive():
+    """
+    Gölge Arena Kalıcı İşlem Arşivi, Rejim Koşulları ve Darwinist Performans Defteri.
+    Kullanıcı Direktifi: 'gölge otonom açılan ve kapatılan işlemler geçmişte kayıtlı kalsın...'
+    """
+    from services.engine.shadow_archive_engine import shadow_archive_engine
+    return shadow_archive_engine.get_archive_analytics()
+
+
+@router.get("/darwin-arena")
+def get_darwin_arena():
+    """
+    DARWIN GLADYATÖR ARENASI: Saatlik Top-4 Önerilerin Kendi Kendisiyle Yarışı,
+    Retrospektif PnL/Hedef Başarı Skoru ve Dinamik Sıralama Genetik Evrimi.
+    Kullanıcı Direktifi: 'önerdigin muazzam fırsatları kendi kendinle yarışarak denetleyecek bi saha arena yarat...'
+    """
+    from services.engine.darwin_tournament_engine import darwin_tournament_engine
+    current_ticks = getattr(live_trade_manager, "market_ticks", {})
+    return darwin_tournament_engine.get_arena_telemetry(current_ticks=current_ticks)
+
+
 
 

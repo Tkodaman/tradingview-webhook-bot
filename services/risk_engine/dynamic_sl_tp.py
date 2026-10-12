@@ -6,20 +6,20 @@ from core.config import settings
 
 class WickShield:
     """
-    3 Dakikalık Mum Kapanış / Fitil Koruması (Wick-Shield).
+    5 Dakikalık Mum Kapanış / Fitil Koruması (Wick-Shield).
     Piyasa yapıcıların ve balinaların attığı anlık silkeleme iğnelerine (stop-hunt / fake wick)
     karşı korur. Fiyat stop-loss çizgisini ihlal ettiğinde hemen piyasa emriyle
-    pozisyonu kapatmaz; 3 dakika (180 saniye) boyunca teyit bekler.
+    pozisyonu kapatmaz; 5 dakika (300 saniye) boyunca teyit bekler.
     
-    - Eğer fiyat 3 dakika içinde tekrar SL seviyesinin üstüne toparlarsa (fitil/silkeleme):
+    - Eğer fiyat 5 dakika içinde tekrar SL seviyesinin üstüne toparlarsa (fitil/silkeleme):
       Sayaç sıfırlanır, tuzak başarıyla atlatılmış sayılır.
     - Eğer Nükleer Çöküş (Hard Crash) varsa (SL'nin %3.0 daha altına sert sarkarsa):
       Süre beklenmeden sermayeyi kurtarmak için acil çıkış tetiklenir.
-    - Eğer 3 dakika boyunca SL altında kalmaya devam ederse:
+    - Eğer 5 dakika boyunca SL altında kalmaya devam ederse:
       Mum gövdesiyle kırılım teyit edilmiş sayılır ve stop tetiklenir.
     """
-    def __init__(self, confirmation_window_sec: int = 180):
-        self.confirmation_window_sec = confirmation_window_sec  # 3 dk (180 sn)
+    def __init__(self, confirmation_window_sec: int = 300):
+        self.confirmation_window_sec = confirmation_window_sec  # 5 dk (300 sn)
         self.breach_timestamps = {}  # pos_id -> timestamp
 
     def evaluate_sl_breach(self, pos_id: str, symbol: str, current_price: float, sl_price: float, is_crypto: bool = True) -> tuple:
@@ -40,7 +40,7 @@ class WickShield:
         # İlk ihlal anı
         if pos_id not in self.breach_timestamps:
             self.breach_timestamps[pos_id] = now
-            logger.info(f"🛡️ [WICK-SHIELD AKTİF] {symbol} SL ({sl_price:.4f}) altına sarktı (Fiyat: {current_price:.4f}). 3 Dakikalık Fitil Koruması başladı!")
+            logger.info(f"🛡️ [WICK-SHIELD AKTİF] {symbol} SL ({sl_price:.4f}) altına sarktı (Fiyat: {current_price:.4f}). 5 Dakikalık Fitil Koruması başladı!")
             return False, "İğne Filtresi devrede (Teyit bekleniyor)", self.confirmation_window_sec
 
         elapsed = now - self.breach_timestamps[pos_id]
@@ -48,7 +48,7 @@ class WickShield:
 
         if elapsed >= self.confirmation_window_sec:
             self.breach_timestamps.pop(pos_id, None)
-            return True, f"3 Dakika Mum Kapanış Teyidi Alındı ({int(elapsed)}s)", 0.0
+            return True, f"5 Dakika Mum Kapanış Teyidi Alındı ({int(elapsed)}s)", 0.0
 
         return False, f"İğne Koruması ({int(remaining)}s kaldı)", remaining
 
@@ -58,7 +58,7 @@ class WickShield:
             logger.info(f"💎 [WICK-SHIELD BAŞARILI] {symbol} SL seviyesinin üstüne toparladı! Balina silkelemesi başarıyla atlatıldı.")
 
 
-wick_shield = WickShield(confirmation_window_sec=180)
+wick_shield = WickShield(confirmation_window_sec=300)
 
 
 def calculate_atr_based_tp_sl(
@@ -252,27 +252,45 @@ class DynamicRiskManager:
         else:
             trail_pct = max(base_trail, 0.015) # Ağır varlıksa minimum %1.5
 
-        # --- KULLANICI DİREKTİFİ: PARABOLİK İZ SÜRME VE HACİM SENSÖRÜ ---
+        # --- KULLANICI DİREKTİFİ: PARABOLİK İZ SÜRME VE BALİNA İĞNE KALKANI ---
         profit_pct_hwm = ((history.get("high_water_mark", current_price) - entry_price) / entry_price) * 100.0 if matched_pos.side == "BUY" else ((entry_price - history.get("low_water_mark", current_price)) / entry_price) * 100.0
         
-        if profit_pct_hwm > 6.0:
-            trail_pct = 0.008 # %6 kârın üstünde makası acımasızca daralt (%0.8)
-        elif profit_pct_hwm > 3.0:
-            trail_pct = 0.012 # %3 kârın üstünde dar takip (%1.2)
-            
-        from datetime import datetime, timezone
-        try:
-            opened_time = datetime.fromisoformat(matched_pos.opened_at.replace("Z", "+00:00"))
-            hours_open = (datetime.now(timezone.utc) - opened_time).total_seconds() / 3600.0
-        except Exception:
-            hours_open = 0.0
-            
-        # PUMP / DUMP Algılayıcı (Hızlı Kâr Şiddeti)
-        if hours_open < 1.0 and profit_pct_hwm >= 4.0:
-            trail_pct = 0.005 # Aşırı hızlı PUMP! Kalkanı anında %0.5'e düşür, tepeden çakılmadan kaç.
+        if is_crypto:
+            # KRİPTO İÇİN BALİNA SİLKELEME / İĞNE KORUMASI:
+            # Kriptoda normal piyasa nefes payı (Noise Band) %1.2-%1.8 arasıdır.
+            # Makas asla %1.8'in altına daraltılamaz; aksi takdirde normal iğneler işlemi erkenden patlatır!
+            if profit_pct_hwm > 6.0:
+                trail_pct = 0.018  # %6+ kârda kâr koruma (%1.8 nefes payı)
+            elif profit_pct_hwm > 3.0:
+                trail_pct = 0.022  # %3+ kârda takip (%2.2 nefes payı)
+            else:
+                trail_pct = max(base_trail, 0.028)  # Başlangıçta %2.8 geniş zırh
+        else:
+            # BIST / NASDAQ Hisse Senetleri için normal dinamik takip:
+            if profit_pct_hwm > 6.0:
+                trail_pct = 0.010
+            elif profit_pct_hwm > 3.0:
+                trail_pct = 0.014
 
         # --- KULLANICI DİREKTİFİ: TIME-DECAY (8 SAAT) ---
         # İşlem yatayda 8 saat kalırsa, başlangıç kalkanı (sl_pct) yavaş yavaş entry_price'a doğru çekilerek boğulur.
+        hours_open = 0.0
+        if getattr(matched_pos, "opened_at", None):
+            try:
+                from datetime import datetime
+                if isinstance(matched_pos.opened_at, str):
+                    clean_str = matched_pos.opened_at.split(".")[0].replace("T", " ")
+                    pos_open_time = datetime.strptime(clean_str, "%Y-%m-%d %H:%M:%S")
+                elif isinstance(matched_pos.opened_at, datetime):
+                    pos_open_time = matched_pos.opened_at
+                else:
+                    pos_open_time = None
+                
+                if pos_open_time:
+                    hours_open = max(0.0, (datetime.now() - pos_open_time.replace(tzinfo=None)).total_seconds() / 3600.0)
+            except Exception:
+                hours_open = 0.0
+
         decay_ratio = min(hours_open / 8.0, 1.0) if hours_open > 0 else 0.0
 
 

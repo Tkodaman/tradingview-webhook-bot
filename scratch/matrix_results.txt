@@ -1,0 +1,16 @@
+=== LIVE CRYPTO TOP 10 RANKING ===
+# 1 | MANTAUSDT    | Conf: %84.9 | Chg: %+1.12 | Phase: WHALE_WAVE | 🚀 ERKEN FÜZE: Hacim 2.5x | XR 1.26 | RSI 55.5 (Taze Uyanış, Önü Açık!)
+# 2 | ALGOUSDT     | Conf: %52.9 | Chg: %+1.19 | Phase: FAKEOUT_RISK | 🚨 Sahte Kırılım (ATR=0.99%<1.0 + Vol=1.39<2.0 (Yalancı Kırılım))
+# 3 | POLUSDT      | Conf: %47.6 | Chg: %+1.35 | Phase: WHALE_WAVE | Hacim Patlaması (Vol: 2.5x) ve Yüksek Skor (17.0) | VWAP Üstü Kurumsal
+# 4 | FLOWUSDT     | Conf: %46.5 | Chg: %+1.00 | Phase: WHALE_WAVE | Hacim Patlaması (Vol: 2.6x) ve Yüksek Skor (14.0)
+# 5 | CYBERUSDT    | Conf: %28.3 | Chg: %+9.38 | Phase: LATE_ENTRY_RISK | ⚠️ GEÇ KALINDI (%+9.4): Hareket olgunlaştı, risk yüksek!
+# 6 | RSRUSDT      | Conf: %12.4 | Chg: %+53.49 | Phase: LATE_ENTRY_RISK | ⚠️ AŞIRI DOYMUŞ FOMO (%+53.5): Tren çoktan kaçtı, tepeden alım yasakla
+# 7 | REDUSDT      | Conf: %20.0 | Chg: %+5.35 | Phase: PULLBACK | ⏸️ MİKRO DÜZELTME (%+5.35): Günlük trend pozitif, 5dk mum geri çekiliy
+# 8 | RENDERUSDT   | Conf: %20.0 | Chg: %+4.70 | Phase: PULLBACK | ⏸️ MİKRO DÜZELTME (%+4.70): Günlük trend pozitif, 5dk mum geri çekiliy
+# 9 | TRXUSDT      | Conf: %15.0 | Chg: %+0.39 | Phase: PULLBACK | ⏸️ MİKRO DÜZELTME (%+0.39): Günlük trend pozitif, 5dk mum geri çekiliy
+#10 | WUSDT        | Conf: %14.3 | Chg: %+13.92 | Phase: PULLBACK | ⚠️ GEÇ KALINDI (%+13.9): Hareket olgunlaştı, risk yüksek!
+#11 | PYTHUSDT     | Conf: %12.5 | Chg: %+9.45 | Phase: PULLBACK | ⚠️ GEÇ KALINDI (%+9.4): Hareket olgunlaştı, risk yüksek!
+#12 | ZROUSDT      | Conf: %10.4 | Chg: %+12.96 | Phase: PULLBACK | ⚠️ GEÇ KALINDI (%+13.0): Hareket olgunlaştı, risk yüksek!
+#13 | AVAXUSDT     | Conf: %16.0 | Chg: %-0.90 | Phase: PULLBACK | 🩸 EKSİ BÖLGE (%-0.90): Negatif getiri, sıralamadan düşürüldü!
+#14 | SOLUSDT      | Conf: %14.7 | Chg: %-0.95 | Phase: PULLBACK | 🩸 EKSİ BÖLGE (%-0.95): Negatif getiri, sıralamadan düşürüldü!
+#15 | ETHUSDT      | Conf: %14.5 | Chg: %-0.10 | Phase: PULLBACK | 🩸 EKSİ BÖLGE (%-0.10): Negatif getiri, sıralamadan düşürüldü!

@@ -59,15 +59,17 @@ class ConsecutiveLossBreaker:
             logger.warning(f"[LOSS BREAKER] State kaydedilemedi: {e}")
 
     def _midnight_reset_check(self):
-        """Gece 00:00'da gunluk sayaclari sifirla."""
+        """Gece 00:00'da gunluk sayaclari sifirla (ancak 24 saatlik karantinalari koru)."""
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         if self.last_reset_date != today:
+            now = time.time()
             if self.consecutive_losses > 0 or self.daily_losses > 0:
                 logger.info(f"[LOSS BREAKER] Gece sifirlama: Global zarar: {self.consecutive_losses}, Gunluk zarar: {self.daily_losses} temizlendi.")
             self.consecutive_losses = 0
             self.daily_losses = 0
             self.symbol_losses = {}
-            self.symbol_blocks = {}
+            # Süresi devam eden 24 saatlik karantinaları gece yarısında sıfırlama!
+            self.symbol_blocks = {s: t for s, t in self.symbol_blocks.items() if t > now}
             self.last_reset_date = today
             self._save_state()
 
@@ -90,8 +92,8 @@ class ConsecutiveLossBreaker:
         if symbol and symbol in self.symbol_blocks:
             block_until = self.symbol_blocks[symbol]
             if block_until > now:
-                rem_min = int((block_until - now) / 60)
-                return True, f"SEMBOL TOXIC BLOK ({symbol}): {rem_min} dakika kaldi"
+                rem_hours = round((block_until - now) / 3600, 1)
+                return True, f"SEMBOL TOKSİK KARANTİNA ({symbol}): {rem_hours} saat kaldı"
             else:
                 del self.symbol_blocks[symbol]
                 self._save_state()
@@ -127,9 +129,9 @@ class ConsecutiveLossBreaker:
                 logger.warning(f"[LOSS BREAKER] 10 arka arkaya zarar! Tum alimlar 15 dakika duraklandi.")
 
             if self.symbol_losses.get(symbol, 0) >= 2:
-                block_duration = 3600  # 1 saat
+                block_duration = 24 * 3600  # 24 saat tam karantina (Darwinizm Gölge Arena Dersi)
                 self.symbol_blocks[symbol] = now + block_duration
-                logger.warning(f"[LOSS BREAKER] {symbol} uzerinde 2 zarar! Sembol 1 saat boyunca toxic olarak bloklandi.")
+                logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} üzerinde 2 ardışık zarar! Sembol 24 saat boyunca karantinaya alındı.")
 
         else:
             if self.consecutive_losses > 0:

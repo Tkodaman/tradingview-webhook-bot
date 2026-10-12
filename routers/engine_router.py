@@ -31,6 +31,7 @@ def toggle_trading_mode(req: TradingModeRequest):
 
 
 @router.post("/auto-runner/toggle")
+@router.post("/engine/auto-runner/toggle")
 async def toggle_auto_runner(req: AutoRunnerToggleRequest):
     """
     TradingView ücretli alarmına gerek kalmadan otonom 12-indikatör tarayıcısını başlatır/durdurur.
@@ -47,6 +48,7 @@ async def toggle_auto_runner(req: AutoRunnerToggleRequest):
     }
 
 @router.get("/auto-runner/status")
+@router.get("/engine/auto-runner/status")
 def get_auto_runner_status():
     """
     7/24 Kesintisiz Otonom Motorun Çalışma Durumu

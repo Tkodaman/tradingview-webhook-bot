@@ -10,50 +10,36 @@ class AssetUniverseManager:
     """
     def __init__(self):
         self.last_rotation_time = 0
-        self.rotation_interval_seconds = 90  # 90 saniyede bir — erken sinyali daha hizli yakalar (eskisi 300s)
+        self.rotation_interval_seconds = 90  # 90 saniyede bir rotasyon
+        self._last_binance_sync_time = 0
+        self._binance_sync_interval = 180  # 3 dakikada bir tüm Binance Spot (700+ çift) taranır
 
         # Aktif hedeflenen havuz (Current targets)
         self.active_crypto_targets: List[str] = []
         self.active_bist_targets: List[str] = []
         self.active_nasdaq_targets: List[str] = []
 
-        # Master Universal Lists (Alpaca'nın ŞU AN AKTİF OLARAK desteklediği Kripto varlıkları)
-        # Sistem Alpaca'dan "Asset not found" red yememek için Alpaca'nın /v2/assets API'sinden
-        # bizzat onaylanmış tüm 33 adet trade edilebilir varlıkla güncellenmiştir.
-        self.master_crypto_universe = [
-            # Katman 1 / Majörler
+        # Temel Kurumsal Majörler & Altyapı Varlıkları (Meme coinler tamamen temizlendi)
+        self.base_crypto_majors = [
+            # Tier-1 Majörler
             "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "BINANCE:AVAXUSDT", "BINANCE:BNBUSDT", 
             "BINANCE:ADAUSDT", "BINANCE:DOTUSDT", "BINANCE:LINKUSDT", "BINANCE:BCHUSDT", 
             "BINANCE:LTCUSDT", "BINANCE:XRPUSDT", "BINANCE:TRXUSDT", "BINANCE:ATOMUSDT",
+            # L1 & L2 Altyapı
             "BINANCE:NEARUSDT", "BINANCE:APTUSDT", "BINANCE:SUIUSDT", "BINANCE:SEIUSDT",
             "BINANCE:TONUSDT", "BINANCE:INJUSDT", "BINANCE:FTMUSDT", "BINANCE:EGLDUSDT",
             "BINANCE:ALGOUSDT", "BINANCE:ICPUSDT", "BINANCE:STXUSDT", "BINANCE:TIAUSDT",
-            "BINANCE:KASUSDT", "BINANCE:MINAUSDT", "BINANCE:FLOWUSDT", "BINANCE:NEOUSDT",
-
-            # Meme & Topluluk Odaklı
-            "BINANCE:DOGEUSDT", "BINANCE:SHIBUSDT", "BINANCE:PEPEUSDT", "BINANCE:WIFUSDT", 
-            "BINANCE:BONKUSDT", "BINANCE:FLOKIUSDT", "BINANCE:MEMEUSDT", "BINANCE:BOMEUSDT",
-            "BINANCE:PEOPLEUSDT", "CRYPTO:TRUMPUSD", "CRYPTO:HYPEUSD",
-            
-            # Yapay Zeka (AI) & DePIN
-            "BINANCE:RENDERUSDT", "BINANCE:FETUSDT", "BINANCE:AGIXUSDT", "BINANCE:TAOUSDT",
-            "BINANCE:WLDUSDT", "BINANCE:ARUSDT", "BINANCE:FILUSDT", "BINANCE:GRTUSDT",
-            "BINANCE:THETAUSDT", "BINANCE:OCEANUSDT",
-            
-            # DeFi / DEX / Yield
-            "BINANCE:UNIUSDT", "BINANCE:AAVEUSDT", "BINANCE:CRVUSDT", "BINANCE:SUSHIUSDT",
-            "BINANCE:YFIUSDT", "BINANCE:ONDOUSDT", "BINANCE:LDOUSDT", "BINANCE:JUPUSDT",
-            "BINANCE:PENDLEUSDT", "BINANCE:DYDXUSDT", "BINANCE:MKRUSDT", "BINANCE:COMPUSDT",
-            "BINANCE:SNXUSDT", "BINANCE:GMXUSDT", "BINANCE:CAKEUSDT", "BINANCE:RUNEUSDT",
-
-            # Diğer Popüler / Hacimli (Metaverse, RWA, vs)
-            "BINANCE:QNTUSDT", "BINANCE:XLMUSDT", "BINANCE:VETUSDT", "BINANCE:IMXUSDT",
-            "BINANCE:GALAUSDT", "BINANCE:SANDUSDT", "BINANCE:MANAUSDT", "BINANCE:ORDIUSDT",
-            "BINANCE:1000SATSUSDT", "BINANCE:OMUSDT", "BINANCE:TWTUSDT", "BINANCE:ASTRUSDT",
-            "BINANCE:ROSEUSDT", "BINANCE:CHZUSDT", "BINANCE:ZILUSDT", "BINANCE:ENJUSDT",
-            "BINANCE:KAVAUSDT", "BINANCE:LUNCUSDT", "BINANCE:LPTUSDT", "BINANCE:MAGICUSDT",
-            "BINANCE:FXSUSDT", "BINANCE:XTZUSDT", "BINANCE:PAXGUSDT", "CRYPTO:SKYUSD"
-        ] # Top 80+ Tam destekli ve likiditesi yuksek Binance/Alpaca Listesi (Dinamik Yaris Havuzu)
+            "BINANCE:KASUSDT", "BINANCE:FLOWUSDT", "BINANCE:POLUSDT", "BINANCE:ARBUSDT", 
+            "BINANCE:OPUSDT", "BINANCE:METISUSDT", "BINANCE:MANTAUSDT", "BINANCE:STRKUSDT",
+            # AI & DePIN
+            "BINANCE:RENDERUSDT", "BINANCE:FETUSDT", "BINANCE:TAOUSDT", "BINANCE:WLDUSDT", 
+            "BINANCE:ARUSDT", "BINANCE:FILUSDT", "BINANCE:GRTUSDT", "BINANCE:THETAUSDT",
+            # DeFi & RWA & Oracle
+            "BINANCE:UNIUSDT", "BINANCE:AAVEUSDT", "BINANCE:MKRUSDT", "BINANCE:CRVUSDT", 
+            "BINANCE:ONDOUSDT", "BINANCE:LDOUSDT", "BINANCE:JUPUSDT", "BINANCE:PENDLEUSDT", 
+            "BINANCE:DYDXUSDT", "BINANCE:RUNEUSDT"
+        ]
+        self.master_crypto_universe = list(self.base_crypto_majors)
         
         self.master_bist_universe = [
             "BIST:THYAO", "BIST:ASELS", "BIST:EREGL", "BIST:TUPRS", "BIST:KCHOL",
@@ -132,17 +118,133 @@ class AssetUniverseManager:
             "NYSE:WOLF",     # Wolfspeed - Sic karbur yari iletken, EV/AI chip
         ] # 165+ Mega & Volatile US Stocks
 
-        self.target_crypto_count = 50  # 80+ kripto içinden en iyi momentumu/puanı olan 50'si yarışır
+        self.target_crypto_count = 80  # Kripto tarama listesi tam 80 aktif varlık (Altın Oran: Derin Kurumsal Likidite)
         self.target_bist_count = 20    # BIST 30 içinden en iyi 20
         self.target_nasdaq_count = 80  # 165+ NASDAQ içinden hacmi ve skoru en iyi 80'i yarışır
+        self._score_cache = {}
+
+    def _is_meme_or_junk(self, symbol: str) -> bool:
+        """
+        KESİN MEME COIN VE ÇÖP TOKEN KALKANI (Kullanıcı Direktifi):
+        Binance'teki tüm meme coinler, tap-to-earn (oyun) ve spekülatif junk tokenleri
+        veri akışından ve analiz havuzundan %100 eler.
+        """
+        s = symbol.upper()
+        if not s.endswith("USDT"):
+            return True
+        base = s[:-4]
+        
+        # 1. 1000* tokenler (1000SATS, 1000BONK, 1000CAT, 1000RATS, 1000PEPE vb.)
+        if base.startswith("1000") or base.startswith("1M"):
+            return True
+            
+        # 2. Kaldıraçlı ve stabilcoin filtreleri
+        if any(base.endswith(x) for x in ["UP", "DOWN", "BEAR", "BULL", "3S", "3L", "5S", "5L"]):
+            return True
+        if base in {"USD", "USDC", "FDUSD", "TUSD", "BUSD", "EUR", "DAI", "TRY", "PAXG", "USD1", "AEUR"}:
+            return True
+            
+        # 3. Bilinen tüm meme, tap-to-earn ve spekülatif token kara listesi
+        explicit_memes = {
+            "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "MEME", "BOME", "PEOPLE",
+            "TURBO", "NEIRO", "BABYDOGE", "POPCAT", "BRETT", "MEW", "TRUMP", "MUBARAK",
+            "SATS", "RATS", "MYRO", "SLERF", "LADYS", "CAT", "DOGS", "PONKE", "GIGA",
+            "SPX", "MOG", "SUNDOG", "ACT", "PNUT", "GOAT", "MOODENG", "PUMP", "CHILL",
+            "CHILLGUY", "LUCE", "HIPPO", "PENGU", "AI16Z", "VIRTUAL", "CHEEMS", "TROY",
+            "NOT", "HMSTR", "CATI", "LUNC", "USTC", "FTT", "COW", "THE", "BANANA", "PIG",
+            "MOON", "ELON", "KISHU", "AKITA", "SAFEMOON", "WOJAK", "CHIN", "BIAO", "TST",
+            "QUICK", "BROCCOLI", "DUCK", "COCK", "BONE", "LEASH", "BADGER", "SAMO", "GROK",
+            "CORGIAI", "BABY", "AIDOGE", "SILLY", "WEN", "TOSHI", "DEGEN", "NORMIE", "KEYCAT"
+        }
+        if base in explicit_memes:
+            return True
+            
+        # 4. Desen eşleşmeleri (Meme / hayvan / şaka kökleri)
+        meme_patterns = [
+            "INU", "DOGE", "SHIB", "PEPE", "CAT", "PUPPY", "FROG", "MEME", "PUMP", "MOON",
+            "BABY", "ELON", "RATS", "SATS", "WOJAK", "CHILL"
+        ]
+        for p in meme_patterns:
+            if p in base:
+                return True
+                
+        return False
+
+    def _refresh_dynamic_binance_universe(self):
+        """
+        KURUMSAL BİNANCE SPOT ETKİLEŞİMİ (Meme Coinler Filtrelendi):
+        Binance REST API'den anlık 24h ticker çeker:
+        1. quoteVolume >= $5M (Yüksek likidite ve gerçek kurumsal derin hacim barajı)
+        2. Stablecoin, kaldıraçlı ve TÜM MEME COINLERİ eler.
+        3. En iyi 25 Taze Kırılım + En yüksek hacimli 25 Altyapı devini alır.
+        4. Base majörlerle birleştirerek tam 80 varlıklı temizlenmiş kurumsal yarış havuzuna dönüştürür.
+        """
+        now = time.time()
+        if now - self._last_binance_sync_time < self._binance_sync_interval:
+            return
+        self._last_binance_sync_time = now
+        
+        def _worker():
+            try:
+                import urllib.request
+                import json
+                from core.logger import logger
+                
+                req = urllib.request.Request(
+                    "https://api.binance.com/api/v3/ticker/24hr",
+                    headers={"User-Agent": "Mozilla/5.0"}
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    
+                valid_pairs = []
+                for item in data:
+                    sym = item.get("symbol", "")
+                    if self._is_meme_or_junk(sym):
+                        continue
+                    q_vol = float(item.get("quoteVolume", 0) or 0)
+                    if q_vol < 5_000_000: # Minimum 5 Milyon Dolar Hacim Barajı ($5M Derin Kurumsal Likidite)
+                        continue
+                    chg = float(item.get("priceChangePercent", 0) or 0)
+                    valid_pairs.append({"symbol": sym, "chg": chg, "vol": q_vol})
+
+                if not valid_pairs:
+                    return
+
+                # 1. Taze Kırılım & Sağlıklı Momentum Koridoru:
+                fresh_gainers = [p for p in valid_pairs if 0.8 <= p["chg"] <= 8.5]
+                fresh_gainers.sort(key=lambda x: x["vol"] * (1.0 + x["chg"] / 10.0), reverse=True)
+                selected_gainers = fresh_gainers[:25]
+
+                # 2. Kurumsal Hacim Devleri (Top Volume):
+                healthy_vol = [p for p in valid_pairs if -3.0 <= p["chg"] <= 12.0]
+                healthy_vol.sort(key=lambda x: x["vol"], reverse=True)
+                selected_vol_kings = healthy_vol[:25]
+
+                discovered_symbols = set()
+                for g in selected_gainers:
+                    discovered_symbols.add("BINANCE:" + g["symbol"])
+                for v in selected_vol_kings:
+                    discovered_symbols.add("BINANCE:" + v["symbol"])
+
+                # Base majörlerle birleştir, sırala ve tam 80 varlığa sabitle
+                combined = list(set(self.base_crypto_majors).union(discovered_symbols))
+                
+                # Likiditeye göre önceliklendirerek tam 80 varlığa hafiflet
+                vol_map = {p["symbol"]: p["vol"] for p in valid_pairs}
+                combined.sort(key=lambda s: vol_map.get(s.replace("BINANCE:", ""), 0), reverse=True)
+                self.master_crypto_universe = combined[:80]
+                logger.info(f"⚡ [BİNANCE KURUMSAL HAVUZ] $5M Hacim Barajı: Meme coinler temizlendi, 700+ çift tarandı: {len(discovered_symbols)} dinamik altyapı lideri havuza eklendi! (Toplam taranan havuz: {len(self.master_crypto_universe)})")
+            except Exception as e:
+                from core.logger import logger
+                logger.warning(f"[BİNANCE DİNAMİK HAVUZ] Senkronizasyon hatası: {e}")
+
+        import threading
+        threading.Thread(target=_worker, daemon=True, name="BinanceUniverseSync").start()
 
     def _early_entry_score(self, ticker: str) -> float:
         """
         STANDART ÇOKLU FAKTÖR ROTASYON SKORU
-
-        Felsefe: Hiçbir RSI bandına ayrıcalık tanıma. Tüm varlıklar
-        hacim, CMF, EMA, ADX ve fiyat momentumuna göre adil yarışır.
-        Bu skor yalnızca hangi varlıkların AKTIF listeye gireceğini belirler.
         """
         try:
             from services.data_ingestion.tradingview_live_client import tradingview_live_client
@@ -154,7 +256,7 @@ class AssetUniverseManager:
             }
             d = cached.get(sym)
             if not d:
-                return 50.0  # Veri yoksa nötr puan ver (listeden çıkarmak yerine)
+                return 50.0  # Veri yoksa nötr puan ver
 
             rsi        = float(d.get("rsi", 50))
             vol_ratio  = float(d.get("volume_ratio", 1.0) or 1.0)
@@ -164,41 +266,130 @@ class AssetUniverseManager:
             adx        = float(d.get("adx", 20.0))
             macd       = float(d.get("macd", 0.0))
             supertrend = bool(d.get("supertrend_bullish", True))
+            price_val  = float(d.get("price", 0.0) or 0.0)
+            high_val   = float(d.get("high", 0.0) or price_val)
+            low_val    = float(d.get("low", 0.0) or price_val)
 
-            score = 50.0  # Taban puan — her varlık 50'den başlar
+            score = 50.0  # Taban puan
 
-            # ── 1. RSI: Tüm güçlü bantlar ödüllendirilir ─────────────
-            # Aşırı satım (<30) ve çok güçlü trend (>70) hariç her bant adil
-            if rsi >= 60.0:   score += 15.0   # Güçlü trend
-            elif rsi >= 50.0: score += 10.0   # Pozitif bölge
-            elif rsi >= 35.0: score +=  5.0   # Dip yakını / toparlanma
-            elif rsi < 25.0:  score -= 10.0   # Aşırı baskı altında
-            if rsi > 78.0:    score -= 15.0   # Sadece aşırı şişmiş ceza al
+            # 🧬 DARWIN GLADYATÖR ARENASI EVRİMSEL GEN ÇARPANLARI
+            try:
+                from services.engine.darwin_tournament_engine import darwin_tournament_engine
+                genes = darwin_tournament_engine.get_ranking_genes()
+            except Exception:
+                genes = {"xr_weight_mult": 1.0, "cmf_weight_mult": 1.0, "vol_weight_mult": 1.0, "vcp_weight_mult": 1.15, "fomo_penalty_mult": 1.0, "bearish_defier_weight_mult": 1.25}
+            
+            xr_m = genes.get("xr_weight_mult", 1.0)
+            cmf_m = genes.get("cmf_weight_mult", 1.0)
+            vol_m = genes.get("vol_weight_mult", 1.0)
+            vcp_m = genes.get("vcp_weight_mult", 1.15)
+            fomo_m = genes.get("fomo_penalty_mult", 1.0)
+            defier_m = genes.get("bearish_defier_weight_mult", 1.25)
 
-            # ── 2. Hacim: Her türlü hacim artışı ödüllenir ───────────
-            if vol_ratio >= 3.0:   score += 30.0  # Balina dalgası
-            elif vol_ratio >= 1.5: score += 20.0  # Güçlü hacim
-            elif vol_ratio >= 1.0: score += 10.0  # Normal üstü
-            elif vol_ratio < 0.5:  score -= 10.0  # Çok düşük hacim
+            # ── 1. RSI: Tüm güçlü bantlar adil değerlendirilir ─────────
+            if 48.0 <= rsi <= 66.0:  score += 15.0   # İdeal ivme ve koşu alanı
+            elif 38.0 <= rsi < 48.0: score += 10.0   # Toparlanma / Dip akümülasyon
+            elif 66.0 < rsi <= 74.0: score +=  5.0   # İvme devam ama dikkat
+            elif rsi > 76.0:         score -= (20.0 * fomo_m)   # 🛑 Aşırı şişmiş / Doymuş (Direnç Reddi Riski)
+            elif rsi < 30.0:         score -= 15.0   # 🩸 Serbest düşüş
 
-            # ── 3. MACD ve EMA ───────────────────────────────────────
+            # ── 2. Hacim Kalitesi & Para Akışı (Anti-Hacim Çekilmesi Kalkanı) ──
+            # Kural: Yalnızca kurumsal para girişi (CMF > 0) ile desteklenen hacim ödüllendirilir!
+            if vol_ratio >= 1.5:
+                if cmf > 0.08:
+                    score += (25.0 * vol_m)  # Kurumsal gerçek alım hacmi
+                elif cmf > 0.02:
+                    score += (15.0 * vol_m)  # Organik hacim
+                elif cmf < -0.05:
+                    score -= 25.0  # 🚨 HACİM ÇEKİLMESİ / DUMP RİSKİ: Hacim yüksek ama para çıkıyor!
+                else:
+                    score += (5.0 * vol_m)   # Nötr hacim artışı
+            elif vol_ratio >= 1.0:
+                if cmf > 0.05:
+                    score += (10.0 * vol_m)
+                elif cmf < -0.05:
+                    score -= 12.0
+            elif vol_ratio < 0.6:
+                score -= 15.0  # Ölü tahta / Hacimsiz
+
+            # ── 2.5. Taker Orderbook X-Ray (Mal Dağıtımı & Gerçek Alıcı Kalkanı) ──
+            xray_val = float(d.get("xray_ratio", 1.0) or 1.0)
+            if xray_val <= 0.85 and chg >= 0:
+                score -= (30.0 * fomo_m)  # 🚨 SİNSİ BALİNA BOŞALTIMI: Fiyat yeşil ama emir defteri kıpkırmızı!
+            elif xray_val >= 1.20:
+                score += (15.0 * xr_m)  # 💎 KURUMSAL TAKER ALIMI: Emir defteri süpürülüyor!
+
+            # ── 2.8. VCP (Volatilite Daralması & STX Şablonu Bonusu) ──
+            # [KONSEY DÜZELTMESİ Ajan-2]: CMF >= -0.02 kapısı eklendi.
+            # CMF negatif olan sıkışma = dağıtım sıkışması (distribution squeeze), gerçek birikimli yay değil!
+            # Bu değişken hem _early_entry_score'da hem market_router coiled_spring'de çifte ödülü engeller.
+            if low_val > 0 and high_val > low_val and cmf >= -0.02:
+                rng_spread = (high_val - low_val) / low_val
+                if rng_spread <= 0.085 and vol_ratio >= 0.8:
+                    score += (12.0 * vcp_m)  # 💎 VCP SIKIŞMASI: Yay gergin, patlama potansiyeli!
+
+            # ── 3. MACD ve EMA Onayı ──────────────────────────────────
             if macd >= 0.0: score += 8.0
             if ema_gc:      score += 12.0
             elif supertrend: score += 5.0
 
-            # ── 4. CMF: Kurumsal para girişi ─────────────────────────
-            if cmf > 0.15:    score += 15.0
-            elif cmf > 0.05:  score += 8.0
-            elif cmf < -0.10: score -= 10.0
+            # ── 4. CMF Kurumsal Para Girişi Saf Katkısı ───────────────
+            if cmf > 0.15:    score += (12.0 * cmf_m)
+            elif cmf > 0.05:  score += (6.0 * cmf_m)
+            elif cmf < -0.10: score -= 12.0
 
-            # ── 5. ADX: Trend gücü ───────────────────────────────────
-            if adx >= 30.0:    score += 10.0  # Güçlü trend aktif
-            elif adx >= 20.0:  score +=  5.0  # Trend başlıyor
+            # ── 5. ADX: Trend Gücü (Anti-Zaman Aşımı Kalkanı) ─────────
+            if adx >= 28.0:
+                score += 10.0  # Güçlü trend aktif, hareket hızlı olur
+            elif adx >= 20.0:
+                score += 5.0   # Trend başlıyor
+            elif adx < 16.0 and vol_ratio < 0.9:
+                score -= 15.0  # ⏳ ZAMAN AŞIMI RİSKİ: Piyasa ölü ve yatay, testerede takılma riski!
 
-            # ── 6. Fiyat momentumu ───────────────────────────────────
-            if chg >= 2.0:   score += 10.0
-            elif chg >= 0.5: score +=  5.0
-            elif chg < -3.0: score -= 10.0  # Serbest düşüş
+            # ── 6. Fiyat Momentumu & Erken Giriş Disiplini ────────────
+            # İdeal patlama koridoru: %0.8 ile %4.5 arası (treni kaçmamış)
+            if 0.8 <= chg <= 4.5:
+                score += 15.0  # 🚀 İDEAL ERKEN DÖNEM: Tren kalkıyor, geç kalınmamış!
+            elif 4.5 < chg <= 8.0:
+                score += 6.0   # Momentum var ama olgunlaşıyor
+            elif chg > 15.0:
+                score -= (30.0 * fomo_m)  # 🛑 AŞIRI DOYMUŞ / FOMO: +%15 üstü, tepeye oturma riski!
+            elif chg > 8.0:
+                score -= (15.0 * fomo_m)  # Geç kalınmış / Tepeden alım tuzağı
+            elif -1.5 <= chg < 0.8:
+                score += (5.0 * vcp_m)   # Sıkışma / Yay gerilme bölgesi
+            elif chg < -3.0:
+                score -= 20.0  # Serbest düşüş / Kanama
+
+            # ── 7. Direnç Mesafesi & Likidite Boşluğu (Anti-Direnç Reddi Kalkanı) ──
+            if high_val > low_val and price_val > 0:
+                pos_in_range = (price_val - low_val) / (high_val - low_val)
+                if pos_in_range > 0.88:
+                    # Fiyat günün zirvesinin tam dibinde sıkışmış (%88+ zirveye yakın)
+                    score -= (22.0 * fomo_m)  # 🧱 DİRENÇ REDDİ TUZAĞI: Önünde tavan var, R/R çok kötü!
+                elif 0.30 <= pos_in_range <= 0.70:
+                    # Önünde direnç mesafesi açık, ideal koşu koridoru
+                    score += 15.0  # 🎯 LİKİDİTE BOŞLUĞU: Önü açık, temiz R/R!
+                elif pos_in_range < 0.20:
+                    if cmf > 0.05:
+                        score += 10.0  # Dipte akümülasyon
+                    else:
+                        score -= 8.0   # Düşen bıçak riski
+
+            # ── 8. AYIDA YEŞİLLENENLER (BEARISH DEFIERS / RELATIVE STRENGTH ALPHA) ──
+            # Kural: Piyasa genelinde satış/çöküş varken (BTC < -0.5% veya SPY/QQQ < -0.5%),
+            # bağımsız güç gösterip yeşilde durabilen (chg > +0.3%) ve hacmi olan varlıklar
+            # kurumsal koruma altında kabul edilir ve ekstra sıralama puanı alır!
+            benchmark_sym = "BTCUSDT" if "USDT" in sym else ("QQQ" if ("NASDAQ:" in ticker or "NYSE:" in ticker) else "XU100")
+            bench_data = cached.get(benchmark_sym, {})
+            bench_chg = float(bench_data.get("change_pct", 0.0) or 0.0)
+            
+            if bench_chg < -0.5 and chg > 0.3:
+                # Piyasa kan kaybederken bu varlık bağımsız yükseliyor!
+                if vol_ratio >= 1.0 or cmf > 0.02:
+                    score += (10.0 * defier_m)  # 🛡️ AYIDA YEŞİLLENEN: Göreceli Güç Alfası! (+10 * defier_m ~= +13.75 Puan)
+                else:
+                    score += (5.0 * defier_m)
 
             return score
 
@@ -212,8 +403,8 @@ class AssetUniverseManager:
     def _early_alert_watchlist(self) -> list:
         """
         Her rotasyonda tüm master universe'i tarayarak ERKEN sinyal veren
-        sembolleri tespit et ve log'a yaz. Henüz aktif listeye girmemiş
-        olanları da yakalar — asıl değer buradan geliyor.
+        sembolleri tespit et ve log'a yaz.
+        Önbelleğe alınmış skorları kullanarak çift hesaplama yükünü sıfırlar.
         """
         from core.logger import logger
         all_candidates = []
@@ -221,7 +412,7 @@ class AssetUniverseManager:
         for ticker in (self.master_crypto_universe +
                        self.master_bist_universe +
                        self.master_nasdaq_universe):
-            sc = self._early_entry_score(ticker)
+            sc = self._score_cache.get(ticker, self._early_entry_score(ticker))
             if sc >= 55.0:
                 all_candidates.append((ticker.split(":")[-1], round(sc, 1)))
 
@@ -257,10 +448,19 @@ class AssetUniverseManager:
         """
         from core.logger import logger
         self.last_rotation_time = time.time()
+        self._score_cache = {}  # Her rotasyonda skor önbelleğini yenile
+
+        # 1. BİNANCE SENKRONİZASYONU: 700+ çift taranıp en elit altyapı çiftleri havuza çekilir (Meme filtreli)
+        self._refresh_dynamic_binance_universe()
 
         def sort_by_early_entry(universe: list) -> list:
             try:
-                scored = [(t, self._early_entry_score(t)) for t in universe]
+                def _get_cached_score(t):
+                    if t not in self._score_cache:
+                        self._score_cache[t] = self._early_entry_score(t)
+                    return self._score_cache[t]
+
+                scored = [(t, _get_cached_score(t)) for t in universe]
                 scored.sort(key=lambda x: x[1], reverse=True)
                 return [t for t, _ in scored]
             except Exception:

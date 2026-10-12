@@ -18,52 +18,58 @@ from services.engine.risk_engine import RiskEngine
 # ─────────────────────────────────────────────
 # REJIM SABITLERI
 # ─────────────────────────────────────────────
-REGIME_MEGA_BULL = "MEGA_BULL"
-REGIME_BULL      = "BULL"
-REGIME_SIDEWAYS  = "SIDEWAYS"
-REGIME_BEAR      = "BEAR"
-REGIME_CRASH     = "CRASH"
+REGIME_MEGA_BULL          = "MEGA_BULL"
+REGIME_BULL               = "BULL"
+REGIME_SIDEWAYS           = "SIDEWAYS"
+REGIME_POST_CRASH_REBOUND = "POST_CRASH_REBOUND"
+REGIME_BEAR               = "BEAR"
+REGIME_CRASH              = "CRASH"
 
-ALL_REGIMES = [REGIME_CRASH, REGIME_BEAR, REGIME_SIDEWAYS, REGIME_BULL, REGIME_MEGA_BULL]
+ALL_REGIMES = [REGIME_CRASH, REGIME_POST_CRASH_REBOUND, REGIME_BEAR, REGIME_SIDEWAYS, REGIME_BULL, REGIME_MEGA_BULL]
 
 # ─────────────────────────────────────────────
 # 2D KARAR MATRISI
 # ─────────────────────────────────────────────
 DECISION_MATRIX = {
     "SNIPER": {
-        REGIME_MEGA_BULL: dict(min_score=2, min_vol=0.4, tp_pct=3.5,  sl_pct=1.8,  capital_mult=1.5, max_global_pos=15, max_market_pos=6,  entry_allowed=True),
-        REGIME_BULL:      dict(min_score=3, min_vol=0.5, tp_pct=3.0,  sl_pct=1.6,  capital_mult=1.2, max_global_pos=12, max_market_pos=5,  entry_allowed=True),
-        REGIME_SIDEWAYS:  dict(min_score=4, min_vol=0.7, tp_pct=2.5,  sl_pct=1.5,  capital_mult=1.0, max_global_pos=8,  max_market_pos=3,  entry_allowed=True),
-        REGIME_BEAR:      dict(min_score=7, min_vol=1.2, tp_pct=2.0,  sl_pct=1.4,  capital_mult=0.5, max_global_pos=3,  max_market_pos=1,  entry_allowed=False),
-        REGIME_CRASH:     dict(min_score=9, min_vol=2.0, tp_pct=1.8,  sl_pct=1.2,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_MEGA_BULL:          dict(min_score=2, min_vol=0.4, tp_pct=3.5,  sl_pct=1.8,  capital_mult=1.5, max_global_pos=15, max_market_pos=6,  entry_allowed=True),
+        REGIME_BULL:               dict(min_score=3, min_vol=0.5, tp_pct=3.0,  sl_pct=1.6,  capital_mult=1.2, max_global_pos=12, max_market_pos=5,  entry_allowed=True),
+        REGIME_SIDEWAYS:           dict(min_score=4, min_vol=0.7, tp_pct=2.5,  sl_pct=1.5,  capital_mult=1.0, max_global_pos=8,  max_market_pos=3,  entry_allowed=True),
+        REGIME_POST_CRASH_REBOUND: dict(min_score=4, min_vol=1.1, tp_pct=3.8,  sl_pct=1.5,  capital_mult=0.7, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
+        REGIME_BEAR:               dict(min_score=7, min_vol=1.2, tp_pct=2.0,  sl_pct=1.4,  capital_mult=0.5, max_global_pos=3,  max_market_pos=1,  entry_allowed=False),
+        REGIME_CRASH:              dict(min_score=9, min_vol=2.0, tp_pct=1.8,  sl_pct=1.2,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
     },
     "AGGRESSIVE": {
-        REGIME_MEGA_BULL: dict(min_score=2, min_vol=0.5, tp_pct=3.8,  sl_pct=2.0,  capital_mult=1.5, max_global_pos=20, max_market_pos=8,  entry_allowed=True),
-        REGIME_BULL:      dict(min_score=2, min_vol=0.6, tp_pct=3.2,  sl_pct=1.8,  capital_mult=1.3, max_global_pos=15, max_market_pos=6,  entry_allowed=True),
-        REGIME_SIDEWAYS:  dict(min_score=3, min_vol=0.8, tp_pct=2.8,  sl_pct=1.6,  capital_mult=1.0, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
-        REGIME_BEAR:      dict(min_score=4, min_vol=1.0, tp_pct=2.2,  sl_pct=1.5,  capital_mult=0.8, max_global_pos=5,  max_market_pos=2,  entry_allowed=True),
-        REGIME_CRASH:     dict(min_score=6, min_vol=2.0, tp_pct=1.8,  sl_pct=1.2,  capital_mult=0.5, max_global_pos=2,  max_market_pos=1,  entry_allowed=True),
+        REGIME_MEGA_BULL:          dict(min_score=2, min_vol=0.5, tp_pct=3.8,  sl_pct=2.0,  capital_mult=1.5, max_global_pos=20, max_market_pos=8,  entry_allowed=True),
+        REGIME_BULL:               dict(min_score=2, min_vol=0.6, tp_pct=3.2,  sl_pct=1.8,  capital_mult=1.3, max_global_pos=15, max_market_pos=6,  entry_allowed=True),
+        REGIME_SIDEWAYS:           dict(min_score=3, min_vol=0.8, tp_pct=2.8,  sl_pct=1.6,  capital_mult=1.0, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
+        REGIME_POST_CRASH_REBOUND: dict(min_score=3, min_vol=1.1, tp_pct=4.2,  sl_pct=1.6,  capital_mult=0.8, max_global_pos=8,  max_market_pos=3,  entry_allowed=True),
+        REGIME_BEAR:               dict(min_score=4, min_vol=1.0, tp_pct=2.2,  sl_pct=1.5,  capital_mult=0.8, max_global_pos=5,  max_market_pos=2,  entry_allowed=True),
+        REGIME_CRASH:              dict(min_score=6, min_vol=2.0, tp_pct=1.8,  sl_pct=1.2,  capital_mult=0.5, max_global_pos=2,  max_market_pos=1,  entry_allowed=True),
     },
     "NORMAL": {
-        REGIME_MEGA_BULL: dict(min_score=4, min_vol=0.7, tp_pct=8.0,  sl_pct=3.5,  capital_mult=1.1, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
-        REGIME_BULL:      dict(min_score=5, min_vol=0.8, tp_pct=6.0,  sl_pct=3.0,  capital_mult=1.0, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
-        REGIME_SIDEWAYS:  dict(min_score=6, min_vol=1.0, tp_pct=5.0,  sl_pct=2.5,  capital_mult=0.8, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
-        REGIME_BEAR:      dict(min_score=7, min_vol=1.2, tp_pct=3.5,  sl_pct=2.0,  capital_mult=0.5, max_global_pos=3,  max_market_pos=1,  entry_allowed=True),
-        REGIME_CRASH:     dict(min_score=9, min_vol=2.0, tp_pct=2.0,  sl_pct=1.5,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_MEGA_BULL:          dict(min_score=4, min_vol=0.7, tp_pct=8.0,  sl_pct=3.5,  capital_mult=1.1, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
+        REGIME_BULL:               dict(min_score=5, min_vol=0.8, tp_pct=6.0,  sl_pct=3.0,  capital_mult=1.0, max_global_pos=10, max_market_pos=4,  entry_allowed=True),
+        REGIME_SIDEWAYS:           dict(min_score=6, min_vol=1.0, tp_pct=5.0,  sl_pct=2.5,  capital_mult=0.8, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
+        REGIME_POST_CRASH_REBOUND: dict(min_score=5, min_vol=1.2, tp_pct=5.5,  sl_pct=2.0,  capital_mult=0.7, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
+        REGIME_BEAR:               dict(min_score=7, min_vol=1.2, tp_pct=3.5,  sl_pct=2.0,  capital_mult=0.5, max_global_pos=3,  max_market_pos=1,  entry_allowed=True),
+        REGIME_CRASH:              dict(min_score=9, min_vol=2.0, tp_pct=2.0,  sl_pct=1.5,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
     },
     "TIGHT": {
-        REGIME_MEGA_BULL: dict(min_score=5, min_vol=0.9, tp_pct=4.0,  sl_pct=2.5,  capital_mult=0.9, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
-        REGIME_BULL:      dict(min_score=6, min_vol=1.0, tp_pct=3.5,  sl_pct=2.0,  capital_mult=0.8, max_global_pos=5,  max_market_pos=2,  entry_allowed=True),
-        REGIME_SIDEWAYS:  dict(min_score=7, min_vol=1.2, tp_pct=3.0,  sl_pct=1.8,  capital_mult=0.7, max_global_pos=4,  max_market_pos=1,  entry_allowed=True),
-        REGIME_BEAR:      dict(min_score=8, min_vol=1.5, tp_pct=2.0,  sl_pct=1.5,  capital_mult=0.4, max_global_pos=2,  max_market_pos=1,  entry_allowed=True),
-        REGIME_CRASH:     dict(min_score=9, min_vol=2.0, tp_pct=1.5,  sl_pct=1.2,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_MEGA_BULL:          dict(min_score=5, min_vol=0.9, tp_pct=4.0,  sl_pct=2.5,  capital_mult=0.9, max_global_pos=6,  max_market_pos=2,  entry_allowed=True),
+        REGIME_BULL:               dict(min_score=6, min_vol=1.0, tp_pct=3.5,  sl_pct=2.0,  capital_mult=0.8, max_global_pos=5,  max_market_pos=2,  entry_allowed=True),
+        REGIME_SIDEWAYS:           dict(min_score=7, min_vol=1.2, tp_pct=3.0,  sl_pct=1.8,  capital_mult=0.7, max_global_pos=4,  max_market_pos=1,  entry_allowed=True),
+        REGIME_POST_CRASH_REBOUND: dict(min_score=6, min_vol=1.3, tp_pct=3.5,  sl_pct=1.6,  capital_mult=0.6, max_global_pos=4,  max_market_pos=1,  entry_allowed=True),
+        REGIME_BEAR:               dict(min_score=8, min_vol=1.5, tp_pct=2.0,  sl_pct=1.5,  capital_mult=0.4, max_global_pos=2,  max_market_pos=1,  entry_allowed=True),
+        REGIME_CRASH:              dict(min_score=9, min_vol=2.0, tp_pct=1.5,  sl_pct=1.2,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
     },
     "CONSERVATIVE": {
-        REGIME_MEGA_BULL: dict(min_score=6, min_vol=1.0, tp_pct=3.0,  sl_pct=1.5,  capital_mult=0.8, max_global_pos=4,  max_market_pos=2,  entry_allowed=True),
-        REGIME_BULL:      dict(min_score=7, min_vol=1.2, tp_pct=2.5,  sl_pct=1.2,  capital_mult=0.7, max_global_pos=3,  max_market_pos=1,  entry_allowed=True),
-        REGIME_SIDEWAYS:  dict(min_score=9, min_vol=1.5, tp_pct=2.0,  sl_pct=1.0,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
-        REGIME_BEAR:      dict(min_score=9, min_vol=2.0, tp_pct=1.2,  sl_pct=0.8,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
-        REGIME_CRASH:     dict(min_score=9, min_vol=2.0, tp_pct=1.0,  sl_pct=0.6,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_MEGA_BULL:          dict(min_score=6, min_vol=1.0, tp_pct=3.0,  sl_pct=1.5,  capital_mult=0.8, max_global_pos=4,  max_market_pos=2,  entry_allowed=True),
+        REGIME_BULL:               dict(min_score=7, min_vol=1.2, tp_pct=2.5,  sl_pct=1.2,  capital_mult=0.7, max_global_pos=3,  max_market_pos=1,  entry_allowed=True),
+        REGIME_SIDEWAYS:           dict(min_score=9, min_vol=1.5, tp_pct=2.0,  sl_pct=1.0,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_POST_CRASH_REBOUND: dict(min_score=7, min_vol=1.5, tp_pct=2.8,  sl_pct=1.2,  capital_mult=0.5, max_global_pos=3,  max_market_pos=1,  entry_allowed=True),
+        REGIME_BEAR:               dict(min_score=9, min_vol=2.0, tp_pct=1.2,  sl_pct=0.8,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
+        REGIME_CRASH:              dict(min_score=9, min_vol=2.0, tp_pct=1.0,  sl_pct=0.6,  capital_mult=0.0, max_global_pos=0,  max_market_pos=0,  entry_allowed=False),
     },
 }
 
@@ -79,39 +85,44 @@ TRAILING_MATRIX = {
     # Tümüyle Dinamik ve Çok Daha Sıkı Kâr Koruma Makasları
     # Kâr arttıkça nefes almasına izin verir ama küçük kârları asla zarara döndürmez!
     "SNIPER": {
-        REGIME_MEGA_BULL: [(4.0, 0.012), (2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
-        REGIME_BULL:      [(3.0, 0.010), (1.5, 0.008), (0.8, 0.004), (0.4, 0.002), (0.0, None)],
-        REGIME_SIDEWAYS:  [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
-        REGIME_BEAR:      [(1.5, 0.006), (0.8, 0.004), (0.4, 0.002), (0.0, None)],
-        REGIME_CRASH:     [(1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_MEGA_BULL:          [(4.0, 0.012), (2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_BULL:               [(3.0, 0.010), (1.5, 0.008), (0.8, 0.004), (0.4, 0.002), (0.0, None)],
+        REGIME_SIDEWAYS:           [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_POST_CRASH_REBOUND: [(3.0, 0.008), (1.5, 0.005), (0.8, 0.003), (0.0, None)],
+        REGIME_BEAR:               [(1.5, 0.006), (0.8, 0.004), (0.4, 0.002), (0.0, None)],
+        REGIME_CRASH:              [(1.0, 0.005), (0.5, 0.003), (0.0, None)],
     },
     "AGGRESSIVE": {
-        REGIME_MEGA_BULL: [(5.0, 0.015), (3.0, 0.010), (1.5, 0.008), (0.8, 0.005), (0.0, None)],
-        REGIME_BULL:      [(4.0, 0.012), (2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
-        REGIME_SIDEWAYS:  [(3.0, 0.010), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
-        REGIME_BEAR:      [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
-        REGIME_CRASH:     [(1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_MEGA_BULL:          [(5.0, 0.015), (3.0, 0.010), (1.5, 0.008), (0.8, 0.005), (0.0, None)],
+        REGIME_BULL:               [(4.0, 0.012), (2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_SIDEWAYS:           [(3.0, 0.010), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
+        REGIME_POST_CRASH_REBOUND: [(3.5, 0.010), (1.8, 0.006), (0.9, 0.004), (0.0, None)],
+        REGIME_BEAR:               [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_CRASH:              [(1.0, 0.005), (0.5, 0.003), (0.0, None)],
     },
     "NORMAL": {
-        REGIME_MEGA_BULL: [(6.0, 0.020), (3.0, 0.012), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
-        REGIME_BULL:      [(5.0, 0.018), (2.5, 0.010), (1.2, 0.006), (0.6, 0.003), (0.0, None)],
-        REGIME_SIDEWAYS:  [(3.0, 0.012), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
-        REGIME_BEAR:      [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
-        REGIME_CRASH:     [(1.0, 0.005), (0.0, None)],
+        REGIME_MEGA_BULL:          [(6.0, 0.020), (3.0, 0.012), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
+        REGIME_BULL:               [(5.0, 0.018), (2.5, 0.010), (1.2, 0.006), (0.6, 0.003), (0.0, None)],
+        REGIME_SIDEWAYS:           [(3.0, 0.012), (1.5, 0.008), (0.8, 0.004), (0.0, None)],
+        REGIME_POST_CRASH_REBOUND: [(4.0, 0.012), (2.0, 0.008), (1.0, 0.005), (0.0, None)],
+        REGIME_BEAR:               [(2.0, 0.008), (1.0, 0.005), (0.5, 0.003), (0.0, None)],
+        REGIME_CRASH:              [(1.0, 0.005), (0.0, None)],
     },
     "TIGHT": {
-        REGIME_MEGA_BULL: [(3.0, 0.008), (1.5, 0.005), (0.8, 0.003), (0.4, 0.002), (0.0, None)],
-        REGIME_BULL:      [(2.5, 0.006), (1.2, 0.004), (0.6, 0.002), (0.0, None)],
-        REGIME_SIDEWAYS:  [(1.5, 0.005), (0.8, 0.003), (0.4, 0.002), (0.0, None)],
-        REGIME_BEAR:      [(1.0, 0.004), (0.5, 0.002), (0.0, None)],
-        REGIME_CRASH:     [(0.5, 0.002), (0.0, None)],
+        REGIME_MEGA_BULL:          [(3.0, 0.008), (1.5, 0.005), (0.8, 0.003), (0.4, 0.002), (0.0, None)],
+        REGIME_BULL:               [(2.5, 0.006), (1.2, 0.004), (0.6, 0.002), (0.0, None)],
+        REGIME_SIDEWAYS:           [(1.5, 0.005), (0.8, 0.003), (0.4, 0.002), (0.0, None)],
+        REGIME_POST_CRASH_REBOUND: [(2.5, 0.006), (1.2, 0.004), (0.6, 0.002), (0.0, None)],
+        REGIME_BEAR:               [(1.0, 0.004), (0.5, 0.002), (0.0, None)],
+        REGIME_CRASH:              [(0.5, 0.002), (0.0, None)],
     },
     "CONSERVATIVE": {
-        REGIME_MEGA_BULL: [(2.0, 0.005), (1.0, 0.003), (0.5, 0.002), (0.0, None)],
-        REGIME_BULL:      [(1.5, 0.004), (0.8, 0.002), (0.4, 0.001), (0.0, None)],
-        REGIME_SIDEWAYS:  [(1.0, 0.003), (0.5, 0.002), (0.0, None)],
-        REGIME_BEAR:      [(0.8, 0.002), (0.4, 0.001), (0.0, None)],
-        REGIME_CRASH:     [(0.5, 0.002), (0.0, None)],
+        REGIME_MEGA_BULL:          [(2.0, 0.005), (1.0, 0.003), (0.5, 0.002), (0.0, None)],
+        REGIME_BULL:               [(1.5, 0.004), (0.8, 0.002), (0.4, 0.001), (0.0, None)],
+        REGIME_SIDEWAYS:           [(1.0, 0.003), (0.5, 0.002), (0.0, None)],
+        REGIME_POST_CRASH_REBOUND: [(1.8, 0.004), (0.9, 0.002), (0.4, 0.001), (0.0, None)],
+        REGIME_BEAR:               [(0.8, 0.002), (0.4, 0.001), (0.0, None)],
+        REGIME_CRASH:              [(0.5, 0.002), (0.0, None)],
     },
 }
 
@@ -185,6 +196,8 @@ class MarketRegimeEngine:
         # Normal Otonom Kurallar
         if avg_rsi < 33 and avg_vol > 1.5 and avg_cmf < -0.10:
             return REGIME_CRASH
+        if (avg_rsi < 44 or avg_chg < -1.0) and (avg_cmf >= -0.02 and avg_vol >= 1.15):
+            return REGIME_POST_CRASH_REBOUND
         if avg_rsi > 60 and avg_vol > 1.15 and avg_cmf > 0.05 and avg_chg > 0.8:
             return REGIME_MEGA_BULL
         if avg_rsi > 52 and avg_cmf >= 0 and avg_chg > 0:

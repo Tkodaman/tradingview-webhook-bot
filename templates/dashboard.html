@@ -741,19 +741,14 @@
             width: 8px; height: 8px; border-radius: 50%;
             background: var(--up-color);
             display: inline-block;
-            box-shadow: 0 0 8px var(--up-color);
-            animation: pulse 1.8s infinite;
+            box-shadow: 0 0 6px var(--up-color);
+            transition: all 0.3s ease;
         }
         /* Active Position Highlight */
         .active-position-card {
             border: 1px solid var(--accent-blue) !important;
             background: linear-gradient(180deg, rgba(41, 98, 255, 0.15) 0%, rgba(30, 34, 45, 0.4) 100%) !important;
             box-shadow: 0 0 12px rgba(41, 98, 255, 0.25);
-        }
-        @keyframes pulse {
-            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(8, 153, 129, 0.7); }
-            70% { transform: scale(1.15); box-shadow: 0 0 0 6px rgba(8, 153, 129, 0); }
-            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(8, 153, 129, 0); }
         }
 
         /* TOAST SYSTEM */
@@ -1287,6 +1282,7 @@
                         <div style="margin-top: 6px; display: flex; gap: 16px; font-size: 11px; font-weight: 700; font-family: monospace; letter-spacing: 0.5px;">
                             <div id="apiHealthBinance" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>Binance API: Yükleniyor...</div>
                             <div id="apiHealthAlpaca" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotAlpaca" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>Alpaca API: Yükleniyor...</div>
+                            <div id="apiHealthWs" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotWs" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span>Canlı Akış: Aktif</div>
                         </div>
                     </div>
                 </div>
@@ -1307,6 +1303,9 @@
                 </button>
                 <button class="btn btn-rose" id="btnDynMultiplier" onclick="openMultiplierModal()">
                     <span>⚡</span> Dinamik Tecrübe Çarpanı: 1.20x
+                </button>
+                <button class="btn" style="border-color: #8b5cf6; color: #c4b5fd; background: rgba(139, 92, 246, 0.15); font-weight:700;" id="btnDarwinArena" onclick="openDarwinArenaModal()">
+                    <span>⚔️</span> Darwin Arenası: Top-4 Ligi
                 </button>
 
                 <button class="btn" style="border-color: rgba(255,255,255,0.15);" onclick="calibrateEngine()">
@@ -1427,22 +1426,6 @@
                                 <div id="regimeProfile_BIST" style="font-size:9px; color:#64748b; margin-top:2px;"></div>
                             </div>
                         </div>
-                        <!-- DARWIN STRATEGIC STANCE -->
-                        <div id="darwinStanceBox" style="display:flex; justify-content:space-between; align-items:center; padding: 8px 12px; background: rgba(168,85,247,0.12); border-radius: 6px; border: 1px solid rgba(168,85,247,0.3); transition: all 0.4s ease;">
-                            <div style="display:flex; align-items:center; gap:6px;">
-                                <span style="font-size: 13px;">🧬</span>
-                                <div>
-                                    <div style="color:#c084fc; font-weight:bold; font-size: 12px; display:flex; align-items:center; gap:6px;">
-                                        DARWIN DURUŞU: <span id="darwin-stance-badge" style="background: rgba(168,85,247,0.25); color: #d8b4fe; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 800;">YÜKLENİYOR</span>
-                                    </div>
-                                    <div id="darwin-stance-reason" style="font-size: 9px; color: #94a3b8; margin-top: 2px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Darwin Gerekçesi">Piyasa rejimi ve risk analizi bekleniyor...</div>
-                                </div>
-                            </div>
-                            <div style="text-align:right;">
-                                <span style="color:#e2e8f0; font-size:10px; font-weight:600;">Mod: <span id="darwin-risk-mode" style="color:#38bdf8;">DYNAMIC</span></span>
-                                <div id="darwin-last-updated" style="font-size:8px; color:#64748b; margin-top:2px;">-</div>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -1532,7 +1515,7 @@
                 <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 6px; padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 250px;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="display: flex; align-items: center; gap: 6px;">
-                            <span class="live-dot" style="background: #10b981; box-shadow: 0 0 8px #10b981;"></span>
+                            <span id="alpacaLiveDot" class="live-dot" style="background: #10b981; box-shadow: 0 0 8px #10b981;"></span>
                             <span style="color: #10b981; font-weight: bold; font-size: 11px; letter-spacing: 0.5px;">ALPACA (HİSSE)</span>
                         </div>
                         <span id="alpacaPosCount" style="color: #fff; font-size: 11px; font-weight: bold;">(Dolu: 0/12)</span>
@@ -1573,7 +1556,7 @@
                 </div>
 
                 <!-- DARWIN AUTONOMOUS STANCE INDICATOR -->
-                <div id="darwinStanceBox" style="cursor: pointer; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; transition: all 0.2s ease;" title="Darwinian Otonom Duruş: Testere ve Çöküşte Nakit Koruma, Trendde Atak!">
+                <div id="darwinStanceTopBarBox" onclick="triggerDarwinEvolution()" style="cursor: pointer; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; transition: all 0.2s ease;" title="Darwinian Otonom Duruş: Tıkla ve Anında Evrim Sentezi Tetikle!">
                     <span class="live-dot" id="darwin-stance-dot" style="background: #f59e0b; box-shadow: 0 0 8px #f59e0b;"></span>
                     <span id="darwin-stance-main-badge" style="color: #fbbf24; font-weight: bold; font-size: 11px; letter-spacing: 0.5px;">🧬 DARWIN: DEFANS (NAKİT)</span>
                 </div>
@@ -1819,8 +1802,14 @@
             </div>
         </div>
         
-        <div style="font-size: 13px; font-weight: bold; color: #cbd5e1; margin-bottom: 8px; margin-top: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">🎯 AKTİF OPERASYONLAR (Sörf Modu)</div>
-        <div class="table-container" style="max-height: 250px; overflow-y: auto; border: 1px solid rgba(139, 92, 246, 0.2); border-radius: 6px; margin-bottom: 20px;">
+        <div style="font-size: 13px; font-weight: bold; color: #cbd5e1; margin-bottom: 8px; margin-top: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px; display: flex; align-items: center; justify-content: space-between;">
+            <div>
+                🎯 AKTİF OPERASYONLAR (Sörf Modu)
+                <span id="shadowActiveCountBadge" style="background: rgba(139, 92, 246, 0.25); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.4); padding: 2px 8px; border-radius: 12px; margin-left: 8px; font-size: 11px; font-weight: 700;">Canlı Taranıyor...</span>
+            </div>
+            <span style="font-size: 11px; color: #94a3b8; font-weight: normal;">(Aşağı kaydırarak tüm açık pozisyonları görebilirsiniz)</span>
+        </div>
+        <div class="table-container" style="max-height: 380px; overflow-y: auto; border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; margin-bottom: 20px; scrollbar-width: thin;">
           <table class="positions-table dashboard-output-table" style="width:100%; border-collapse: collapse; font-size: 12px;">
                 <thead style="background: rgba(139, 92, 246, 0.1); position: sticky; top: 0; z-index: 1;">
                     <tr>
@@ -2274,6 +2263,66 @@
         </div>
     </div>
 
+    <!-- MODAL: DARWIN GLADYATÖR ARENASI (TOP-4 LİGİ VE EVRİM) -->
+    <div class="modal-overlay" id="darwinArenaModal" style="backdrop-filter: blur(12px); background: rgba(10, 15, 30, 0.85); z-index: 99999;">
+        <div class="modal-box" style="max-width: 980px; width: 95%; background: linear-gradient(135deg, rgba(20, 24, 45, 0.95) 0%, rgba(13, 17, 30, 0.98) 100%); border: 1px solid rgba(139, 92, 246, 0.4); box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8), 0 0 30px rgba(139, 92, 246, 0.2); border-radius: 14px;">
+            <div class="modal-header" style="border-bottom: 1px solid rgba(139, 92, 246, 0.25); padding: 14px 20px;">
+                <div class="modal-title" style="display:flex; align-items:center; gap:10px;">
+                    <span style="font-size:24px;">⚔️</span> 
+                    <span style="font-weight: 800; font-size: 16px; letter-spacing: 0.5px; background: linear-gradient(90deg, #c4b5fd, #60a5fa, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+                        DARWIN GLADYATÖR ARENASI: TOP-4 SAATLİK ÖZ-DENETİM LİGİ
+                    </span>
+                </div>
+                <button class="modal-close-btn" onclick="closeModal('darwinArenaModal')">&times;</button>
+            </div>
+            <div class="modal-body" style="padding: 18px 20px; max-height: 75vh; overflow-y: auto;">
+                <!-- Telemetri Özet Kartları -->
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;">
+                    <div style="background: rgba(30, 41, 59, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #94a3b8; font-weight: 600;">⚔️ Aktif Tur</div>
+                        <div id="arenaRoundId" style="font-size: 12px; font-weight: 800; color: #facc15; margin-top: 4px; font-family: monospace;">Yükleniyor...</div>
+                    </div>
+                    <div style="background: rgba(30, 41, 59, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #94a3b8; font-weight: 600;">🎯 Saatlik İsabet Oranı</div>
+                        <div id="arenaWinRate" style="font-size: 16px; font-weight: 800; color: #34d399; margin-top: 2px;">%--</div>
+                    </div>
+                    <div style="background: rgba(30, 41, 59, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #94a3b8; font-weight: 600;">👑 Son Tur Şampiyonu</div>
+                        <div id="arenaChampion" style="font-size: 14px; font-weight: 800; color: #60a5fa; margin-top: 3px;">--</div>
+                    </div>
+                    <div style="background: rgba(30, 41, 59, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #94a3b8; font-weight: 600;">🧬 Evrim Döngüsü</div>
+                        <div id="arenaCycleCount" style="font-size: 16px; font-weight: 800; color: #c4b5fd; margin-top: 2px;">--</div>
+                    </div>
+                </div>
+
+                <!-- Genetik Sıralama Çarpanları Şeridi -->
+                <div style="background: rgba(139, 92, 246, 0.08); border: 1px solid rgba(139, 92, 246, 0.25); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="font-size: 12px; font-weight: 700; color: #c4b5fd; display: flex; align-items: center; gap: 6px;">
+                        <span>🧬 Canlı Darwin Sıralama Genleri:</span>
+                    </div>
+                    <div id="arenaGenesList" style="display: flex; gap: 12px; font-size: 11px; font-family: monospace; font-weight: 700;">
+                        <!-- JS inject -->
+                    </div>
+                </div>
+
+                <!-- 4 Grup Gladyatör Tablosu -->
+                <div id="arenaGladiatorsContainer" style="display: flex; flex-direction: column; gap: 14px;">
+                    <!-- JS inject: Kripto, Nasdaq, BIST, Muazzam Fırsat -->
+                </div>
+            </div>
+            <div class="modal-footer" style="border-top: 1px solid rgba(139, 92, 246, 0.2); display: flex; justify-content: space-between; align-items: center;">
+                <div style="font-size: 11px; color: #94a3b8;">
+                    🔄 Her saat başı otomatik snapshot & geriye dönük hakem denetimi yapılır.
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <button class="btn btn-purple" onclick="fetchDarwinArenaData()">🔄 Yenile</button>
+                    <button class="btn" onclick="closeModal('darwinArenaModal')">Kapat</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: ML TAM EKRAN GRAFİK (GLASSMORPHISM) -->
     <div class="modal-overlay" id="mlModal" style="backdrop-filter: blur(10px); background: rgba(15, 23, 42, 0.75);">
         <div class="modal-box" style="max-width: 900px; width: 95%; background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);">
@@ -2611,6 +2660,24 @@
             pnlChart.update();
         }
 
+        function updateChartData(balance) {
+            const bal = parseFloat(balance);
+            if (isNaN(bal) || bal <= 0) return;
+            lastAlpacaBalance = bal;
+            if (pnlChart && pnlChart.data && pnlChart.data.datasets && pnlChart.data.datasets[0]) {
+                const dataset = pnlChart.data.datasets[0];
+                if (dataset.data && dataset.data.length > 0) {
+                    dataset.data[dataset.data.length - 1] = bal;
+                    const firstVal = dataset.data[0] || bal;
+                    const isProfit = bal >= firstVal;
+                    const lineColor = isProfit ? '#089981' : '#f23645';
+                    dataset.borderColor = lineColor;
+                    dataset.pointBackgroundColor = lineColor;
+                    pnlChart.update('none'); // Animasyonsuz, sıfır gecikme ve sıfır titreme
+                }
+            }
+        }
+
         // ==========================================
         // FETCH DATA & LIVE STREAM
         // ==========================================
@@ -2873,20 +2940,21 @@
                     const isVirtual = p.side.includes('VIRTUAL');
                     const sideLabel = p.side.replace('VIRTUAL_', '');
 
+                // ── BLINK-FREE GÜNCELLEME: Mevcut satır varsa sadece değişen hücreler güncellenir ──
                     let tr = document.getElementById('posRow-' + p.symbol);
-                    if (!tr) {
+                    const isNew = !tr;
+
+                    if (isNew) {
+                        // YENİ POZİSYON: Tüm satırı ilk kez oluştur
                         tr = document.createElement('tr');
                         tr.id = 'posRow-' + p.symbol;
                         tr.style.transition = 'all 0.3s ease';
                         tr.style.borderBottom = '1px solid rgba(255,255,255,0.05)';
                         tr.style.background = 'rgba(15,23,42,0.4)';
-                        tbody.appendChild(tr);
-                    }
-                    
-                    tr.innerHTML = `
+                        tr.innerHTML = `
                         <td style="padding:6px 12px;">
                             <div style="display:flex; align-items:center; gap:8px;">
-                                <div style="width:3px; height:24px; background:${pnlColor}; border-radius:4px; box-shadow:0 0 8px ${pnlColor};"></div>
+                                <div style="width:3px; height:24px; background:${pnlColor}; border-radius:4px; box-shadow:0 0 8px ${pnlColor};" id="posBar-${p.symbol}"></div>
                                 <div>
                                     <b style="color:#f8fafc; font-size:14px; letter-spacing:0.5px;">${p.symbol}</b> 
                                     ${p.session_badge ? `<span style="font-size:9px; background:rgba(245,158,11,0.2); color:#f59e0b; padding:2px 4px; border-radius:4px; margin-left:4px;">${p.session_badge}</span>` : ''}
@@ -2911,26 +2979,26 @@
                             </div>
                         </td>
                         <td style="padding:6px 12px; color:#cbd5e1; font-family:'JetBrains Mono', monospace; font-size:13px;">$${formatDyn(p.entry_price)}</td>
-                        <td style="padding:6px 12px; color:#fff; font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:bold;">$${formatDyn(p.current_price)}</td>
+                        <td id="posPrice-${p.symbol}" style="padding:6px 12px; color:#fff; font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:bold;">$${formatDyn(p.current_price)}</td>
                         <td style="padding:6px 12px; font-family:'JetBrains Mono', monospace; font-size:11px; color:#94a3b8; text-align:center;">
                             ${parseFloat(p.quantity).toFixed(4)} <br><span style="font-size:10px; opacity:0.8;">($${parseFloat(p.nominal_value).toFixed(2)})</span>
                         </td>
                         <td colspan="2" style="padding:6px 12px; width:180px; vertical-align:middle;">
                             <div style="display:flex; justify-content:space-between; font-size:10px; font-family:'JetBrains Mono', monospace; margin-bottom:4px;">
-                                <span style="color:#f87171;">SL: $${formatDyn(p.stop_loss_price)}</span>
-                                <span style="color:#4ade80;">TP: $${formatDyn(p.target_profit_price)}</span>
+                                <span id="posSl-${p.symbol}" style="color:#f87171;">SL: $${formatDyn(p.stop_loss_price)}</span>
+                                <span id="posTp-${p.symbol}" style="color:#4ade80;">TP: $${formatDyn(p.target_profit_price)}</span>
                             </div>
                             <div style="width:100%; height:6px; background:rgba(0,0,0,0.5); border-radius:10px; border: 1px solid rgba(255,255,255,0.05); position:relative; overflow:hidden;">
                                 <div style="position:absolute; top:0; left:50%; width:1px; height:100%; background:rgba(255,255,255,0.3); z-index:1;"></div>
-                                <div style="height:100%; width:${progressPct}%; background:${isUp ? 'linear-gradient(90deg, transparent, #4ade80)' : 'linear-gradient(90deg, #f87171, transparent)'}; border-radius:10px; box-shadow: 0 0 8px ${pnlColor}; transition: width 0.5s ease;"></div>
+                                <div id="posProgress-${p.symbol}" style="height:100%; width:${progressPct}%; background:${isUp ? 'linear-gradient(90deg, transparent, #4ade80)' : 'linear-gradient(90deg, #f87171, transparent)'}; border-radius:10px; box-shadow: 0 0 8px ${pnlColor}; transition: width 0.5s ease;"></div>
                             </div>
                         </td>
                         <td style="padding:6px 12px; text-align:center; font-family:'JetBrains Mono', monospace;">
-                            <div style="background: ${glowColor}; border: 1px solid ${pnlColor}55; padding: 6px 10px; border-radius: 8px; box-shadow: 0 0 15px ${glowColor}; display: inline-block; min-width: 80px;">
-                                <span style="font-size: 15px; font-weight:900; color:${pnlColor}; text-shadow: 0 0 10px ${pnlColor}88;">
+                            <div id="posPnl-${p.symbol}" style="background: ${glowColor}; border: 1px solid ${pnlColor}55; padding: 6px 10px; border-radius: 8px; box-shadow: 0 0 15px ${glowColor}; display: inline-block; min-width: 80px; transition: background 0.4s ease, border-color 0.4s ease;">
+                                <span id="posPnlPct-${p.symbol}" style="font-size: 15px; font-weight:900; color:${pnlColor}; text-shadow: 0 0 10px ${pnlColor}88; transition: color 0.4s ease;">
                                     ${isUp ? '🚀' : '🩸'} ${sign}${pnlPct.toFixed(2)}%
                                 </span><br>
-                                <span style="font-size:11px; color:${isUp ? '#86efac' : '#fca5a5'}; opacity: 0.9;">($${pnl.toFixed(2)})</span>
+                                <span id="posPnlAmt-${p.symbol}" style="font-size:11px; color:${isUp ? '#86efac' : '#fca5a5'}; opacity: 0.9; transition: color 0.4s ease;">($${pnl.toFixed(2)})</span>
                             </div>
                         </td>
                         <td style="padding:6px 12px; text-align:center;">
@@ -2942,6 +3010,43 @@
                             <button class="btn btn-close" style="padding:6px 12px; font-size:11px; background:rgba(239, 68, 68, 0.1); border:1px solid #ef4444; color:#ef4444; border-radius:6px; cursor:pointer; transition:all 0.2s;" onmouseover="this.style.background='#ef4444'; this.style.color='#fff'" onmouseout="this.style.background='rgba(239, 68, 68, 0.1)'; this.style.color='#ef4444'" onclick="quickClosePosition('${p.id}')">Kapat</button>
                         </td>
                     `;
+                        tbody.appendChild(tr);
+                    } else {
+                        // MEVCUT POZİSYON: Sadece değişen hücreleri güncelle (BLINK YOK!)
+                        // 1. Fiyat hücresi
+                        const priceEl = document.getElementById('posPrice-' + p.symbol);
+                        if (priceEl) priceEl.innerText = '$' + formatDyn(p.current_price);
+
+                        // 2. PNL kutusu (renk + değer geçişli, DOM bozulmadan)
+                        const pnlBox  = document.getElementById('posPnl-' + p.symbol);
+                        const pnlPctEl = document.getElementById('posPnlPct-' + p.symbol);
+                        const pnlAmtEl = document.getElementById('posPnlAmt-' + p.symbol);
+                        if (pnlBox) {
+                            pnlBox.style.background    = glowColor;
+                            pnlBox.style.borderColor   = pnlColor + '55';
+                            pnlBox.style.boxShadow     = `0 0 15px ${glowColor}`;
+                        }
+                        if (pnlPctEl) {
+                            pnlPctEl.style.color = pnlColor;
+                            pnlPctEl.innerText   = (isUp ? '🚀' : '🩸') + ' ' + sign + pnlPct.toFixed(2) + '%';
+                        }
+                        if (pnlAmtEl) {
+                            pnlAmtEl.style.color = isUp ? '#86efac' : '#fca5a5';
+                            pnlAmtEl.innerText   = '($' + pnl.toFixed(2) + ')';
+                        }
+
+                        // 3. Sol renk çubuğu
+                        const barEl = document.getElementById('posBar-' + p.symbol);
+                        if (barEl) { barEl.style.background = pnlColor; barEl.style.boxShadow = `0 0 8px ${pnlColor}`; }
+
+                        // 4. Progress bar
+                        const prog = document.getElementById('posProgress-' + p.symbol);
+                        if (prog) {
+                            prog.style.width      = progressPct + '%';
+                            prog.style.background = isUp ? 'linear-gradient(90deg, transparent, #4ade80)' : 'linear-gradient(90deg, #f87171, transparent)';
+                            prog.style.boxShadow  = `0 0 8px ${pnlColor}`;
+                        }
+                    }
                 });
             } catch (err) {
                 console.error("fetchPositions error:", err);
@@ -3158,12 +3263,15 @@
             const rsi = (item.rsi !== null && item.rsi !== undefined) ? Number(item.rsi) : null;
             const cmf = Number(item.cmf || 0);  // Kurumsal para akışı
             const adx = Number(item.adx || 0);
+            const chg = Number(item.change_pct || 0);
             const trendConfirmed = adx >= 20 || ['EARLY_EXPLOSION', 'FRESH_BREAKOUT', 'WHALE_WAVE'].includes(item.momentum_phase);
-            // RSI bandı genişletildi: 55-72 → 50-75 (daha adil)
+            // RSI bandı genişletildi: 50-75 (daha adil)
             // CMF > 0.05 VEYA devasa hacim (>=2.0) ek şart olarak eklendi
-            // Güven eşiği 65→60 (normalize güven skoru ile uyumlu)
+            // Pozitif değişim şartı: chg >= 0.0 ve chg <= 5.0 (Tepeden alımı ve çöküşü engelle)
             const cmfOk = cmf > 0.05 || volume >= 2.0;
             return item.decision === 'BUY'
+                && chg >= 0.0
+                && chg <= 5.0
                 && volume >= 1.5
                 && rsi >= 50
                 && rsi <= 75
@@ -3269,73 +3377,9 @@
             // 1. Array'deki olası sparse (boş/hatalı) elemanları temizle (Kriptodaki numara atlamasını çözer)
             const validItems = items.filter(x => x && x.symbol);
 
-            // 2. Tüm listeyi GÜVEN SKORU + ELITE SENTINEL BONUSLARI'na göre sırala
-            validItems.sort((a, b) => {
-                let aConf = parseFloat(a.confidence_score) || 0;
-                let bConf = parseFloat(b.confidence_score) || 0;
-                
-                const applyEliteSentinel = (conf, item) => {
-                    let score = conf;
-                    const xray = item.xray_ratio !== undefined && item.xray_ratio !== null ? parseFloat(item.xray_ratio) : null;
-                    const cci = item.cci !== undefined ? parseFloat(item.cci) : 0;
-                    const bbWidth = item.bb_width !== undefined ? parseFloat(item.bb_width) : 1;
-                    const luxDist = item.lux_support_dist !== undefined ? parseFloat(item.lux_support_dist) : 1;
-                    
-                    // 1. X-Ray & Kurumsal Akış Çapraz Doğrulaması (Cross-Validation)
-                    const cmf = item.cmf !== undefined ? parseFloat(item.cmf) : 0;
-                    const changePct = item.change_pct !== undefined ? parseFloat(item.change_pct) : 0;
-
-                    if (xray !== null && xray !== -1.0) {
-                        if (xray <= 0.8) {
-                            // Taker Satış Baskın (XR Düşük)
-                            if (cmf > 0.05 && changePct > 0) {
-                                // ABSORPTION (Mal Toplama Tuzağı): Küçükler satıyor, Balina topluyor!
-                                score *= 1.08; // %8 Ağır Bonus!
-                            } else {
-                                score *= 0.90; // Gerçek kanama (%10 Ceza)
-                            }
-                        } 
-                        else if (xray >= 1.5) {
-                            // Taker Alış Baskın (XR Yüksek)
-                            if (cmf < -0.05 && changePct < 0) {
-                                // SPOOFING (FOMO Tuzağı): Küçükler alıyor, Balina tepeden basıyor!
-                                score *= 0.85; // %15 Ağır Ceza!
-                            } else {
-                                score *= 1.06; // Organik Güçlü Alım (%6 Bonus)
-                            }
-                        }
-                        else if (xray >= 1.0) {
-                            score *= 1.02; // Normal Pozitif
-                        }
-                        else {
-                            score *= 0.98; // Hafif satıcı baskın
-                        }
-                    }
-                    
-                    // 2. Alpha Thrust (Squeeze - Yay Gerilmesi)
-                    if (bbWidth > 0 && bbWidth < 0.03) score *= 1.05; // %5 Bonus (Füze hazırlığı - Dengeli)
-                    
-                    // 3. LuxAlgo (Smart Money - Order Block)
-                    if (luxDist < 0.015 && item.change_pct > 0) score *= 1.07; // %7 Bonus (Destekten Dönüş - Dengeli)
-                    
-                    // 4. Market Cipher (Momentum Dalgası)
-                    if (cci > 100) score *= 1.03; // %3 Bonus (Momentum - Dengeli)
-                    
-                    // Compound Etki (Bileşik Çarpan) Sınırı: Maksimum güven skoru 100'ü geçemez.
-                    return Math.min(score, 100);
-                };
-
-                aConf = applyEliteSentinel(aConf, a);
-                bConf = applyEliteSentinel(bConf, b);
-                
-                return bConf - aConf;
-            });
-            // 2.5 MOR (REVERSAL) KUTULARI ÖTELEME:
-            // Reversal kutuları (Mor) tüm gruplarda ilk 6 sıraya (Sarı Momentum) KESİNLİKLE giremez.
-            // En erken 7. sıradan başlayacak şekilde gruplanırlar.
-            const normals = validItems.filter(x => !x.is_reversal);
-            const reversals = validItems.filter(x => !!x.is_reversal);
-            const finalSortedItems = normals.slice(0, 6).concat(reversals).concat(normals.slice(6));
+            // 2. BACKEND MASTER SIRALAMA (Single Source of Truth & Zero Discrepancy):
+            // Backend'in _hysteresis_sort ve Tier motorunun belirlediği mutlak sıralama korunur.
+            const finalSortedItems = validItems;
             
             // 3. MÜKERRER (DUPLICATE) COINLERİ ELE: Numaraların (rank) atlaması bug'ı çözümü!
             // Aynı koin hem Trend hem Reversal listesine girdiyse, sadece güven skoru yüksek olanı (zaten sıralandı) ekranda tutar.
@@ -3426,13 +3470,14 @@
                 // Hisse Senetleri (BIST/NASDAQ) için Binance X-Ray API'si olmadığı için
                 // Gerçek Para Akışı (CMF) ve Göreceli Hacim (Vol) ile Sentetik Kurumsal Taker (XR) Gücü hesaplanır.
                 if (xrayVal === null && typeof cmfVal !== 'undefined' && cmfVal !== null && typeof volVal !== 'undefined' && volVal !== null) {
-                    let baseXr = 1.0 + (cmfVal * 2.5); // CMF genelde -0.3 ile +0.3 arasıdır
-                    if (volVal > 1.0 && cmfVal > 0) {
-                        baseXr *= (volVal + 1.0) / 2.0; // Güçlü alımda hacim XR'ı patlatır
-                    } else if (volVal > 1.0 && cmfVal < 0) {
-                        baseXr /= (volVal + 1.0) / 2.0; // Güçlü satımda hacim XR'ı ezer
+                    let cappedVol = Math.min(volVal, 3.0); // Pre-market veya aşırı hacim sapmalarını sınırla
+                    let baseXr = 1.0 + (cmfVal * 2.0); // CMF genelde -0.3 ile +0.3 arasıdır
+                    if (cappedVol > 1.0 && cmfVal > 0) {
+                        baseXr *= (cappedVol + 1.0) / 2.0; 
+                    } else if (cappedVol > 1.0 && cmfVal < 0) {
+                        baseXr /= (cappedVol + 1.0) / 2.0; 
                     }
-                    xrayVal = Math.max(0.1, Math.min(baseXr, 5.0)); // Güvenli Sınırlar
+                    xrayVal = Math.max(0.40, Math.min(baseXr, 2.50)); // Gerçekçi hisse senedi kurumsal sınırları (0.40 - 2.50)
                 }
 
                 if (xrayVal !== null && !isNaN(xrayVal)) {
@@ -3484,7 +3529,7 @@
                 // Klasik teknik analiz ile gerçek market emirleri (XR) uyuşmazsa, otonom ses tuzağı ifşa eder!
                 if (xrayVal !== null && !isNaN(xrayVal) && volVal !== null && volVal > 1.2) {
                     const chg = parseFloat(item.change_pct || 0);
-                    if (xrayVal <= 0.8 && chg > 0) {
+                    if (xrayVal <= 0.85 && chg >= 0) {
                         aiRec = "ÖLÜMCÜL TUZAK (MAL DAĞITIMI): Fiyat yeşil ama balinalar gizlice tepeden boşaltıyor! UZAK DUR!";
                         boxBorderColor = '#ef4444'; // Kan kırmızısı
                     } else if (xrayVal >= 1.5 && chg < 0) {
@@ -3497,21 +3542,27 @@
                     }
                 }
                 
+                // SEMANTİK SENKRONİZASYON: Rozet YAY ise altyazı ASLA çelişkili veya tuzak uyarısı içeremez!
+                if (item.badge && item.badge.includes("YAY")) {
+                    aiRec = item.reason || "💎 SIKIŞMA DİP CEVHERİ: Taker alıcılar hazır, patlamaya hazır!";
+                }
+                
                 // OTONOM İÇ SES - DOĞAL VE MANTIKSAL DÜŞÜNCE AKIŞI
                 // Fake hardcoded AI thoughts removed. 
                 // Now directly displaying the genuine analytical reason from the engine.
                 
-                // ─── ATR BAZLI DİNAMİK TP HESAPLAMASI ───
-                // Sabit %3 yerine piyasa oynaklığını (ATR) kullanan adil hedef
+                // ─── ATR VE RUNWAY BAZLI DİNAMİK TP HESAPLAMASI ───
                 let tpFactor = (atrPctVal / 100) * 1.5;  // ATR'nin 1.5 katı hedef
-                // Momentum fazına göre çarpan
-                if (item.momentum_phase === 'WHALE_WAVE') tpFactor *= 1.8;
-                else if (item.momentum_phase === 'EARLY_EXPLOSION') tpFactor *= 1.5;
-                else if (item.momentum_phase === 'FRESH_BREAKOUT') tpFactor *= 1.3;
-                else if (item.momentum_phase === 'PEAK_RISK') tpFactor *= 0.5;
-                else if (item.momentum_phase === 'PANIC_DUMP') tpFactor *= 0.3;
-                // Minimum %0.5, maksimum %8 sınırı
-                tpFactor = Math.min(0.08, Math.max(0.005, tpFactor));
+                if (item.runway_pct !== undefined && item.runway_pct > 0) {
+                    tpFactor = item.runway_pct / 100.0;
+                } else {
+                    if (item.momentum_phase === 'WHALE_WAVE') tpFactor *= 1.8;
+                    else if (item.momentum_phase === 'EARLY_EXPLOSION') tpFactor *= 1.5;
+                    else if (item.momentum_phase === 'FRESH_BREAKOUT') tpFactor *= 1.3;
+                    else if (item.momentum_phase === 'PEAK_RISK') tpFactor *= 0.5;
+                    else if (item.momentum_phase === 'PANIC_DUMP') tpFactor *= 0.3;
+                    tpFactor = Math.min(0.12, Math.max(0.005, tpFactor));
+                }
                 
                 const isTargetUp = !isSell;
                 const hedefPrice = parseFloat(item.price) * (1 + (isTargetUp ? tpFactor : -tpFactor));
@@ -3531,53 +3582,62 @@
                 
                 let box = document.getElementById('heatmap-box-' + item.symbol);
                 const currentIsReversal = box ? box.dataset.isReversal === 'true' : null;
+                const currentLayoutVer = box ? box.dataset.layoutVer : null;
 
-                if (!box || currentIsReversal !== isReversal) {
+                if (!box || currentIsReversal !== isReversal || currentLayoutVer !== 'v4_clean') {
                     if (!box) {
                         box = document.createElement('div');
                         box.id = 'heatmap-box-' + item.symbol;
                     }
                     box.dataset.symbol = item.symbol;
                     box.dataset.isReversal = isReversal; // Durum değişimini takip etmek için
+                    box.dataset.layoutVer = 'v4_clean';
                     box.onclick = () => { document.getElementById('newPosSymbol').value = item.symbol; openNewPositionModal(); };
                     
                     if (isReversal) {
                         // KOYU MOR / FUCHSIA NEON KUTU (REVERSAL ENGINE)
                         box.innerHTML = 
-                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 2px;">' +
-                                '<div style="display:flex; align-items:center; gap:4px; min-width:0; flex:1; overflow:hidden;">' +
-                                    '<span class="rank-badge" style="font-size:11px; font-weight:900; min-width:20px; display:inline-block;"></span>' +
-                                    '<span style="font-size:12px;">🪬</span>' +
-                                    '<span class="sym-name" style="font-weight:900; font-size:13px; color:#f0abfc; letter-spacing: -0.3px; white-space:nowrap;"></span>' +
-                                    '<span class="sym-change" style="font-size:10px; font-weight:700;"></span>' +
-                                    '<span class="conf-badge" style="font-size:9px; color:#f0abfc; background: rgba(192,38,211,0.3); padding: 1px 4px; border-radius:2px; font-weight:700;">DİP AVCISI</span>' +
+                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 3px; min-width:0;">' +
+                                '<div style="display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden;">' +
+                                    '<span class="rank-badge" style="font-size:11px; font-weight:900; white-space:nowrap; flex-shrink:0;"></span>' +
+                                    '<span style="font-size:12px; flex-shrink:0;">🪬</span>' +
+                                    '<span class="sym-name" style="font-weight:900; font-size:13px; color:#f0abfc; letter-spacing: -0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>' +
+                                    '<span class="rank-change" style="font-size:9.5px; font-weight:700; flex-shrink:0;"></span>' +
                                 '</div>' +
-                                '<span class="curr-price" style="font-weight:800; font-size:13px;"></span>' +
+                                '<div style="display:flex; align-items:center; gap:5px; flex-shrink:0; margin-left:6px;">' +
+                                    '<span class="curr-price" style="font-weight:800; font-size:12.5px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
+                                    '<span class="sym-change" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;"></span>' +
+                                '</div>' +
                             '</div>' +
-                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#e2e8f0; font-weight: 500; margin-bottom: 1px; border-bottom: 1px dashed rgba(192,38,211,0.4); padding-bottom: 1px;">' +
-                                '<span class="vol-rsi"></span>' +
-                                '<span class="hedef-price"></span>' +
+                            '<div class="conf-badge" style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom: 3px; min-width:0;"></div>' +
+                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#e2e8f0; font-weight: 500; margin-bottom: 2px; border-top: 1px dashed rgba(192,38,211,0.3); border-bottom: 1px dashed rgba(192,38,211,0.3); padding: 2px 0;">' +
+                                '<span class="vol-rsi" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;"></span>' +
+                                '<span class="hedef-price" style="flex-shrink:0; margin-left:6px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
                             '</div>' +
-                            '<div class="ai-rec-container" style="font-size:10.5px; color:#e879f9; min-height: 12px; font-weight:700; line-height:1.1; margin-bottom: 2px;" data-rec=""></div>' +
-                            '<button onclick="event.stopPropagation(); executeReversalTrade(\'' + item.symbol + '\');" style="width:100%; background: linear-gradient(90deg, #7e22ce, #c026d3); color:white; border:none; border-radius:3px; padding:1.5px 0; font-size:9.5px; font-weight:900; cursor:pointer; box-shadow: 0 0 8px rgba(192,38,211,0.6); text-shadow: 0 1px 2px rgba(0,0,0,0.7); letter-spacing:0.5px; margin-top:0px;" onmouseover="this.style.filter=\'brightness(1.2)\'" onmouseout="this.style.filter=\'brightness(1)\'">⚡ EXECUTE (İNFAZ ET)</button>';
+                            '<div class="ai-rec-container" style="font-size:10px; color:#e879f9; min-height: 12px; font-weight:700; line-height:1.2; margin-bottom: 2px;" data-rec=""></div>' +
+                            (item.decision === 'BUY' ?
+                                '<button onclick="event.stopPropagation(); executeReversalTrade(\'' + item.symbol + '\');" style="width:100%; background: linear-gradient(90deg, #7e22ce, #c026d3); color:white; border:none; border-radius:3px; padding:1.5px 0; font-size:9.5px; font-weight:900; cursor:pointer; box-shadow: 0 0 8px rgba(192,38,211,0.6); text-shadow: 0 1px 2px rgba(0,0,0,0.7); letter-spacing:0.5px; margin-top:0px;" onmouseover="this.style.filter=\'brightness(1.2)\'" onmouseout="this.style.filter=\'brightness(1)\'">⚡ EXECUTE (İNFAZ ET)</button>' :
+                                '<div style="width:100%; text-align:center; background: rgba(168,85,247,0.12); border: 1px dashed rgba(168,85,247,0.4); border-radius:3px; padding:2px 0; font-size:9px; font-weight:700; color:#f0abfc;">👁️ İZLEMEDE (Düşen Bıçak Tutulmaz)</div>');
                     } else {
-                        // STANDART KUTU (MOMENTUM)
+                        // STANDART KUTU (MOMENTUM & YARIŞ PODYUMU)
                         box.innerHTML = 
-                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 2px;">' +
-                                '<div style="display:flex; align-items:center; gap:4px; min-width:0; flex:1; overflow:hidden;">' +
-                                    '<span class="rank-badge" style="font-size:11px; font-weight:800; min-width:20px; display:inline-block;"></span>' +
-                                    '<span class="sym-name" style="font-weight:800; font-size:12.5px; color:#fbbf24; letter-spacing: -0.3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>' +
-                                    '<span class="rank-change" style="font-size:10px; font-weight:700;"></span>' +
-                                    '<span class="sym-change" style="font-size:10px; font-weight:700;"></span>' +
-                                    '<span class="conf-badge" style="font-size:10px; color:#fbbf24; background: rgba(251,191,36,0.15); padding: 1px 4px; border-radius:2px; font-weight:700;"></span>' +
+                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 3px; min-width:0;">' +
+                                '<div style="display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden;">' +
+                                    '<span class="rank-badge" style="font-size:11px; font-weight:900; white-space:nowrap; flex-shrink:0;"></span>' +
+                                    '<span class="sym-name" style="font-weight:900; font-size:13px; color:#f8fafc; letter-spacing: -0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>' +
+                                    '<span class="rank-change" style="font-size:9.5px; font-weight:700; flex-shrink:0;"></span>' +
                                 '</div>' +
-                                '<span class="curr-price" style="font-weight:800; font-size:13px;"></span>' +
+                                '<div style="display:flex; align-items:center; gap:5px; flex-shrink:0; margin-left:6px;">' +
+                                    '<span class="curr-price" style="font-weight:800; font-size:12.5px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
+                                    '<span class="sym-change" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;"></span>' +
+                                '</div>' +
                             '</div>' +
-                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#cbd5e1; font-weight: 500; margin-bottom: 2px;">' +
-                                '<span class="vol-rsi"></span>' +
-                                '<span class="hedef-price"></span>' +
+                            '<div class="conf-badge" style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom: 3px; min-width:0;"></div>' +
+                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:#cbd5e1; font-weight: 500; margin-bottom: 2px; border-top: 1px dashed rgba(255,255,255,0.08); border-bottom: 1px dashed rgba(255,255,255,0.08); padding: 2px 0;">' +
+                                '<span class="vol-rsi" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;"></span>' +
+                                '<span class="hedef-price" style="flex-shrink:0; margin-left:6px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
                             '</div>' +
-                            '<div class="ai-rec-container" style="font-size:10.5px; color:#94a3b8; display:flex; align-items:center; gap:4px; overflow:hidden;" data-rec="">' +
+                            '<div class="ai-rec-container" style="font-size:10px; min-height: 14px; margin-bottom: 1px; line-height:1.2;" data-rec="">' +
                             '</div>';
                     }
                 }
@@ -3590,8 +3650,48 @@
                     });
                 }
                 
-                let boxShadowRules = isReversal ? '0 0 12px rgba(168,85,247,0.3)' : '0 4px 6px rgba(0,0,0,0.15)';
-                box.style.cssText = 'border-radius: 6px; border: 1px solid ' + (isReversal ? 'rgba(168,85,247,0.3)' : 'rgba(255,255,255,0.05)') + '; border-left: ' + (isReversal ? '4px solid #a855f7' : ('3px solid ' + boxBorderColor)) + '; padding: 4px 8px; display:flex; flex-direction:column; justify-content:space-between; height:auto; break-inside: avoid; margin-bottom: 8px; gap:2px; transition: all 0.3s ease; cursor:pointer; background: ' + boxBgGradient + '; ' + closedStyle + ' box-shadow: ' + boxShadowRules + '; min-width:0; overflow:hidden; position:relative;';
+                // === YARIŞ SIRALAMA ROZETİ VE +4 PODYUM (Şampiyonlar Ligi Hiyerarşisi) ===
+                const rank = index + 1;
+                let rankMedal = '#' + rank;
+                let rankColor = '#64748b';
+                let cardBorder = isReversal ? '1px solid rgba(168,85,247,0.3)' : '1px solid rgba(255,255,255,0.06)';
+                let cardBorderLeft = isReversal ? '4px solid #a855f7' : ('3px solid ' + boxBorderColor);
+                let cardShadow = isReversal ? '0 0 12px rgba(168,85,247,0.3)' : '0 4px 6px rgba(0,0,0,0.2)';
+                let cardBg = boxBgGradient;
+
+                if (!isReversal) {
+                    if (rank === 1) {
+                        rankMedal = '🥇 #1 LİDER';
+                        rankColor = '#fbbf24';
+                        cardBorder = '1px solid rgba(251, 191, 36, 0.45)';
+                        cardBorderLeft = '4px solid #fbbf24';
+                        cardShadow = '0 0 16px rgba(251, 191, 36, 0.28), 0 4px 8px rgba(0,0,0,0.5)';
+                        cardBg = 'linear-gradient(135deg, rgba(251, 191, 36, 0.12) 0%, rgba(15, 23, 42, 0.95) 75%)';
+                    } else if (rank === 2) {
+                        rankMedal = '🥈 #2 TAKİPÇİ';
+                        rankColor = '#e2e8f0';
+                        cardBorder = '1px solid rgba(226, 232, 240, 0.35)';
+                        cardBorderLeft = '4px solid #cbd5e1';
+                        cardShadow = '0 0 14px rgba(226, 232, 240, 0.22), 0 4px 8px rgba(0,0,0,0.5)';
+                        cardBg = 'linear-gradient(135deg, rgba(226, 232, 240, 0.10) 0%, rgba(15, 23, 42, 0.95) 75%)';
+                    } else if (rank === 3) {
+                        rankMedal = '🥉 #3 PODYUM';
+                        rankColor = '#f59e0b';
+                        cardBorder = '1px solid rgba(245, 158, 11, 0.35)';
+                        cardBorderLeft = '4px solid #d97706';
+                        cardShadow = '0 0 12px rgba(245, 158, 11, 0.18), 0 4px 8px rgba(0,0,0,0.5)';
+                        cardBg = 'linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.95) 75%)';
+                    } else if (rank === 4) {
+                        rankMedal = '⚡ #4 KOŞUCU';
+                        rankColor = '#10b981';
+                        cardBorder = '1px solid rgba(16, 185, 129, 0.35)';
+                        cardBorderLeft = '4px solid #10b981';
+                        cardShadow = '0 0 12px rgba(16, 185, 129, 0.18), 0 4px 8px rgba(0,0,0,0.5)';
+                        cardBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.95) 75%)';
+                    }
+                }
+
+                box.style.cssText = 'border-radius: 6px; border: ' + cardBorder + '; border-left: ' + cardBorderLeft + '; padding: 6px 9px; display:flex; flex-direction:column; justify-content:space-between; height:auto; break-inside: avoid; margin-bottom: 8px; gap:2px; transition: all 0.3s ease; cursor:pointer; background: ' + cardBg + '; ' + closedStyle + ' box-shadow: ' + cardShadow + '; min-width:0; overflow:hidden; position:relative;';
                 if (isReversal) box.style.animation = 'pulse-purple 2s infinite alternate';
                 box.title = item.symbol + ' AI Analizi: ' + aiRec;
                 
@@ -3601,36 +3701,22 @@
                 } else {
                     box.classList.remove('blink-legendary');
                 }
-
-                // Momentum phase rozeti
-                const phase = item.momentum_phase || "NEUTRAL";
-                let phaseLabel = "";
-                if (phase === "EARLY_EXPLOSION") {
-                    phaseLabel = "<span style='font-size:7px;background:rgba(250,204,21,0.25);color:#fde047;padding:1px 3px;border-radius:2px;font-weight:700;'>🚀 ERKEN PATLAMA</span>";
-                    box.style.boxShadow = '0 0 8px rgba(250,204,21,0.4), 0 2px 4px rgba(0,0,0,0.15)';
-                } else if (phase === "WHALE_WAVE") {
-                    phaseLabel = "<span style='font-size:7px;background:rgba(96,165,250,0.25);color:#60a5fa;padding:1px 3px;border-radius:2px;font-weight:700;'>🐋 BALİNA</span>";
-                    box.style.boxShadow = '0 0 8px rgba(96,165,250,0.4), 0 2px 4px rgba(0,0,0,0.15)';
-                } else if (phase === "FRESH_BREAKOUT") {
-                    phaseLabel = "<span style='font-size:7px;background:rgba(74,222,128,0.2);color:#4ade80;padding:1px 3px;border-radius:2px;font-weight:700;'>💎 TAZE</span>";
-                } else if (phase === "PEAK_RISK") {
-                    phaseLabel = "<span style='font-size:7px;background:rgba(244,63,94,0.2);color:#f43f5e;padding:1px 3px;border-radius:2px;font-weight:700;'>⚠️ ZİRVE</span>";
-                } else if (phase === "PANIC_DUMP") {
-                    phaseLabel = "<span style='font-size:7px;background:rgba(239,68,68,0.3);color:#ef4444;padding:1px 3px;border-radius:2px;font-weight:800; border:1px solid #ef4444;'>🩸 ÇÖKÜŞ PANİK</span>";
-                    box.style.boxShadow = '0 0 8px rgba(239,68,68,0.5), 0 2px 4px rgba(0,0,0,0.15)';
-                    box.classList.add('blink-danger');
-                }
                 
-                box.querySelector('.sym-name').innerText = item.symbol;
+                // Temiz Sembol Adı (Kırpılmayı tamamen önle: RENDERUSDT -> RENDER)
+                const rawSym = item.symbol || '';
+                const cleanSym = rawSym.replace(/(USDT|BUSD|\.IS)$/, '');
+                const symEl = box.querySelector('.sym-name');
+                if (symEl) {
+                    symEl.innerText = cleanSym;
+                    symEl.title = rawSym;
+                }
 
-                // === YARIŞ SIRALAMA ROZETİ (#1/#2/#3 madalya, diğerleri #N) ===
-                const rank = index + 1;
                 const rankEl = box.querySelector('.rank-badge');
                 if (rankEl) {
-                    const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : ('#' + rank);
-                    rankEl.innerText = medal;
-                    rankEl.style.color = rank <= 3 ? '#fbbf24' : '#64748b';
+                    rankEl.innerText = rankMedal;
+                    rankEl.style.color = rankColor;
                 }
+
                 // Önceki sıraya göre yükseliş/düşüş göstergesi
                 const rankChangeEl = box.querySelector('.rank-change');
                 if (rankChangeEl) {
@@ -3651,19 +3737,47 @@
                     const chgVal = parseFloat(item.change_pct || 0);
                     chgEl.innerText = (chgVal > 0 ? '+' : '') + chgVal.toFixed(2) + '%';
                     chgEl.style.color = chgVal >= 0 ? '#4ade80' : '#f43f5e';
+                    chgEl.style.background = chgVal >= 0 ? 'rgba(74, 222, 128, 0.12)' : 'rgba(244, 63, 94, 0.12)';
+                    chgEl.style.border = chgVal >= 0 ? '1px solid rgba(74, 222, 128, 0.25)' : '1px solid rgba(244, 63, 94, 0.25)';
                 }
-                
-                const missileLabel = missileReady ? "<span class='missile-badge'>🚀 FÜZE</span>" : '';
-                box.querySelector('.conf-badge').innerHTML = missileLabel + (phaseLabel ? phaseLabel + ' ' : '') + 'Güven: ' + boxConfStr;
-                if (missileReady) {
-                    box.style.borderColor = 'rgba(250, 204, 21, 0.85)';
-                    box.style.boxShadow = '0 0 10px rgba(250, 204, 21, 0.35), 0 2px 4px rgba(0,0,0,0.15)';
-                    box.title = item.symbol + ' 🚀 FÜZE HAZIR | Hacim ' + volStr + 'x | RSI ' + rsiStr + ' | ' + aiRec;
+
+                // TEKİL OTORİTER ROZET (SIFIR ÇATIŞMA, SIFIR BİNDİRME)
+                const authoritativeBadge = item.badge || '👁️ İZLEMEDE';
+                let bColor = '#fbbf24', bBg = 'rgba(251, 191, 36, 0.15)', bBorder = 'rgba(251, 191, 36, 0.35)';
+                if (authoritativeBadge.includes('FÜZE') || authoritativeBadge.includes('MOMENTUM')) {
+                    bColor = '#facc15'; bBg = 'rgba(250, 204, 21, 0.2)'; bBorder = '#facc15';
+                } else if (authoritativeBadge.includes('VCP') || authoritativeBadge.includes('YAY')) {
+                    bColor = '#22d3ee'; bBg = 'rgba(6, 182, 212, 0.2)'; bBorder = '#0891b2';
+                } else if (authoritativeBadge.includes('KURUMSAL') || authoritativeBadge.includes('AKÜM') || authoritativeBadge.includes('BİRİKİM')) {
+                    bColor = '#34d399'; bBg = 'rgba(52, 211, 153, 0.2)'; bBorder = '#059669';
+                } else if (authoritativeBadge.includes('GÖRECELİ') || authoritativeBadge.includes('GÜÇ')) {
+                    bColor = '#38bdf8'; bBg = 'rgba(56, 189, 248, 0.2)'; bBorder = '#0284c7';
+                } else if (authoritativeBadge.includes('DÜZELTME') || authoritativeBadge.includes('DESTEK')) {
+                    bColor = '#a78bfa'; bBg = 'rgba(167, 139, 250, 0.2)'; bBorder = '#7c3aed';
+                } else if (authoritativeBadge.includes('TUZAK') || authoritativeBadge.includes('SATIŞ') || authoritativeBadge.includes('DÜŞÜŞ')) {
+                    bColor = '#f87171'; bBg = 'rgba(239, 68, 68, 0.2)'; bBorder = '#dc2626';
+                } else {
+                    bColor = '#94a3b8'; bBg = 'rgba(148, 163, 184, 0.15)'; bBorder = '#475569';
                 }
-                
+
+                const confBadgeEl = box.querySelector('.conf-badge');
+                if (confBadgeEl) {
+                    if (isReversal) {
+                        confBadgeEl.innerHTML = 
+                            '<span style="font-size:9.5px; color:#f0abfc; background:rgba(192,38,211,0.25); border:1px solid rgba(192,38,211,0.5); padding:1px 6px; border-radius:3px; font-weight:800; white-space:nowrap;">🪬 DİP AVCISI (REVERSAL)</span>' +
+                            '<span style="color:#e879f9; font-size:9.5px; font-weight:700; margin-left:auto; white-space:nowrap;">Güven: <b style="color:#fdf4ff;">' + boxConfStr + '</b></span>';
+                    } else {
+                        confBadgeEl.innerHTML = 
+                            '<span style="color:' + bColor + '; background:' + bBg + '; border:1px solid ' + bBorder + '; padding:1px 6px; border-radius:3px; font-weight:800; font-size:9.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:68%; display:inline-block;">' + authoritativeBadge + '</span>' +
+                            '<span style="color:#94a3b8; font-size:9.5px; font-weight:700; margin-left:auto; white-space:nowrap; display:inline-flex; align-items:center;">Güven: <b style="color:#f1f5f9; margin-left:2px;">' + boxConfStr + '</b></span>';
+                    }
+                }
+
                 const currPriceEl = box.querySelector('.curr-price');
-                currPriceEl.innerText = '$' + formattedPrice + ' ' + dirArrow;
-                currPriceEl.style.color = chgColor;
+                if (currPriceEl) {
+                    currPriceEl.innerText = '$' + formattedPrice + ' ' + dirArrow;
+                    currPriceEl.style.color = chgColor;
+                }
                 
                 // ─── ELITE SENTINEL İKONLARI (Alpha Thrust, LuxAlgo, Market Cipher) ───
                 let eliteStr = '';
@@ -3678,7 +3792,6 @@
                 }
 
                 // ─── RSI + Hacim + XRay + CMF + Elite Sentinel: Renk kodlu gösterim ───
-                // nowrap kullanarak ikonların alt satıra kayıp kutu tasarımını patlatmasını önlüyoruz.
                 box.querySelector('.vol-rsi').innerHTML =
                     '<div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; justify-content: space-between;">' + 
                     '<span>RSI(MTF):<span style="color:' + rsiColor + ';font-weight:700;margin-left:2px;">' + rsiStr + '</span></span>' +
@@ -3688,18 +3801,21 @@
                 
                 // ─── ATR Bazlı Hedef Fiyat ───
                 const hedefPriceEl = box.querySelector('.hedef-price');
-                hedefPriceEl.innerHTML = 'Hdf:<span style="color:' + (isTargetUp ? '#4ade80' : '#f43f5e') + ';font-weight:700;">$' + formattedHedef + '</span> <span style="font-size:8px;opacity:0.7;">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span>';
+                const runwayWarnStyle = parseFloat(hedefPct) < 3.5 ? 'color:#ef4444;font-weight:bold;' : (parseFloat(hedefPct) >= 5.0 ? 'color:#4ade80;font-weight:bold;' : 'opacity:0.7;');
+                hedefPriceEl.innerHTML = 'Hdf:<span style="color:' + (isTargetUp ? '#4ade80' : '#f43f5e') + ';font-weight:700;">$' + formattedHedef + '</span> <span style="font-size:8px;' + runwayWarnStyle + '">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span>';
                 
+                // ─── TEK SATIR NET TAKTİK DİREKTİF (SABİT, TİTREMESİZ, MARQUEE GÜRÜLTÜSÜ KALDIRILDI) ───
                 const recContainer = box.querySelector('.ai-rec-container');
                 if (recContainer.dataset.rec !== aiRec) {
                     recContainer.dataset.rec = aiRec;
-                    const isLegendary = (isOpen && hasConf && confScore >= 90);
-                    
                     if (isReversal) {
-                        recContainer.innerHTML = aiRec; // Reversal'da düşünce akışını direkt göster
+                        recContainer.innerHTML = aiRec;
                     } else {
-                        const aiIcon = isLegendary ? '<span style="font-size:10px; flex-shrink:0;">🧠</span>' : '<span style="font-size:8.5px; flex-shrink:0;">🎯</span>';
-                        recContainer.innerHTML = aiIcon + '<marquee scrollamount="3" style="flex:1; color:' + (isLegendary ? '#10b981' : '#94a3b8') + ';">' + aiRec + '</marquee>';
+                        recContainer.innerHTML = 
+                            '<div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%; font-size:10px; font-weight:600; color:#cbd5e1; display:flex; align-items:center; gap:4px;" title="' + aiRec + '">' +
+                            '<span style="font-size:9.5px; flex-shrink:0;">🎯</span>' +
+                            '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + aiRec + '</span>' +
+                            '</div>';
                     }
                 }
                 
@@ -3794,39 +3910,46 @@
                         openNewPositionModal();
                         showToast(`${item.symbol} seçildi. Hızlı emir penceresi açıldı.`, 'info');
                     };
+                    card.innerHTML = `
+                        <div class="ticker-top">
+                            <span class="ticker-symbol">${item.symbol}</span>
+                            <div style="display:flex; gap:4px; align-items:center;">
+                                <span class="badge-closed-holder">${closedBadgeHtml}</span>
+                                <span class="ticker-change ${chgClass}">${changeLabel || ''}</span>
+                            </div>
+                        </div>
+                        <div class="ticker-price ${tickClass}" id="price_${item.symbol}">$${formattedPrice}</div>
+                        <div class="ticker-bottom">
+                            <span class="low-val">D: ${formattedLow}</span>
+                            <span class="high-val">Y: ${formattedHigh}</span>
+                        </div>
+                        <span class="market-data-badge ${dataBadgeClass}">${dataBadge}</span>
+                        <button onclick="openForecastModal('${item.symbol}'); event.stopPropagation();" class="btn btn-purple" style="font-size:10px; padding:3px 6px; margin-top:4px; width:100%; justify-content:center;">🔮 8s Yapay Zeka Öngörüsü</button>
+                    `;
+                    grid.appendChild(card);
                 } else {
                     // Sınıfı güncelle (kapalıysa soluk, aktif işlemse özel arka plan)
                     card.className = `ticker-card ${closedClass} ${activeClass}`;
+                    
+                    // Sadece değerler değiştiğinde içeriği güncelle (Sıfır Titreme / Sıfır Blink)
+                    const elPrice = document.getElementById(`price_${item.symbol}`);
+                    if (elPrice && elPrice.innerText !== `$${formattedPrice}`) {
+                        elPrice.innerText = `$${formattedPrice}`;
+                        if (tickClass) {
+                            elPrice.className = `ticker-price ${tickClass}`;
+                        }
+                    }
+                    const elChg = card.querySelector('.ticker-change');
+                    if (elChg) {
+                        elChg.className = `ticker-change ${chgClass}`;
+                        elChg.innerText = changeLabel || '';
+                    }
+                    const elBadge = card.querySelector('.market-data-badge');
+                    if (elBadge && elBadge.innerText !== dataBadge) {
+                        elBadge.className = `market-data-badge ${dataBadgeClass}`;
+                        elBadge.innerText = dataBadge;
+                    }
                 }
-                
-                // Her halükarda DOM'a sıralı ekle (appendChild mevcut node'u sadece taşır)
-                grid.appendChild(card);
-
-                // Tick Pulse Animasyonu (Fiyat Değiştiğinde)
-                let tickClass = '';
-                if (isOpen) {
-                    if (isPriceUp) tickClass = 'price-tick-up';
-                    else if (isPriceDown) tickClass = 'price-tick-down';
-                }
-
-                const closedBadgeHtml = !isOpen ? `<span class="badge-closed-tag">KAPALI</span>` : '';
-
-                card.innerHTML = `
-                    <div class="ticker-top">
-                        <span class="ticker-symbol">${item.symbol}</span>
-                        <div style="display:flex; gap:4px; align-items:center;">
-                            ${closedBadgeHtml}
-                            ${changeLabel ? `<span class="ticker-change ${chgClass}">${changeLabel}</span>` : ''}
-                        </div>
-                    </div>
-                    <div class="ticker-price ${tickClass}" id="price_${item.symbol}">$${formattedPrice}</div>
-                    <div class="ticker-bottom">
-                        <span>D: ${formattedLow}</span>
-                        <span>Y: ${formattedHigh}</span>
-                    </div>
-                    <span class="market-data-badge ${dataBadgeClass}">${dataBadge}</span>
-                    <button onclick="openForecastModal('${item.symbol}'); event.stopPropagation();" class="btn btn-purple" style="font-size:10px; padding:3px 6px; margin-top:4px; width:100%; justify-content:center;">🔮 8s Yapay Zeka Öngörüsü</button>
-                `;
             });
         }
 
@@ -4171,6 +4294,102 @@
             if (!latestSummaryData) return;
             document.getElementById('modalMultValue').innerText = `${(latestSummaryData.dynamic_experience_multiplier || 1.2).toFixed(2)}x`;
             openModal('multiplierModal');
+        };
+
+        // DARWIN GLADYATÖR ARENASI MODAL & DATA FETCH
+        window.openDarwinArenaModal = function() {
+            openModal('darwinArenaModal');
+            fetchDarwinArenaData();
+        };
+
+        window.fetchDarwinArenaData = async function() {
+            try {
+                const res = await fetch('/api/analytics/darwin-arena');
+                if (!res.ok) return;
+                const data = await res.json();
+                
+                const roundEl = document.getElementById('arenaRoundId');
+                if (roundEl) roundEl.innerText = data.active_round_id || 'BEKLEMEDE';
+                const stats = data.all_time_stats || {};
+                const wrEl = document.getElementById('arenaWinRate');
+                if (wrEl) wrEl.innerText = `%${stats.average_win_rate_pct || 65}`;
+                const champEl = document.getElementById('arenaChampion');
+                if (champEl) champEl.innerText = stats.current_champion || 'ZROUSDT';
+                const cycleEl = document.getElementById('arenaCycleCount');
+                if (cycleEl) cycleEl.innerText = `${stats.evolution_cycles || 0} Tur`;
+
+                // Genetik Çarpanlar
+                const genes = data.genetic_ranking_multipliers || {};
+                const genesHtml = `
+                    <span style="color:#60a5fa;" title="Taker Alım Çarpanı">XR: ${genes.xr_weight_mult || 1.0}x</span> • 
+                    <span style="color:#34d399;" title="CMF Para Girişi Çarpanı">CMF: ${genes.cmf_weight_mult || 1.0}x</span> • 
+                    <span style="color:#f59e0b;" title="Hacim Patlaması Çarpanı">VOL: ${genes.vol_weight_mult || 1.0}x</span> • 
+                    <span style="color:#22d3ee;" title="VCP Sıkışması Çarpanı">VCP: ${genes.vcp_weight_mult || 1.15}x</span> • 
+                    <span style="color:#f43f5e;" title="FOMO Aşırı Alım Cezası">FOMO Cezası: ${genes.fomo_penalty_mult || 1.0}x</span>
+                `;
+                const genesEl = document.getElementById('arenaGenesList');
+                if (genesEl) genesEl.innerHTML = genesHtml;
+
+                // Gladyatör Tablosu (4 Grup)
+                const container = document.getElementById('arenaGladiatorsContainer');
+                if (!container) return;
+                const groups = data.active_gladiators || {};
+                
+                const groupTitles = {
+                    "CRYPTO": { title: "🪙 KRİPTO TOP-4 GLADYATÖRLERİ", border: "rgba(245, 158, 11, 0.4)" },
+                    "NASDAQ": { title: "🦅 US NASDAQ MEGA-CAP TOP-4", border: "rgba(96, 165, 250, 0.4)" },
+                    "BIST": { title: "🇹🇷 BIST 100/30 TOP-4", border: "rgba(16, 185, 129, 0.4)" },
+                    "MUAZZAM_FIRSAT": { title: "🔥 MUAZZAM FIRSAT & FÜZE ADAYLARI", border: "rgba(239, 68, 68, 0.4)" }
+                };
+
+                let html = '';
+                for (const [grpKey, glads] of Object.entries(groups)) {
+                    if (!glads || glads.length === 0) continue;
+                    const meta = groupTitles[grpKey] || { title: grpKey, border: "rgba(255,255,255,0.2)" };
+
+                    html += `
+                        <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid ${meta.border}; border-radius: 10px; padding: 12px 14px;">
+                            <div style="font-size: 12px; font-weight: 800; color: #f1f5f9; margin-bottom: 10px; display: flex; justify-content: space-between;">
+                                <span>${meta.title}</span>
+                                <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">Canlı PnL / Hedef İlerlemesi</span>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+                    `;
+
+                    glads.forEach(g => {
+                        const pnl = g.live_pnl_pct !== undefined ? g.live_pnl_pct : (g.pnl_pct !== undefined ? g.pnl_pct : 0.0);
+                        const isPos = pnl >= 0;
+                        const pnlColor = isPos ? '#4ade80' : '#f87171';
+                        
+                        html += `
+                            <div style="background: rgba(30, 41, 59, 0.5); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 10px; font-size: 11px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <span style="font-weight: 800; color: #f8fafc;">#${g.rank} ${g.symbol}</span>
+                                    <span style="font-weight: 800; color: ${pnlColor}; font-size: 12px;">${isPos ? '+' : ''}${pnl.toFixed(2)}%</span>
+                                </div>
+                                <div style="color: #94a3b8; font-size: 10px; display: flex; justify-content: space-between; margin-bottom: 2px;">
+                                    <span>Giriş: $${parseFloat(g.entry_price || 0).toFixed(4)}</span>
+                                    <span>Hdf: $${parseFloat(g.target_price || 0).toFixed(4)}</span>
+                                </div>
+                                <div style="color: #64748b; font-size: 9.5px; display: flex; justify-content: space-between; margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.04);">
+                                    <span>Güven: %${parseFloat(g.confidence || 50).toFixed(0)}</span>
+                                    <span>XR: ${parseFloat(g.xray_ratio || 1).toFixed(2)}x</span>
+                                </div>
+                            </div>
+                        `;
+                    });
+
+                    html += `
+                            </div>
+                        </div>
+                    `;
+                }
+
+                container.innerHTML = html || '<div style="color:#94a3b8; text-align:center; padding:20px;">Henüz aktif gladyatör tescili yok.</div>';
+
+            } catch (err) {
+                console.error("Darwin Arena Fetch Error:", err);
+            }
         };
 
         // SIMULATE TRADE MODAL
@@ -4556,8 +4775,13 @@
 
             ws.onopen = () => {
                 console.log("WebSocket Bağlantısı Kuruldu");
-                document.querySelector('.live-dot').style.backgroundColor = 'var(--up-color)';
-                showToast('WebSocket ile Canlı Veri Akışına Geçildi', 'info');
+                const dotWs = document.getElementById('dotWs');
+                if (dotWs) {
+                    dotWs.style.background = '#10b981';
+                    dotWs.style.boxShadow = '0 0 8px #10b981';
+                }
+                const healthWs = document.getElementById('apiHealthWs');
+                if (healthWs) healthWs.innerHTML = '<span id="dotWs" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span>Canlı Akış: Aktif';
             };
 
             ws.onmessage = (event) => {
@@ -4755,9 +4979,14 @@
                             });
                             
                             // ARAYÜZ YÜKÜNÜ HAFİFLETMEK İÇİN ALT PENCERELERİ 30 İLE SINIRLA (ARKA PLANDA YARIŞ DEVAM EDER)
-                            renderMarketGroup('gridCrypto', cryptoData.slice(0, 30), true, 'cryptoStatsCount');
-                            renderMarketGroup('gridBist', bistData.slice(0, 30), true, 'bistStatsCount');
-                            renderMarketGroup('gridNasdaq', nasdaqData.slice(0, 30), true, 'nasdaqStatsCount');
+                            // 1.2 saniyede en fazla 1 kez render ederek titreme ve CPU darboğazını tamamen engelle
+                            const nowTs = Date.now();
+                            if (!window._lastMarketGroupRender || nowTs - window._lastMarketGroupRender >= 1200) {
+                                window._lastMarketGroupRender = nowTs;
+                                renderMarketGroup('gridCrypto', cryptoData.slice(0, 30), true, 'cryptoStatsCount');
+                                renderMarketGroup('gridBist', bistData.slice(0, 30), true, 'bistStatsCount');
+                                renderMarketGroup('gridNasdaq', nasdaqData.slice(0, 30), true, 'nasdaqStatsCount');
+                            }
                         }
                     }
                 } catch (e) {
@@ -4767,7 +4996,13 @@
 
             ws.onclose = () => {
                 console.log("WebSocket Bağlantısı Koptu, Yeniden Bağlanılıyor...");
-                document.querySelector('.live-dot').style.backgroundColor = 'var(--down-color)';
+                const dotWs = document.getElementById('dotWs');
+                if (dotWs) {
+                    dotWs.style.background = '#ef4444';
+                    dotWs.style.boxShadow = '0 0 8px #ef4444';
+                }
+                const healthWs = document.getElementById('apiHealthWs');
+                if (healthWs) healthWs.innerHTML = '<span id="dotWs" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>Canlı Akış: Yeniden Bağlanıyor...';
                 setTimeout(connectWebSocket, 3000);
             };
         }
@@ -4805,20 +5040,21 @@
         connectWebSocket();
         fetchLiveMatrix(); // Varlık matrix verisini ilk girişte çek
 
-        // Veri yenileme sıklığını veri türüne göre ayır: canlı fiyatlar WebSocket'ten gelir.
+        // Veri yenileme sıklığı: Canlı fiyatlar zaten WebSocket'ten kesintisiz akar.
+        // Ağır matrix sorgusunu ve DOM zıplamasını sakin, istikrarlı bir tempoya alıyoruz.
         setInterval(() => {
             fetchSummary();
             fetchPositions();
-        }, 1000); // Hızlı yansıtmak için 1 saniyeye düşürüldü (sahte veri olmadan saf API hızı)
+        }, 3000); // 1s yerine 3s (Sunucuyu ve tarayıcıyı yormayan akıcı hız)
 
         setInterval(() => {
             fetchAlgorithmicStats();
             fetchHistorySummary();
             fetchAssetConfidenceIndex();
-        }, 5000); // Hızlandırıldı
+        }, 10000);
 
-        // Top15 yaris siralamasini WebSocket grid'leriyle uyumlu, gercekten canli tutar.
-        setInterval(fetchLiveMatrix, 1500);
+        // Top15 yarış sıralamasını sakin ve istikrarlı tutar (1.5s çılgınlığı yerine 8s stabil döngü)
+        setInterval(fetchLiveMatrix, 8000);
 
         // Piyasa Rejimi guncelleme (her 5s)
         fetchMarketRegime();
@@ -5799,16 +6035,15 @@ document.addEventListener("DOMContentLoaded", function() {
         const res = await fetch('/api/analytics/thought-stream');
         const d = await res.json();
         
-        const cryptoThoughts = [];
-        const stockThoughts = [];
+        let cryptoThoughts = (d.crypto_thoughts && d.crypto_thoughts.length > 0) ? [...d.crypto_thoughts] : [];
+        let stockThoughts = (d.stock_thoughts && d.stock_thoughts.length > 0) ? [...d.stock_thoughts] : [];
         
-        if (d.thoughts && d.thoughts.length > 0) {
+        // Geriye dönük yedek filtre (Eğer ayrı dizi gelmediyse)
+        if (cryptoThoughts.length === 0 && d.thoughts && d.thoughts.length > 0) {
             d.thoughts.forEach(t => {
                 const sym = (t.symbol || '').toUpperCase().trim();
-                // Gelişmiş Kripto Filtresi: İçinde USDT, USDC, BUSD, USD, TRY, BTC, ETH, SOL vb. geçiyorsa ve IS/NASDAQ/NYSE değilse.
                 const isCrypto = /USDT|USDC|BUSD|BTC|ETH|SOL|BNB|XRP|ADA|AVAX|DOGE|TIA|INJ|PEPE|SHIB/i.test(sym) && !/IS$|NASDAQ|NYSE/i.test(sym);
                 
-                // Boş / SİSTEM / GLOBAL düşünceler her iki kutuya da gitsin
                 if (!sym || sym === 'SİSTEM' || sym === 'SISTEM' || sym === 'GLOBAL') {
                     cryptoThoughts.push(t);
                     stockThoughts.push(t);
@@ -6155,6 +6390,12 @@ document.addEventListener("DOMContentLoaded", function() {
             const res = await fetch('/api/analytics/shadow-active');
             const data = await res.json();
             
+            const countBadge = document.getElementById('shadowActiveCountBadge');
+            if (countBadge) {
+                const totalCount = data.active_shadows ? data.active_shadows.length : 0;
+                countBadge.innerText = `${totalCount} Canlı Varlık Sörfte`;
+            }
+
             if (!data.active_shadows || data.active_shadows.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 16px; color:#6b7280;">Şu an aktif otonom sörf işlemi bulunmuyor... Yeni av bekleniyor.</td></tr>';
                 return;
@@ -6169,14 +6410,15 @@ document.addEventListener("DOMContentLoaded", function() {
                 const pnlColor = isWin ? 'var(--up-color)' : 'var(--down-color)';
                 const pnlSign = isWin ? '+' : '';
                 
-                // Calculate duration
+                // Calculate duration & 6-Hour Time Stop Limit
                 const openDate = new Date(t.opened_at);
                 const now = new Date();
-                const diffMs = now - openDate;
+                const diffMs = Math.max(0, now - openDate);
                 const diffMins = Math.floor(diffMs / 60000);
                 const hours = Math.floor(diffMins / 60);
                 const mins = diffMins % 60;
-                const durationStr = hours > 0 ? `${hours}s ${mins}d` : `${mins}dk`;
+                const durationStr = hours > 0 ? `${hours} sa ${mins} dk` : `${mins} dk`;
+                const isNearTimeout = hours >= 5;
 
                 const sideColor = t.side === 'BUY' ? 'var(--up-color)' : 'var(--down-color)';
 
@@ -6219,8 +6461,9 @@ document.addEventListener("DOMContentLoaded", function() {
                             <div style="height:100%; width:${Math.min(100, Math.max(0, isWin ? 50 + (Math.abs(t.unrealized_pnl_pct)*5) : 50 - (Math.abs(t.unrealized_pnl_pct)*5)))}%; background:${isWin ? 'linear-gradient(90deg, transparent, #4ade80)' : 'linear-gradient(90deg, #f87171, transparent)'}; border-radius:10px; box-shadow: 0 0 8px ${pnlColor}; transition: width 0.5s ease;"></div>
                         </div>
                     </td>
-                    <td style="padding: 14px 12px; text-align:center; color:#cbd5e1; font-size:11px; font-weight:bold;">
-                        <i class="fas fa-hourglass-half" style="color:#a78bfa; margin-right:4px;"></i>${durationStr}
+                    <td style="padding: 14px 12px; text-align:center; color:${isNearTimeout ? '#f59e0b' : '#cbd5e1'}; font-size:11px; font-weight:bold;">
+                        <i class="fas fa-hourglass-half" style="color:${isNearTimeout ? '#f59e0b' : '#a78bfa'}; margin-right:4px;"></i>${durationStr}
+                        <span style="font-size:9px; color:#64748b; display:block; margin-top:2px;">(Max 6 sa)</span>
                     </td>
                     <td style="padding: 14px 12px; text-align:right; color:#94a3b8; font-size:11px; border-radius: 0 8px 8px 0;">
                         ${t.opened_at.split(' ')[0]}<br>
@@ -6236,6 +6479,122 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     fetchShadowActive();
     setInterval(fetchShadowActive, 5000); // 5 saniyede bir canlı PnL güncelle
+
+    // DARWINIAN EVRİM VE DİNAMİK DURUŞ GÜNCELLEYİCİ
+    async function fetchDarwinStance() {
+        try {
+            const res = await fetch('/api/analytics/darwin-stance');
+            const data = await res.json();
+            if (!data || data.status !== 'success') return;
+
+            const stance = data.active_stance || 'GUARD';
+            const badgeEl = document.getElementById('darwin-stance-badge');
+            const reasonEl = document.getElementById('darwin-stance-reason');
+            const modeEl = document.getElementById('darwin-risk-mode');
+            const updatedEl = document.getElementById('darwin-last-updated');
+            const boxEl = document.getElementById('darwinStanceBox');
+            
+            const topBadgeEl = document.getElementById('darwin-stance-main-badge');
+            const topDotEl = document.getElementById('darwin-stance-dot');
+
+            // Alt Kutu Rozeti
+            if (badgeEl) {
+                if (stance === 'ATTACK') {
+                    badgeEl.innerText = '⚔️ ATAK';
+                    badgeEl.style.background = 'rgba(34, 197, 94, 0.25)';
+                    badgeEl.style.color = '#4ade80';
+                } else if (stance === 'TESTERE_SCALP') {
+                    badgeEl.innerText = '⚔️ TESTERE AVCISI';
+                    badgeEl.style.background = 'rgba(56, 189, 248, 0.25)';
+                    badgeEl.style.color = '#38bdf8';
+                } else {
+                    badgeEl.innerText = '🛡️ DEFANS';
+                    badgeEl.style.background = 'rgba(245, 158, 11, 0.25)';
+                    badgeEl.style.color = '#fbbf24';
+                }
+            }
+
+            // Gerekçe ve Rejim Özeti
+            if (reasonEl) {
+                const reg = data.market_regime || 'DİNAMİK REJİM';
+                const sniff = data.market_sniff_summary || (stance === 'GUARD' ? 'Çöküş koruması aktif' : (stance === 'TESTERE_SCALP' ? 'Testere scalp modu aktif' : 'Trend rallisi aktif'));
+                reasonEl.innerText = `${reg}: ${sniff}`;
+                reasonEl.title = `Gen #${data.generation} | Sıradaki Analiz: ${data.next_analysis_due_str || '2 saatte bir'}`;
+            }
+
+            // Risk Modu
+            if (modeEl) {
+                modeEl.innerText = `DYNAMIC (${stance})`;
+                modeEl.style.color = stance === 'ATTACK' ? '#4ade80' : (stance === 'TESTERE_SCALP' ? '#38bdf8' : '#facc15');
+            }
+
+            // Son Sentez Zamanı
+            if (updatedEl) {
+                updatedEl.innerText = data.last_analysis_time_str ? `Sentez: ${data.last_analysis_time_str}` : `Veri: ${data.current_data_size_mb || 0} MB`;
+            }
+
+            // Kutu Kenarlık ve Arka Plan Vurgusu
+            if (boxEl) {
+                if (stance === 'ATTACK') {
+                    boxEl.style.background = 'rgba(34, 197, 94, 0.12)';
+                    boxEl.style.borderColor = 'rgba(34, 197, 94, 0.4)';
+                } else if (stance === 'TESTERE_SCALP') {
+                    boxEl.style.background = 'rgba(56, 189, 248, 0.12)';
+                    boxEl.style.borderColor = 'rgba(56, 189, 248, 0.4)';
+                } else {
+                    boxEl.style.background = 'rgba(245, 158, 11, 0.12)';
+                    boxEl.style.borderColor = 'rgba(245, 158, 11, 0.4)';
+                }
+            }
+
+            // Üst Bar Göstergesi
+            if (topBadgeEl) {
+                if (stance === 'ATTACK') {
+                    topBadgeEl.innerText = '🧬 DARWIN: ATAK (BOĞA SÖRFÜ)';
+                    topBadgeEl.style.color = '#4ade80';
+                } else if (stance === 'TESTERE_SCALP') {
+                    topBadgeEl.innerText = '🧬 DARWIN: TESTERE AVCISI (SCALP)';
+                    topBadgeEl.style.color = '#38bdf8';
+                } else {
+                    topBadgeEl.innerText = '🧬 DARWIN: DEFANS (NAKİT)';
+                    topBadgeEl.style.color = '#fbbf24';
+                }
+            }
+            if (topDotEl) {
+                if (stance === 'ATTACK') {
+                    topDotEl.style.background = '#22c55e';
+                    topDotEl.style.boxShadow = '0 0 8px #22c55e';
+                } else if (stance === 'TESTERE_SCALP') {
+                    topDotEl.style.background = '#38bdf8';
+                    topDotEl.style.boxShadow = '0 0 8px #38bdf8';
+                } else {
+                    topDotEl.style.background = '#f59e0b';
+                    topDotEl.style.boxShadow = '0 0 8px #f59e0b';
+                }
+            }
+        } catch (e) {
+            console.error("fetchDarwinStance error:", e);
+        }
+    }
+    fetchDarwinStance();
+    setInterval(fetchDarwinStance, 15000); // 15 saniyede bir kontrol et
+
+    // Kullanıcı Tıkladığında Anında Evrim Sentezi Tetikleme
+    async function triggerDarwinEvolution() {
+        try {
+            const badgeEl = document.getElementById('darwin-stance-badge');
+            if (badgeEl) badgeEl.innerText = '🧬 SENTEZLENİYOR...';
+            const res = await fetch('/api/analytics/darwin-trigger-now', { method: 'POST' });
+            const data = await res.json();
+            await fetchDarwinStance();
+            if (window.showToast) {
+                window.showToast("🧬 Darwinian Otonom Evrim döngüsü başarıyla çalıştırıldı!");
+            }
+        } catch (e) {
+            console.error("triggerDarwinEvolution error:", e);
+        }
+    }
+
 
 
     // OTONOM İÇ SES (TEKNİK + LLM KARIŞIK) SÜREKLİ AKAN ŞERİT

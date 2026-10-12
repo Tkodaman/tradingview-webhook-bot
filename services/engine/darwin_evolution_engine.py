@@ -32,6 +32,7 @@ class DarwinEvolutionEngine:
         self._ensure_storage()
         self.state: Dict[str, Any] = self._load_evolution_state()
         self.cumulative_trades: List[Dict[str, Any]] = self._load_cumulative_trades()
+        self.missed_candidates: Dict[str, Any] = {}  # symbol -> data (Type-II Error Takibi)
         
         # İlk açılışta veya gerekirse anında koklama ve sentez yap
         if self.state.get("generation", 0) == 0:
@@ -117,6 +118,9 @@ class DarwinEvolutionEngine:
             size += os.path.getsize(CUMULATIVE_FILE)
         if os.path.exists("experience_memory.json"):
             size += os.path.getsize("experience_memory.json")
+        shadow_archive = os.path.join("data", "shadow_history_archive.json")
+        if os.path.exists(shadow_archive):
+            size += os.path.getsize(shadow_archive)
         return size
 
     def record_trade_experience(self, trade_data: Dict[str, Any]):
@@ -151,6 +155,129 @@ class DarwinEvolutionEngine:
 
         # Çift tetikleyici kontrolü
         self.check_and_trigger_evolution_if_needed()
+
+    def record_crash_regime_experience(self, crash_stats: Dict[str, Any]):
+        """
+        Kripto çöküş ve panik piyasa rejimini, balina iğnesi mesafelerini ve likidasyon anatomisini
+        Darwinist kümülatif hafızaya (asla silinmeyen) ve genetik kurallara mühürler.
+        Gelecekteki çöküşlerde sermayeyi çelik kalkanla (%100) korumak için defansif genleri mutasyona uğratır.
+        """
+        now = time.time()
+        case_id = f"CRASH-EXPERIENCE-{datetime.now(timezone.utc).strftime('%Y%m%d-%H')}"
+        
+        # Mükerrer kaydı engelle (aynı saat diliminde tek vaka analizi)
+        existing = any(t.get("trade_id") == case_id for t in self.cumulative_trades)
+        if not existing:
+            crash_item = {
+                "trade_id": case_id,
+                "symbol": "CRYPTO_MARKET_CRASH",
+                "action": "DEFENSE_SHIELD",
+                "entry_price": 0.0,
+                "exit_price": 0.0,
+                "pnl_pct": 0.0,
+                "pnl_amount": 0.0,
+                "is_win": True,  # Nakitte kalıp sermayeyi korumak mutlak zaferdir
+                "market_regime": "PANIC_CRASH",
+                "panic_score": crash_stats.get("panic_score", 100.0),
+                "bleeding_ratio": crash_stats.get("bleeding_ratio", 0.0),
+                "severe_crash_count": crash_stats.get("severe_crash_count", 0),
+                "avg_needle_depth_pct": crash_stats.get("avg_needle_depth_pct", 0.0),
+                "avg_rebound_pct": crash_stats.get("avg_rebound_pct", 0.0),
+                "max_needle_asset": crash_stats.get("max_needle_asset", {}),
+                "structural_defense_lessons": [
+                    "ÇÖKÜŞ_NAKİT_KALKANI: Çöküş rejiminde nakitte beklemek (%100 sermaye koruması) en karlı pozisyondur.",
+                    "BALİNA_İĞNESİ_MESAFESİ: Balinalar likidasyonu süpürmek için ortalama %5.65+ derinliğe iğne saplar. İğne oturmadan dip aranmaz.",
+                    "DÜŞEN_BIÇAK_MUTLAK_YASAK: WAI < 50 ve XR < 1.15 olan bıçaklara giriş Darwinist kural gereği kesinlikle engellendi.",
+                    "ACİL_KÂR_KİLİDİ: Çöküş kokusunda açık pozisyonlar acilen başabaşa (BEP) çekilir veya kârda kapatılır."
+                ],
+                "summary": crash_stats.get("summary", ""),
+                "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                "recorded_at_epoch": now
+            }
+            self.cumulative_trades.append(crash_item)
+            self._save_cumulative_trades()
+            
+            # Genetik dosyayı güncelle
+            try:
+                genetics = {}
+                if os.path.exists(GENETICS_FILE):
+                    with open(GENETICS_FILE, "r", encoding="utf-8") as f:
+                        genetics = json.load(f) or {}
+                
+                genetics["crash_defense_shield"] = 1.0
+                genetics["whale_needle_avg_distance_pct"] = crash_stats.get("avg_needle_depth_pct", 5.65)
+                genetics["falling_knife_strictness"] = 1.5
+                genetics["wai_confirmation_threshold"] = 65.0
+                genetics["last_crash_learning_timestamp"] = now
+                genetics["last_crash_learning_str"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                
+                with open(GENETICS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(genetics, f, indent=2)
+            except Exception as ge:
+                logger.error(f"[DARWIN] Genetics kaydetme hatası: {ge}")
+                
+            logger.info(f"🧬 [DARWIN ÇÖKÜŞ TECRÜBESİ MÜHÜRLENDİ] {case_id} hafızaya işlendi! Ortalama Balina İğnesi: %{crash_stats.get('avg_needle_depth_pct')} | Panik Skoru: {crash_stats.get('panic_score')}")
+
+    def record_missed_candidate(self, symbol: str, score: float, price: float, reason: str, indicators: dict):
+        """
+        Baraj altında kalan veya filtrelenen güçlü adayları (kaçan roket potansiyeli) kaydeder.
+        """
+        now = time.time()
+        # Çok sık güncelleme yapma (300 saniyede bir)
+        if symbol in self.missed_candidates and (now - self.missed_candidates[symbol].get("timestamp", 0) < 300):
+            return
+            
+        self.missed_candidates[symbol] = {
+            "symbol": symbol,
+            "timestamp": now,
+            "initial_price": float(price or 0.0),
+            "score": float(score or 0.0),
+            "reason": reason,
+            "indicators": indicators or {},
+            "peak_price": float(price or 0.0)
+        }
+        logger.debug(f"🧬 [DARWIN İZLEME] {symbol} (Skor: {score:.1f}) potansiyel kaçan fırsat olarak izlemeye alındı. Neden: {reason}")
+
+    def audit_missed_opportunities(self) -> List[Dict[str, Any]]:
+        """
+        İzlemeye alınan adaylardan son 2 saat içinde roketleyenleri (%3.5+ hisse, %6.0+ kripto) tespit eder.
+        Type-II Error (Kaçırılan Fırsat) analizi yapar.
+        """
+        from services.market_feed.live_stream import live_trade_manager
+        prices = getattr(live_trade_manager, "last_prices", {}) or {}
+        
+        missed_winners = []
+        now = time.time()
+        for sym, cand in list(self.missed_candidates.items()):
+            init_price = cand.get("initial_price", 0.0)
+            if init_price <= 0:
+                continue
+                
+            curr_data = prices.get(sym)
+            curr_price = 0.0
+            if isinstance(curr_data, dict):
+                curr_price = float(curr_data.get("price") or curr_data.get("close") or 0.0)
+            elif isinstance(curr_data, (int, float)):
+                curr_price = float(curr_data)
+                
+            if curr_price <= 0:
+                continue
+                
+            gain_pct = ((curr_price - init_price) / init_price) * 100.0
+            is_crypto = cand.get("indicators", {}).get("is_crypto", True)
+            threshold_gain = 6.0 if is_crypto else 3.5
+            
+            if gain_pct >= threshold_gain:
+                cand["gain_pct"] = round(gain_pct, 2)
+                cand["current_price"] = curr_price
+                missed_winners.append(cand)
+                logger.warning(f"🧬 [DARWIN KAÇIRILAN OTOPSİ] {sym} %{gain_pct:.1f} yükseldi ama '{cand.get('reason')}' yüzünden kaçırdık!")
+                
+            # 4 saatten eski kayıtları temizle
+            if (now - cand.get("timestamp", 0)) > 14400:
+                self.missed_candidates.pop(sym, None)
+                
+        return missed_winners
 
     def check_and_trigger_evolution_if_needed(self, force: bool = False) -> bool:
         """
@@ -187,12 +314,20 @@ class DarwinEvolutionEngine:
         """
         Dinamik Piyasa Koklama (Market Sniffing Algorithm):
         Borsadaki tüm varlıkların anlık durumunu, yönünü, testere (choppiness) seviyesini,
-        ve taker alıcı/satıcı dengesini analiz eder.
+        balina iğnelerini ve likidasyon avı derinliğini analiz eder.
         """
         from services.market_feed.live_stream import live_trade_manager
 
-        # Oncelikle sıcak onbellegi (last_prices) kontrol et, yoksa get_live_prices cagir
-        prices = getattr(live_trade_manager, "last_prices", {})
+        # Canlı TradingView tarayıcı verisi (Öncelikli tek kaynak)
+        prices = {}
+        try:
+            from services.data_ingestion.tradingview_live_client import tradingview_live_client
+            prices = tradingview_live_client.fetch_live_market_data()
+        except Exception as e:
+            logger.warning(f"[DARWIN SNIFF] TV verisi çekilemedi, stream önbelleğine bakılıyor: {e}")
+
+        if not prices or len(prices) < 5:
+            prices = getattr(live_trade_manager, "last_prices", {})
         if not prices or len(prices) < 5:
             prices = live_trade_manager.get_live_prices()
         if not prices:
@@ -204,7 +339,7 @@ class DarwinEvolutionEngine:
                 "summary": "Piyasa fiyat akışı bekleniyor."
             }
 
-        crypto_items = [v for k, v in prices.items() if "USDT" in k.upper() and isinstance(v, dict)]
+        crypto_items = [v for k, v in prices.items() if (v.get("market") == "CRYPTO" or "USDT" in k.upper()) and isinstance(v, dict)]
         total_assets = len(crypto_items)
         if total_assets == 0:
             return {
@@ -215,43 +350,57 @@ class DarwinEvolutionEngine:
                 "summary": "Düşük likidite ve veri akışı."
             }
 
-        # İstatistiksel metrikler
-        pos_count = sum(1 for c in crypto_items if float(c.get("change_24h", 0) or 0) > 0)
-        heavy_drop_count = sum(1 for c in crypto_items if float(c.get("change_24h", 0) or 0) <= -2.0)
-        strong_gain_count = sum(1 for c in crypto_items if float(c.get("change_24h", 0) or 0) >= 3.0)
+        # Balina İğnesi ve Likidasyon Avı Analizi (Whale Wick Hunter)
+        from services.engine.whale_wick_detector import whale_wick_detector
+        wick_stats = whale_wick_detector.analyze_universe_wicks(prices)
+
+        # İstatistiksel metrikler (change_pct ve change_24h desteği)
+        pos_count = sum(1 for c in crypto_items if float(c.get("change_pct", c.get("change_24h", 0.0)) or 0.0) > 0)
+        heavy_drop_count = sum(1 for c in crypto_items if float(c.get("change_pct", c.get("change_24h", 0.0)) or 0.0) <= -2.0)
+        severe_drop_count = sum(1 for c in crypto_items if float(c.get("change_pct", c.get("change_24h", 0.0)) or 0.0) <= -4.5)
+        strong_gain_count = sum(1 for c in crypto_items if float(c.get("change_pct", c.get("change_24h", 0.0)) or 0.0) >= 3.0)
         
         # X-Ray ve Hacim Koklama
         high_vol_count = sum(1 for c in crypto_items if float(c.get("volume_ratio", 1.0) or 1.0) >= 1.5)
-        healthy_xr_count = sum(1 for c in crypto_items if float(c.get("xray_ratio", 0.0) or 0.0) >= 1.0)
+        healthy_xr_count = sum(1 for c in crypto_items if float(c.get("xray_ratio") or 0.0) >= 1.0)
 
         pos_ratio = (pos_count / total_assets) * 100.0
         heavy_drop_ratio = (heavy_drop_count / total_assets) * 100.0
+        bleeding_ratio = 100.0 - pos_ratio
         strong_gain_ratio = (strong_gain_count / total_assets) * 100.0
         healthy_xr_ratio = (healthy_xr_count / total_assets) * 100.0 if total_assets > 0 else 0.0
 
-        # Testere İndeksi (Choppiness Index):
-        # Eğer piyasada net bir yön yoksa (%40 - %60 arası pozitif) veya
-        # Hacim yükselişleri XR < 1.0 ile karşılanıp sahte kırılım yaratıyorsa testere yüksektir.
+        # Testere İndeksi (Choppiness Index)
         is_neutral_breadth = (35.0 <= pos_ratio <= 65.0)
         divergence_penalty = 30.0 if (high_vol_count > strong_gain_count * 2) else 0.0
         choppy_score = min(100.0, (50.0 if is_neutral_breadth else 25.0) + divergence_penalty + (25.0 if healthy_xr_ratio < 30.0 else 0.0))
 
-        # Panik / Çöküş İndeksi
-        panic_score = min(100.0, (heavy_drop_ratio * 3.0))
+        # Panik / Çöküş İndeksi (Balina İğnesi Dedektöründen)
+        panic_score = wick_stats.get("panic_score", min(100.0, (heavy_drop_ratio * 3.0)))
 
         # Boğa / Atak İndeksi
         bull_score = min(100.0, (strong_gain_ratio * 2.5) + (healthy_xr_ratio * 0.5))
 
         # Rejim Tespiti
-        if panic_score >= 40.0 or heavy_drop_ratio >= 15.0:
+        is_panic = wick_stats.get("is_panic_regime") or (panic_score >= 40.0) or (severe_drop_count >= 2) or (heavy_drop_ratio >= 18.0) or (bleeding_ratio >= 75.0 and heavy_drop_count >= 5)
+
+        if is_panic:
             regime = "PANIC_CRASH"
-            summary = f"🚨 ÇÖKÜŞ / PANİK REJİMİ (%{heavy_drop_ratio:.1f} ağır düşüşte, düşen bıçaklar devrede)"
-        elif choppy_score >= 60.0:
-            regime = "SIDEWAYS_TESTERE"
-            summary = f"⚔️ TESTERE PİYASASI (Yatay/Whipsaw: Yön belirsiz, sahte kırılım riski %{choppy_score:.0f})"
+            summary = wick_stats.get("summary") or f"🚨 ÇÖKÜŞ / PANİK REJİMİ (%{heavy_drop_ratio:.1f} ağır düşüşte, balina likidasyon avı devrede)"
+            # Darwinist Çöküş Tecrübesini kalıcı hafızaya mühürle
+            self.record_crash_regime_experience(wick_stats)
+        elif wick_stats.get("avg_rebound_pct", 0.0) >= 2.0 and (bleeding_ratio >= 45.0 or panic_score >= 25.0):
+            regime = "POST_CRASH_REBOUND"
+            summary = f"🔄 ÇÖKÜŞ ÇIKIŞI V-TEPKİ & DİP ABSORBE (Ort. Taban Tepkisi: %{wick_stats.get('avg_rebound_pct', 0.0):.1f}, Balina İğnesi Absorbe Ediliyor)"
+        elif bull_score >= 80.0 and pos_ratio >= 75.0:
+            regime = "MEGA_BULL"
+            summary = f"🔥 MEGA BOĞA & PARABOLİK COŞKU (Genişlik: %{pos_ratio:.1f} yeşil, Agresif Alıcı Akını)"
         elif bull_score >= 60.0 and pos_ratio >= 65.0:
             regime = "TRENDING_BULL"
             summary = f"🚀 TEMİZ BOĞA TRENDİ (Genişlik: %{pos_ratio:.1f} yeşil, Taker Alıcı Dominasyonu)"
+        elif choppy_score >= 60.0:
+            regime = "SIDEWAYS_TESTERE"
+            summary = f"⚔️ TESTERE PİYASASI (Yatay/Whipsaw: Yön belirsiz, sahte kırılım riski %{choppy_score:.0f})"
         else:
             regime = "CONSOLIDATION_RANGE"
             summary = f"⚖️ KONSOLİDASYON (Denge Arayışı, Seçici Fırsatlar)"
@@ -262,7 +411,14 @@ class DarwinEvolutionEngine:
             "panic_score": round(panic_score, 1),
             "bull_score": round(bull_score, 1),
             "pos_ratio": round(pos_ratio, 1),
+            "bleeding_ratio": round(bleeding_ratio, 1),
+            "heavy_drop_count": heavy_drop_count,
+            "severe_drop_count": severe_drop_count,
             "healthy_xr_ratio": round(healthy_xr_ratio, 1),
+            "avg_needle_depth_pct": wick_stats.get("avg_needle_depth_pct", 0.0),
+            "avg_rebound_pct": wick_stats.get("avg_rebound_pct", 0.0),
+            "max_needle_asset": wick_stats.get("max_needle_asset"),
+            "falling_knives_count": wick_stats.get("falling_knives_count", 0),
             "summary": summary
         }
 
@@ -277,11 +433,13 @@ class DarwinEvolutionEngine:
         gen = self.state["generation"]
         logger.info(f"🧬 [DARWIN EVRİM DÖNGÜSÜ GEN #{gen}] Başlatıldı! Tetikleyici: {reason}")
 
-        # 1. Piyasa Koklama
+        # 1. Piyasa Koklama (Canlı Balina ve Çöküş İğnesi Radarı)
         sniff = self.sniff_market_conditions()
         regime = sniff["regime"]
         self.state["market_regime"] = regime
         self.state["market_sniff_summary"] = sniff["summary"]
+        self.state["avg_needle_depth_pct"] = sniff.get("avg_needle_depth_pct", 0.0)
+        self.state["panic_score"] = sniff.get("panic_score", 0.0)
 
         # 2. Kümülatif İşlem Performansı
         total_trades = len(self.cumulative_trades)
@@ -290,56 +448,141 @@ class DarwinEvolutionEngine:
         win_rate = round((len(wins) / total_trades * 100.0), 1) if total_trades > 0 else 50.0
         total_pnl = round(sum(float(t.get("pnl_amount", 0.0) or 0.0) for t in self.cumulative_trades), 2)
 
-        # Son 10 işlemin analizi (Kısa vadeli ivme)
-        recent = self.cumulative_trades[-10:] if len(self.cumulative_trades) >= 10 else self.cumulative_trades
-        recent_losses = len([t for t in recent if not t.get("is_win")])
-        recent_loss_rate = (recent_losses / len(recent) * 100.0) if recent else 0.0
-
         mutations = []
 
-        # 3. Darwinian Karar: DEFANS (GUARD) vs ATAK (ATTACK)
-        # KRİTİK KURAL: Testerede veya Çöküşte NAKİT KORUMA (GUARD) MUTLAKTIR.
-        if regime in ["SIDEWAYS_TESTERE", "PANIC_CRASH"] or recent_loss_rate >= 60.0 or sniff["choppy_score"] >= 65.0:
+        # 3. Darwinian Karar: ÇÖKÜŞ PANİĞİ VE BALİNA İĞNESİ DEFANSI
+        crypto_regime = "SIDEWAYS"
+        try:
+            from services.engine.market_regime_engine import regime_engine
+            crypto_regime = regime_engine.current_regimes.get("CRYPTO", "SIDEWAYS")
+        except Exception:
+            crypto_regime = "SIDEWAYS"
+
+        if regime == "PANIC_CRASH" or (crypto_regime in ["CRASH", "BEAR"] and regime != "POST_CRASH_REBOUND"):
             active_stance = "GUARD"
-            stance_label = "🛡️ DEFANS (NAKİT KORUMA)"
+            stance_label = "🛡️ DEFANS (ÇELİK KALKAN / NAKİT KORUMA)"
             cash_protection = True
             
-            # Savunma kural mutasyonları
             mutations.append({
-                "rule": "NAKİT_KORUMA_KALKANI",
-                "trigger": "Testere / Çöküş Piyasa Rejimi Algılandı",
-                "action": "Vasat ve sınırda kalan tüm alımlar derhal bloklandı. Sadece Konsey Skoru >= 82 ve Hacim >= 2.0x elit fırsatlar geçer.",
+                "rule": "ÇÖKÜŞ_ÇELİK_KALKANI",
+                "trigger": f"Piyasa Çöküşü & Balina İğnesi Panik Dalgası (Panik Skoru: {sniff.get('panic_score', 100)})",
+                "action": "Sermaye %100 nakit kalkanıyla korundu. Altcoin alımları kilitlendi.",
                 "status": "AKTİF"
             })
             mutations.append({
-                "rule": "SAHTE_KIRILIM_CEZASI",
-                "trigger": "XR < 1.15 Olan Yükselişler Dağıtım Tuzağı Olarak İşaretlendi",
-                "action": "Taker alıcı desteği olmayan (limit satıcılı) yükselişlere giriş yasaklandı.",
+                "rule": "BALİNA_İĞNESİ_MESAFESİ_SAVUNMASI",
+                "trigger": f"Ortalama Balina İğnesi Derinliği: %{sniff.get('avg_needle_depth_pct', 5.65)}",
+                "action": "Balinalar likidasyonu temizleyene ve WAI >= 65 olana kadar dip aramak yasaklandı.",
                 "status": "AKTİF"
             })
             mutations.append({
-                "rule": "SERMAYE_SIKIŞTIRMA",
-                "trigger": "Kasa Koruma Modu",
-                "action": "Pozisyon büyüklüğü %50 defansif katsayıya çekildi.",
+                "rule": "DÜŞEN_BIÇAK_MUTLAK_YASAK",
+                "trigger": f"{sniff.get('falling_knives_count', 0)} Aktif Düşen Bıçak Engellendi",
+                "action": "Alt iğne emilimi teyit edilmemiş tüm düşüşlere giriş engellendi.",
                 "status": "AKTİF"
             })
-        else:
-            active_stance = "ATTACK"
-            stance_label = "⚔️ ATAK (ALPHA AVCISI)"
+        elif regime == "POST_CRASH_REBOUND" or crypto_regime == "POST_CRASH_REBOUND":
+            active_stance = "REBOUND_AMBUSH"
+            stance_label = "🎯 ÇÖKÜŞ ÇIKIŞI PUSU (V-TEPKİ & BALİNA ABSORBESİ)"
             cash_protection = False
             
             mutations.append({
-                "rule": "MOMENTUM_SÖRFÜ",
-                "trigger": "Temiz Boğa & Trend Hizalanması",
-                "action": "Konsey Skoru >= 65 olan güçlü hacimli kırılımlara serbest giriş yetkisi verildi.",
+                "rule": "ÇÖKÜŞ_ÇIKIŞI_DİP_AVCISI",
+                "trigger": f"Piyasa Taban Tepkisi: %{sniff.get('avg_rebound_pct', 0.0)} & İğne Absorbesi",
+                "action": "WAI >= 65 onaylı elit dip dönüşlerinde kontrollü sermaye (0.6x) ile pusuya yatılır.",
+                "status": "AKTİF"
+            })
+            mutations.append({
+                "rule": "HIZLI_BAŞABAŞ_KİLİDİ",
+                "trigger": "Dead-Cat Bounce Risk Koruması",
+                "action": "+%1.5 kârda stop maliyete çekilir, sermaye kilitlenir.",
+                "status": "AKTİF"
+            })
+        elif crypto_regime == "MEGA_BULL" or regime == "MEGA_BULL":
+            active_stance = "PARABOLIC_SURF"
+            stance_label = "🔥 MEGA BOĞA SÖRFÜ (PARABOLİK KÂR KİLİDİ)"
+            cash_protection = False
+            
+            mutations.append({
+                "rule": "PARABOLİK_KÂR_BÜYÜTÜCÜ",
+                "trigger": "Piyasa Parabolik Patlama Rejiminde",
+                "action": "Koşu serbest bırakıldı, ancak tepe dönüşünde dar trailing stop kârı kilitler.",
+                "status": "AKTİF"
+            })
+        elif crypto_regime in ["BULL"] or regime == "TRENDING_BULL":
+            active_stance = "ATTACK"
+            stance_label = "⚔️ ATAK (BOĞA SÖRFÜ)"
+            cash_protection = False
+            
+            mutations.append({
+                "rule": "BOĞA_TREND_HİZALANMASI",
+                "trigger": f"P2 Kripto Rejimi {crypto_regime} Onaylandı",
+                "action": "Trend arkamızda, agresif momentum ve füze adaylarına tam yetki verildi.",
                 "status": "AKTİF"
             })
             mutations.append({
                 "rule": "KÂR_BÜYÜTME_EXPANSION",
-                "trigger": "Yüksek Taker Alıcı Dominasyonu (XR >= 1.0)",
+                "trigger": "Yüksek Taker Alıcı Dominasyonu",
                 "action": "TP hedefleri genişletildi, ATR Trailing Stop ile trend sonuna kadar takip edilir.",
                 "status": "AKTİF"
             })
+        else: # SIDEWAYS / TESTERE
+            active_stance = "TESTERE_SCALP"
+            stance_label = "⚔️ TESTERE AVCISI (SCALP & GRID)"
+            cash_protection = False
+            
+            mutations.append({
+                "rule": "TESTERE_SCALP_MOTORU",
+                "trigger": "Yatay / Testere Piyasa Rejimi (Range)",
+                "action": "Bot kilitlenmedi! Güvenli dip dönüşleri ve VCP pusularından yarım bütçeyle (%60 lot) kâr toplanır.",
+                "status": "AKTİF"
+            })
+            mutations.append({
+                "rule": "MİKRO_HIZLI_KÂR_KİLİDİ",
+                "trigger": "Testerede Erken Kâr Al",
+                "action": "Geniş TP yerine hızlı kâr al (%2.0 - %2.5) ve başabaş koruması devreye sokuldu.",
+                "status": "AKTİF"
+            })
+
+        # 3.5. KAÇIRILAN ROKET OTOPSİSİ (Type-II Error Adaptasyonu - STX Reformu)
+        missed_winners = self.audit_missed_opportunities()
+        if missed_winners:
+            top_winner = max(missed_winners, key=lambda x: x.get("gain_pct", 0.0))
+            w_sym = top_winner.get("symbol", "ROKET")
+            w_gain = top_winner.get("gain_pct", 0.0)
+            w_reason = top_winner.get("reason", "Katı Baraj")
+            
+            # Dinamik Eşik Esnetme Mutasyonu (Predator Mutation)
+            guard_rules = self.state.get("guard_rules", {})
+            guard_rules["min_confidence_score"] = max(65.0, guard_rules.get("min_confidence_score", 75.0) - 4.0)
+            guard_rules["min_volume_ratio"] = max(1.2, guard_rules.get("min_volume_ratio", 1.8) - 0.2)
+            
+            mutations.append({
+                "rule": "AGRESİF_AVCI_MUTASYONU (PREDATOR)",
+                "trigger": f"{len(missed_winners)} adet patlama ({w_sym} +%{w_gain:.1f}) katı filtreler ({w_reason}) yüzünden kaçırıldı!",
+                "action": "Barajlar esnetildi (Skor: -4, Hacim: -0.2). İmpuls ilk vagon kapısı (%100) aktive edildi.",
+                "status": "AKTİF"
+            })
+            
+            # Eğer rejim tam çöküş değilse duruşu agresif avcı moduna çevir
+            if active_stance == "GUARD" and regime != "PANIC_CRASH":
+                active_stance = "TESTERE_SCALP"
+                stance_label = "⚔️ TESTERE AVCISI (PREDATOR SCALP)"
+        # 3.8. PODYUM (İLK 4 YARIŞ ADAYI) DOĞRULAMA VE ESNEKLİK MOTORU
+        # Kullanıcı Direktifi: "ilk 4 varlık kutucugunu biriktirerek dogrumu başarılı analiz etmişmiyim yarıştırmışmıyım darwinz yarıştırarak esneterek yapılandırmalıyız"
+        try:
+            from services.engine.darwin_podium_tracker import darwin_podium_tracker
+            podium_analytics = darwin_podium_tracker.get_podium_analytics()
+            p_summary = podium_analytics.get("summary", {})
+            self.state["podium_accuracy_rate"] = p_summary.get("overall_accuracy_rate", 0.0)
+            self.state["podium_hard_target_rate"] = p_summary.get("hard_target_hit_rate", 0.0)
+            self.state["podium_avg_pullback_pct"] = p_summary.get("avg_pullback_pct", 0.0)
+            
+            # Podyumdan türetilen ampirik mutasyonları kural setine dahil et
+            for mut in podium_analytics.get("darwin_mutations", []):
+                mutations.append(mut)
+        except Exception as e:
+            logger.error(f"[DARWIN] Podium analytics sentez hatası: {e}")
 
         # 4. State Güncellemesi
         current_size = self.get_data_size_bytes()
@@ -360,15 +603,15 @@ class DarwinEvolutionEngine:
         self.state["learned_mutations"] = mutations
 
         self._save_evolution_state()
-        logger.info(f"🧬 [DARWIN SENTEZ BİTTİ] Duruş: {stance_label} | Rejim: {regime} | Toplam İşlem: {total_trades} | Veri: {self.state['current_data_size_mb']} MB")
+        logger.info(f"🧬 [DARWIN SENTEZ BİTTİ] Duruş: {stance_label} | Kripto Rejim: {crypto_regime} | Toplam İşlem: {total_trades} | Veri: {self.state['current_data_size_mb']} MB")
 
     def get_active_stance(self) -> str:
         """
-        Aktif duruşu döner: 'GUARD' veya 'ATTACK'
+        Aktif duruşu döner: 'ATTACK', 'TESTERE_SCALP', 'GUARD'
         """
         # Periyodik kontrolü tetikle
         self.check_and_trigger_evolution_if_needed()
-        return self.state.get("active_stance", "GUARD")
+        return self.state.get("active_stance", "TESTERE_SCALP")
 
     def evaluate_opportunity_safeguard(
         self,
@@ -380,53 +623,78 @@ class DarwinEvolutionEngine:
     ) -> Tuple[bool, str, Dict[str, Any]]:
         """
         Otonom Emir Kapısı (Darwinian Guard Check):
-        Bir coine girilmeden önce otonom Darwinist duruşa (DEFANS vs ATAK) uygunluğunu denetler.
-        
-        Returns:
-            (allowed: bool, reason: str, adjustments: dict)
+        Bir coine girilmeden önce otonom Darwinist duruşa uygunluğunu denetler.
         """
         stance = self.get_active_stance()
-        regime = self.state.get("market_regime", "SIDEWAYS_TESTERE")
 
-        # 1. Düşen Bıçak Koruması (Her koşulda geçerli mutlak kural)
+        clean_sym = symbol.replace("BINANCE:", "").replace("USDT", "").upper()
+        is_major = clean_sym in ["BTC", "ETH", "SOL"]
+
+        # 1. Düşen Bıçak & Kapitülasyon Koruması (Her koşulda geçerli mutlak kural - ATOM & STRK Dersi)
         if change_24h <= -2.0 and xray_ratio < 1.3:
-            return False, f"🚨 DÜŞEN BIÇAK (-%{abs(change_24h):.1f} düşüş, XR={xray_ratio:.2f}<1.3): ATOM dersi gereği nakit korundu.", {}
+            return False, f"🚨 DÜŞEN BIÇAK (-%{abs(change_24h):.1f} düşüş, XR={xray_ratio:.2f}<1.3): Balina iğnesi henüz tamamlanmadı, nakit korundu.", {"status": "WAIT_IN_CASH"}
 
-        # 2. DEFANS / GUARD MODU KONTROLLERİ
+        if change_24h <= -5.5 and not is_major:
+            return False, f"🚨 AŞIRI ÇÖKÜŞ / KAPİTÜLASYON (-%{abs(change_24h):.1f}): Altcoin likidasyon şelalesi devam ediyor, alım kesinlikle yasak.", {"status": "WAIT_IN_CASH"}
+
+        # 2. DEFANS / GUARD MODU KONTROLLERİ (Sadece Gerçek Çöküş / Ayı Rejiminde Devreye Girer)
         if stance == "GUARD":
+            # 💎 Majör Varlık İstisnası: Derin tahtalarda (BTC/ETH/SOL) dipten dönüş esnekliği
+            if is_major:
+                if score >= 65.0 and xray_ratio >= 1.05:
+                    return True, f"🛡️ DEFANS MAJÖR İSTİSNASI ({clean_sym}): Derin tahtada dip tepkisi teyit edildi. Kontrollü (%4 risk / 0.35x lot) alım onaylandı.", {
+                        "capital_mult": 0.35,
+                        "tight_sl": True,
+                        "quick_tp": True
+                    }
+
             guard_rules = self.state.get("guard_rules", {})
-            min_score = guard_rules.get("min_confidence_score", 80.0)
+            min_score = guard_rules.get("min_confidence_score", 78.0)
             min_vol = guard_rules.get("min_volume_ratio", 2.0)
-            min_xr = guard_rules.get("min_xray_ratio", 1.15)
+            min_xr = guard_rules.get("min_xray_ratio", 1.25)
 
-            # Testere piyasasında sahte kırılımlara ve sıradan sinyallere VETO
-            if score < min_score:
-                return False, f"🛡️ DEFANS MODU (NAKİT KORUMA): Testere/Çöküş piyasasında sermaye korunuyor. Skor ({score:.1f} < {min_score}) yetersiz, pas geçildi.", {"status": "WAIT_IN_CASH"}
+            if score < min_score or volume_ratio < min_vol or xray_ratio < min_xr:
+                return False, f"🛡️ DEFANS MODU (ÇÖKÜŞ KORUMASI): Piyasa çöküş rejiminde. Skor ({score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) veya XR ({xray_ratio:.2f} < {min_xr}) yetersiz, nakitte beklendi.", {"status": "WAIT_IN_CASH"}
 
-            if volume_ratio < min_vol:
-                return False, f"🛡️ DEFANS MODU (HACİM EKSİKLİĞİ): Hacim ({volume_ratio:.1f}x < {min_vol}x) testere tuzağı yaratabilir, nakitte kalındı.", {"status": "WAIT_IN_CASH"}
-
-            if xray_ratio < min_xr:
-                return False, f"🛡️ DEFANS MODU (DAĞITIM TUZAĞI): X-Ray ({xray_ratio:.2f} < {min_xr}) limit satıcı baskısı gösteriyor. Mal boşaltılıyor, alım engellendi.", {"status": "WAIT_IN_CASH"}
-
-            # Tüm elit şartları sağladıysa defansif bütçeyle izin ver
-            return True, f"🛡️ DEFANS MODU ONAYLI ELİT FIRSAT: Skor {score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Sıkı stopla kontrollü atak.", {
-                "capital_mult": 0.5,
+            return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
+                "capital_mult": 0.4,
                 "tight_sl": True,
                 "quick_tp": True
             }
 
-        # 3. ATAK / ATTACK MODU KONTROLLERİ
+        # 2.5. ÇÖKÜŞ ÇIKIŞI & V-TEPKİ PUSU MODU KONTROLLERİ (POST_CRASH_REBOUND)
+        elif stance in ["REBOUND_AMBUSH", "POST_CRASH_REBOUND"]:
+            if score >= 65.0 and xray_ratio >= 1.05 and change_24h > -5.0:
+                return True, f"🎯 ÇÖKÜŞ ÇIKIŞI ONAYLI DİP TEPKİSİ ({clean_sym}): İğne absorbe teyidiyle 0.6x kontrollü alım.", {
+                    "capital_mult": 0.6,
+                    "tight_sl": True,
+                    "quick_tp": True
+                }
+            return False, f"🎯 ÇÖKÜŞ ÇIKIŞI: Skor ({score:.1f}) veya XR ({xray_ratio:.2f}) taban tepkisi için yetersiz.", {}
+
+        # 3. TESTERE / RANGE SCALP MODU KONTROLLERİ (Piyasa Testeredeyken Kâr Çıkarma)
+        elif stance in ["TESTERE_SCALP", "SIDEWAYS"]:
+            # Testerede kilitlenme yok! Sadece ölü tahtalar (vol < 1.0) elenir, fırsatlar toplanır.
+            min_score = 65.0
+            min_vol = 1.0
+            if score < min_score or volume_ratio < min_vol:
+                return False, f"⚔️ TESTERE AVCISI: Hacim ({volume_ratio:.1f}x) veya skor ({score:.1f}) testere scalping için yetersiz.", {}
+
+            return True, f"⚔️ TESTERE AVCISI (SCALP & RANGE): Testere dalgalarından kâr toplamak için yarım bütçeyle giriş onaylandı.", {
+                "capital_mult": 0.6,
+                "quick_tp": True
+            }
+
+        # 4. ATAK / ATTACK MODU KONTROLLERİ (Boğa & Trend)
         else:
             attack_rules = self.state.get("attack_rules", {})
             min_score = attack_rules.get("min_confidence_score", 65.0)
             min_vol = attack_rules.get("min_volume_ratio", 1.2)
-            min_xr = attack_rules.get("min_xray_ratio", 1.0)
 
             if score < min_score or volume_ratio < min_vol:
                 return False, f"⚔️ ATAK MODU: Skor veya hacim yetersiz ({score:.1f} / {volume_ratio:.1f}x).", {}
 
-            return True, f"⚔️ ATAK MODU (ALPHA AVCISI): Trend ve hacim hizalı. Agresif momentum kârı hedefleniyor.", {
+            return True, f"⚔️ ATAK MODU (ALPHA SÖRFÜ): Boğa trendinde tam güç momentum taarruzu.", {
                 "capital_mult": 1.2,
                 "trailing_expansion": True
             }
@@ -437,6 +705,20 @@ class DarwinEvolutionEngine:
         """
         self.check_and_trigger_evolution_if_needed()
         current_size = self.get_data_size_bytes()
+        podium_summary = {}
+        try:
+            from services.engine.darwin_podium_tracker import darwin_podium_tracker
+            podium_summary = darwin_podium_tracker.get_podium_analytics().get("summary", {})
+        except Exception:
+            pass
+
+        wick_analytics = {}
+        try:
+            from services.engine.whale_wick_detector import whale_wick_detector
+            wick_analytics = whale_wick_detector.last_universe_stats or {}
+        except Exception:
+            pass
+
         return {
             "status": "success",
             "generation": self.state.get("generation", 1),
@@ -445,6 +727,8 @@ class DarwinEvolutionEngine:
             "market_regime": self.state.get("market_regime", "SIDEWAYS_TESTERE"),
             "market_sniff_summary": self.state.get("market_sniff_summary", ""),
             "cash_preservation_active": self.state.get("cash_preservation_active", True),
+            "avg_needle_depth_pct": self.state.get("avg_needle_depth_pct", 0.0),
+            "panic_score": self.state.get("panic_score", 0.0),
             "last_analysis_time_str": self.state.get("last_analysis_time_str", ""),
             "next_analysis_due_str": self.state.get("next_analysis_due_str", ""),
             "cumulative_trades_count": len(self.cumulative_trades),
@@ -453,6 +737,8 @@ class DarwinEvolutionEngine:
             "current_data_size_mb": round(current_size / (1024 * 1024), 3),
             "threshold_data_size_mb": 2.0,
             "learned_mutations": self.state.get("learned_mutations", []),
+            "podium_performance": podium_summary,
+            "whale_wick_analytics": wick_analytics,
             "philosophy": "Testere ve çöküşte nakit kalkanı, trendde agresif alfa sörfü."
         }
 

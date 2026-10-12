@@ -73,12 +73,6 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                 positions_for_dashboard = [
                     p.model_dump() for p in live_trade_manager.positions.values() if p.status in ["OPEN", "SHADOW_OPEN"]
                 ]
-                import json
-                try:
-                    with open("debug_positions.json", "w") as f:
-                        json.dump(positions_for_dashboard, f)
-                except Exception:
-                    pass
 
 
                 # Bot uptime hesapla

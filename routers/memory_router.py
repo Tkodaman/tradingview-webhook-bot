@@ -19,16 +19,25 @@ def get_experience_memory_summary():
     """
     data = experience_memory_engine.get_summary().model_dump()
     
-    # Portföyü frontend'e taşıyalım
-    portfolio_path = os.path.join(os.getcwd(), "portfolio_memory.json")
-    active_portfolio = []
-    if os.path.exists(portfolio_path):
-        try:
-            with open(portfolio_path, "r", encoding="utf-8") as f:
-                p_data = json.load(f)
-                active_portfolio = p_data.get("crypto_portfolio", {}).get("assets", [])
-        except Exception:
-            pass
+    # Canlı açık pozisyonları portföy tablosuna taşıyalım
+    try:
+        from services.market_feed.live_stream import live_trade_manager
+        active_portfolio = [
+            {
+                "symbol": p.symbol,
+                "status": "ACTIVE_TRAILING" if getattr(p, "trailing_stop_activated", False) else "HOLD",
+                "market": p.market,
+                "entry_price": p.entry_price,
+                "current_price": p.current_price,
+                "pnl_pct": getattr(p, "unrealized_pnl_pct", 0.0),
+                "unrealized_pnl": getattr(p, "unrealized_pnl", 0.0),
+                "side": p.side,
+                "quantity": p.quantity
+            }
+            for p in live_trade_manager.positions.values() if p.status == "OPEN"
+        ]
+    except Exception:
+        active_portfolio = []
             
     data["active_portfolio"] = active_portfolio
 

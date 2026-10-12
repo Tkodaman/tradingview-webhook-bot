@@ -3,6 +3,10 @@ import numpy as np
 from sklearn.ensemble import IsolationForest
 import yfinance as yf
 import datetime
+import logging
+
+# yfinance hata çıktılarını sustur
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 class MLWickDetector:
     def __init__(self, contamination=0.05):

@@ -25,8 +25,20 @@ class AlpacaBroker(BaseBroker):
         if secret_key:
             os.environ["APCA_API_SECRET_KEY"] = secret_key
 
+        # Otomatik Tespit: PK ile başlayan anahtarlar kesinlikle Paper anahtarıdır.
+        if api_key and api_key.startswith("PK"):
+            paper = True
+
         self.is_paper = paper
         base_url = 'https://paper-api.alpaca.markets' if paper else 'https://api.alpaca.markets'
+        
+        # Hızlandırma & Kalkan: Bakiye önbelleği ve yetki hatası soğuma süresi
+        import time
+        self._cached_equity = 0.0
+        self._cached_cash = 0.0
+        self._last_balance_ts = 0.0
+        self._auth_failed_cooldown = 0.0
+        self._cache_ttl = 15.0  # 15 saniye önbellek (blokajı önler)
         
         if not tradeapi:
             logger.error("alpaca_trade_api not installed. Run 'pip install alpaca-trade-api'.")
@@ -45,22 +57,50 @@ class AlpacaBroker(BaseBroker):
     def get_account_balance(self) -> float:
         if not self.api:
             return 0.0
+        import time
+        now = time.time()
+        # Yetkilendirme hatası varsa 60 saniye boyunca ağı kilitleme
+        if now < self._auth_failed_cooldown:
+            return self._cached_equity
+        if (now - self._last_balance_ts) < self._cache_ttl and self._cached_equity > 0:
+            return self._cached_equity
         try:
             account = self.api.get_account()
-            return float(account.equity)
+            self._cached_equity = float(account.equity)
+            self._cached_cash = float(account.cash)
+            self._last_balance_ts = now
+            return self._cached_equity
         except Exception as e:
-            logger.error(f"Alpaca: Error fetching balance: {e}")
-            return 0.0
+            err_msg = str(e).lower()
+            if "not authorized" in err_msg or "unauthorized" in err_msg or "401" in err_msg or "400" in err_msg:
+                self._auth_failed_cooldown = now + 60.0
+                logger.warning(f"Alpaca: Yetki hatası ({e}) — 60 saniye soğumaya alındı, akış yavaşlatılmıyor.")
+            else:
+                logger.error(f"Alpaca: Error fetching balance: {e}")
+            return self._cached_equity
 
     def get_cash_balance(self) -> float:
         if not self.api:
             return 0.0
+        import time
+        now = time.time()
+        if now < self._auth_failed_cooldown:
+            return self._cached_cash
+        if (now - self._last_balance_ts) < self._cache_ttl and self._cached_cash > 0:
+            return self._cached_cash
         try:
             account = self.api.get_account()
-            return float(account.cash)
+            self._cached_equity = float(account.equity)
+            self._cached_cash = float(account.cash)
+            self._last_balance_ts = now
+            return self._cached_cash
         except Exception as e:
-            logger.error(f"Alpaca: Error fetching cash: {e}")
-            return 0.0
+            err_msg = str(e).lower()
+            if "not authorized" in err_msg or "unauthorized" in err_msg or "401" in err_msg or "400" in err_msg:
+                self._auth_failed_cooldown = now + 60.0
+            else:
+                logger.error(f"Alpaca: Error fetching cash: {e}")
+            return self._cached_cash
 
     def _format_symbol(self, symbol: str) -> str:
         sym = symbol.upper()

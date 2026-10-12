@@ -13,7 +13,7 @@ from services.data_ingestion.asset_universe_manager import asset_universe_manage
 class TradingViewLiveClient:
     def __init__(self):
         self.last_fetch_time: float = 0.0
-        self.cache_ttl_seconds: float = 3.0  # 3 saniyelik hafif önbellek
+        self.cache_ttl_seconds: float = 6.0  # 6 saniyelik stabil önbellek (sıfır darboğaz)
         self.cached_us_data: Dict[str, Any] = {}
         self.cached_tr_data: Dict[str, Any] = {}
         self.cached_crypto_data: Dict[str, Any] = {}
@@ -181,7 +181,8 @@ class TradingViewLiveClient:
             "name", "close", "change", 
             "high|15", "low|15", "volume", "RSI|15", "MACD.macd|15", "MACD.signal|15", "EMA20|15", "EMA50|15", "EMA200|15", "ATR|15", "VWAP|15", "Stoch.K|15", "ADX|15", "Volatility.D|15", "average_volume_10d_calc", "ChaikinMoneyFlow|15", "open|15", "BB.upper|15", "BB.lower|15", "CCI20|15", "Pivot.M.Classic.S1|15",
             "high|60", "low|60", "volume|60", "RSI|60", "MACD.macd|60", "MACD.signal|60", "EMA20|60", "EMA50|60", "EMA200|60", "ATR|60", "VWAP|60", "Stoch.K|60", "ADX|60", "Volatility.D|60", "average_volume_10d_calc|60", "ChaikinMoneyFlow|60", "open|60", "BB.upper|60", "BB.lower|60", "CCI20|60", "Pivot.M.Classic.S1|60",
-            "high|120", "low|120", "volume|120", "RSI|120", "MACD.macd|120", "MACD.signal|120", "EMA20|120", "EMA50|120", "EMA200|120", "ATR|120", "VWAP|120", "Stoch.K|120", "ADX|120", "Volatility.D|120", "average_volume_10d_calc|120", "ChaikinMoneyFlow|120", "open|120", "BB.upper|120", "BB.lower|120", "CCI20|120", "Pivot.M.Classic.S1|120"
+            "high|120", "low|120", "volume|120", "RSI|120", "MACD.macd|120", "MACD.signal|120", "EMA20|120", "EMA50|120", "EMA200|120", "ATR|120", "VWAP|120", "Stoch.K|120", "ADX|120", "Volatility.D|120", "average_volume_10d_calc|120", "ChaikinMoneyFlow|120", "open|120", "BB.upper|120", "BB.lower|120", "CCI20|120", "Pivot.M.Classic.S1|120",
+            "high", "low", "open"
         ]
 
         headers = {
@@ -194,14 +195,44 @@ class TradingViewLiveClient:
         # Dinamik hedefleri al (LLM/ML/Hacim bazlı seçilmiş aktif varlıklar)
         active_tickers = asset_universe_manager.get_active_tickers()
 
-        # 1. ABD / NASDAQ Verilerini Çek
+        # ABD/NASDAQ için Genişletilmiş Seans (Pre/Post Market) Kolonları
+        columns_us = columns_mtf + [
+            "premarket_close", "premarket_change", "premarket_volume", 
+            "postmarket_close", "postmarket_change", "postmarket_volume"
+        ]
+
+        # PARALEL ASENKRON AĞ ÇAĞRISI (3 Pazar Eşzamanlı Çekilir - Hız Tavan)
+        import concurrent.futures
+        res_us, res_tr, res_crypto = None, None, None
         try:
-            
-                res_us = self.http_client.post(
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+                fut_us = executor.submit(
+                    self.http_client.post,
                     "https://scanner.tradingview.com/america/scan",
-                    json={"symbols": {"tickers": active_tickers["NASDAQ"]}, "columns": columns_mtf},
+                    json={"symbols": {"tickers": active_tickers["NASDAQ"]}, "columns": columns_us},
                     headers=headers
                 )
+                fut_tr = executor.submit(
+                    self.http_client.post,
+                    "https://scanner.tradingview.com/turkey/scan",
+                    json={"symbols": {"tickers": active_tickers["BIST"]}, "columns": columns_mtf},
+                    headers=headers
+                )
+                fut_crypto = executor.submit(
+                    self.http_client.post,
+                    "https://scanner.tradingview.com/crypto/scan",
+                    json={"symbols": {"tickers": active_tickers["CRYPTO"]}, "columns": columns_mtf},
+                    headers=headers
+                )
+                res_us = fut_us.result(timeout=12)
+                res_tr = fut_tr.result(timeout=12)
+                res_crypto = fut_crypto.result(timeout=12)
+        except Exception as net_err:
+            logger.warning(f"[TRADINGVIEW PARALLEL FETCH WARN] {net_err}")
+
+        # 1. ABD / NASDAQ Verilerini İşle
+        try:
+            if res_us:
                 if res_us.status_code == 200:
                     data = res_us.json().get("data", [])
                     
@@ -256,19 +287,56 @@ class TradingViewLiveClient:
                             is_open = status_tuple[0]
                             session_type = status_tuple[2].get("session", "RTH")
                             
-                            if is_open and session_type == "RTH":
-                                import datetime
-                                # Bugünün açılışından (ör: 09:30) beri kaç dakika geçtiğini hesapla
-                                now_utc = datetime.datetime.utcnow()
-                                
-                                # ABD Piyasası (NASDAQ) hesabı için basit bir proxy: 
-                                # 6.5 saat = 390 dakika. Biz güncel olarak geçen dakikayı bulmalıyız.
-                                # Veya daha basiti, Tradingview'in doğrudan kümülatif gün hacmini beklenen orana göre hesaplamak.
-                                # Piyasa genelde UTC 14:30 - 21:00 arasıdır (6.5 saat)
+                            import datetime
+                            now_utc = datetime.datetime.now(datetime.timezone.utc)
+                            
+                            # Pre/Post Market Kolon Verileri
+                            pre_close = float(vals[66]) if len(vals) > 66 and vals[66] is not None else None
+                            pre_chg = float(vals[67]) if len(vals) > 67 and vals[67] is not None else None
+                            pre_vol = float(vals[68]) if len(vals) > 68 and vals[68] is not None else None
+                            
+                            post_close = float(vals[69]) if len(vals) > 69 and vals[69] is not None else None
+                            post_chg = float(vals[70]) if len(vals) > 70 and vals[70] is not None else None
+                            post_vol = float(vals[71]) if len(vals) > 71 and vals[71] is not None else None
+
+                            if session_type == "PRE_MARKET":
+                                if pre_close is not None and pre_close > 0:
+                                    price = round(pre_close, 2)
+                                if pre_chg is not None:
+                                    chg = round(pre_chg, 2)
+                                if pre_vol is not None and pre_vol > 0:
+                                    vol = pre_vol
+                                    # 11:00 TSİ = 08:00 UTC. Toplam Pre-Market: 330 dakika.
+                                    elapsed_pre_mins = (now_utc.hour * 60 + now_utc.minute) - (8 * 60)
+                                    elapsed_pre_mins = max(15, min(330, elapsed_pre_mins))
+                                    expected_pre_cum_vol = (vol_avg * 0.015) * (elapsed_pre_mins / 330.0)
+                                    vol_ratio = round(vol / expected_pre_cum_vol, 2) if expected_pre_cum_vol > 0 else 1.0
+                                    vol_ratio = min(vol_ratio, 8.0)  # Aşırı pre-market şişmesini sınırla
+                                else:
+                                    vol = 0.0
+                                    vol_ratio = 0.05  # Pre-market'te henüz işlem yok, dünkü hacmi alma!
+
+                            elif session_type == "POST_MARKET":
+                                if post_close is not None and post_close > 0:
+                                    price = round(post_close, 2)
+                                if post_chg is not None:
+                                    chg = round(post_chg, 2)
+                                if post_vol is not None and post_vol > 0:
+                                    vol = post_vol
+                                    # 23:00 TSİ = 20:00 UTC. Toplam Post-Market: 240 dakika.
+                                    mins_from_20 = (now_utc.hour * 60 + now_utc.minute) - (20 * 60)
+                                    if mins_from_20 < 0: mins_from_20 += 1440
+                                    elapsed_post_mins = max(15, min(240, mins_from_20))
+                                    expected_post_cum_vol = (vol_avg * 0.010) * (elapsed_post_mins / 240.0)
+                                    vol_ratio = round(vol / expected_post_cum_vol, 2) if expected_post_cum_vol > 0 else 1.0
+                                    vol_ratio = min(vol_ratio, 8.0)
+                                else:
+                                    vol = 0.0
+                                    vol_ratio = 0.05
+
+                            elif is_open and session_type == "RTH":
                                 elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
-                                elapsed_minutes = max(15, min(390, elapsed_minutes)) # En az 15dk, en çok 390dk
-                                
-                                # Günlük beklenen hacim (O ana kadar ki)
+                                elapsed_minutes = max(15, min(390, elapsed_minutes))
                                 expected_cumulative_vol = vol_avg * (elapsed_minutes / 390.0)
                                 vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else 1.0
                                 
@@ -377,14 +445,9 @@ class TradingViewLiveClient:
         except Exception as e:
             logger.warning(f"[TRADINGVIEW LIVE FETCH ERROR - US]: {e}")
 
-        # 2. BIST / Türkiye Verilerini Çek
+        # 2. BIST / Türkiye Verilerini İşle
         try:
-            
-                res_tr = self.http_client.post(
-                    "https://scanner.tradingview.com/turkey/scan",
-                    json={"symbols": {"tickers": active_tickers["BIST"]}, "columns": columns_mtf},
-                    headers=headers
-                )
+            if res_tr:
                 if res_tr.status_code == 200:
                     data = res_tr.json().get("data", [])
                     
@@ -521,14 +584,9 @@ class TradingViewLiveClient:
         except Exception as e:
             logger.warning(f"[TRADINGVIEW LIVE FETCH ERROR - TR]: {e}")
 
-        # 3. KRİPTO / Crypto Verilerini Çek
+        # 3. KRİPTO / Crypto Verilerini İşle
         try:
-            
-                res_crypto = self.http_client.post(
-                    "https://scanner.tradingview.com/crypto/scan",
-                    json={"symbols": {"tickers": active_tickers["CRYPTO"]}, "columns": columns_mtf},
-                    headers=headers
-                )
+            if res_crypto:
                 if res_crypto.status_code == 200:
                     data = res_crypto.json().get("data", [])
                     
@@ -639,43 +697,18 @@ class TradingViewLiveClient:
                                             taker_sell_vol = wss_data[clean_sym].get("taker_sell", 0)
                                             self._xray_ratios[clean_sym] = xray_ratio
                                             self._xray_last_fetch[clean_sym] = now_ts
+                                        elif clean_sym in self._xray_ratios:
+                                            xray_ratio = self._xray_ratios[clean_sym]
                                         else:
-                                            # --- ŞALTER 2 & 3: REST API (PROXY KORUMALI / ROUND-ROBIN) ---
-                                            endpoints = ["api.binance.com", "api1.binance.com", "api2.binance.com", "api3.binance.com"]
-                                            api_host = random.choice(endpoints)
-                                            proxies = None
-                                            proxy_url = os.getenv("BINANCE_PROXY")
-                                            if proxy_url:
-                                                proxies = {"http": proxy_url, "https": proxy_url}
+                                            # WSS henüz veri yazmadıysa veya başlatılmadıysa, 60+ coine döngü içinde 
+                                            # senkron REST klines atmak sistemi 25-30 saniye kilitler! 
+                                            # Anlık 1.0 (nötr) verilir; arka plandaki WSS stream bunu doldurur.
+                                            xray_ratio = 1.0
+                                            self._xray_ratios[clean_sym] = 1.0
                                             
-                                            try:
-                                                # USER REQUEST: Kümülatif 15m, 30m, 45m ortalaması (Smooth/Stabil XR)
-                                                resp = self._req_session.get(f"https://{api_host}/api/v3/klines?symbol={clean_sym}&interval=15m&limit=3", proxies=proxies, timeout=5)
-                                                if resp.status_code == 200:
-                                                    klines = resp.json()
-                                                    total_vol = sum([float(k[5]) for k in klines])
-                                                    taker_buy_vol = sum([float(k[9]) for k in klines])
-                                                    taker_sell_vol = total_vol - taker_buy_vol
-                                                    
-                                                    if taker_sell_vol > 0:
-                                                        xray_ratio = round(taker_buy_vol / taker_sell_vol, 2)
-                                                    else:
-                                                        xray_ratio = 9.99
-                                                        
-                                                    self._xray_ratios[clean_sym] = xray_ratio
-                                                    self._xray_last_fetch[clean_sym] = now_ts
-                                                else:
-                                                    logger.error(f"[ŞALTER 3] {clean_sym} Hata Kodu: {resp.status_code}")
-                                            except Exception as e:
-                                                logger.error(f"[ŞALTER 3] REST/Proxy Hatası: {e}")
-                                                
                                         def _fvol2(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
                                         buy_vol_str = _fvol2(taker_buy_vol)
                                         sell_vol_str = _fvol2(taker_sell_vol)
-                                        
-                                        # Eğer hala bulunamadıysa (Tüm şalterler kapalıysa)
-                                        if clean_sym not in self._xray_ratios:
-                                            xray_ratio = self._xray_ratios.get(clean_sym, -1.0)
                                     else:
                                         # Önbellekteki (max 15 saniyelik) taze veriyi kullan
                                         xray_ratio = self._xray_ratios.get(clean_sym, -1.0)
@@ -687,8 +720,24 @@ class TradingViewLiveClient:
                                     import traceback
                                     logger.error(f"[X-Ray Hata] {clean_sym} API çekilemedi: {e}\n{traceback.format_exc()}")
 
-                            # Eskiden sadece 2.5'te çekiyordu, şimdi 2.5'te sadece Telegram Radarı öter.
-                            if vol_ratio >= 2.5 and xray_ratio is not None:
+                            # 🛡️ SEYRELTİLMİŞ MUAZZAM FIRSAT KRİTERLERİ (Anti-Spam & Likidite Kalkanı)
+                            # Kullanıcı Direktifi: 'telegram bot çok fazla msj var... seyrelt, muazzam fırsatlar paylaşılmalı yükselecek olan'
+                            # 1. Hacim en az 250,000 $ olmalı (0.2K gibi ölü/çöp varlıklar bildirim üretemez!)
+                            # 2. Beklenen hacim en az 50,000 $ olmalı (0.0K'dan bölme sahte patlama tuzağını önler)
+                            # 3. vol_ratio >= 3.0x olmalı
+                            # 4. xray_ratio >= 1.20 olmalı (Net Taker Alıcı hakimiyeti!)
+                            # 5. Fiyat pozitif olmalı (chg_pct > 0.0, düşen varlık patlama olamaz)
+                            min_vol_threshold = 250000.0 if "USDT" in clean_sym else 500000.0
+                            is_massive_opportunity = (
+                                vol_ratio >= 3.0 and
+                                vol >= min_vol_threshold and
+                                expected_cumulative_vol >= 50000.0 and
+                                xray_ratio is not None and
+                                xray_ratio >= 1.20 and
+                                chg_pct > 0.0
+                            )
+
+                            if is_massive_opportunity:
                                 try:
                                     from services.engine.bot_thought_stream import bot_thought_stream
                                     from services.engine.telegram_notifier import send_telegram_alert_throttled
@@ -696,34 +745,26 @@ class TradingViewLiveClient:
                                     def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
                                     
                                     if xray_ratio >= 1.5:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Devasa hacim ve net TAKER BUY (Alıcı) üstünlüğü var. Kurumsal (balina) para fiyata yukarı yönlü basıyor. Momentuma dahil olmak nispeten güvenli."
-                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (GÜÇLÜ ALIM, GÜVENLİ)]\nMarket Alım (Taker Buy): {buy_vol_str}\nMarket Satım (Taker Sell): {sell_vol_str}"
-                                    elif xray_ratio >= 1.0:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Hacim artışı alıcılarla destekleniyor. Para girişi var ancak agresif balina baskısı henüz yok. Kırılım yakından izlenmeli."
-                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (POZİTİF ALIM)]\nMarket Alım (Taker Buy): {buy_vol_str}\nMarket Satım (Taker Sell): {sell_vol_str}"
-                                    elif xray_ratio >= 0.75:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> <b>DİKKAT!</b> Hacim var ama ağırlıklı satıcılardan (Taker Sell) geliyor. Biri fiyatı yeşil gösterip gizlice mal dağıtıyor olabilir (Dağıtım Evresi)."
-                                        tel_badge = f"🟠 [X-Ray Ratio: {xray_ratio} (ZAYIF, MAL DAĞITIMI ŞÜPHESİ)]\nMarket Alım (Taker Buy): {buy_vol_str}\nMarket Satım (Taker Sell): {sell_vol_str}"
+                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Devasa hacim ve net TAKER BUY (Alıcı) üstünlüğü var. Kurumsal para fiyata yukarı yönlü basıyor. Momentuma dahil olmak nispeten güvenli."
+                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (GÜÇLÜ ALIM, GÜVENLİ)]\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
                                     else:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> <b>ÖLÜMCÜL TUZAK!</b> Hacim devasa ama agresif Satıcı (Taker Sell) baskın. Balinalar FOMO'ya kapılanlara tepeden mal boşaltıyor. KESİNLİKLE UZAK DUR!"
-                                        tel_badge = f"🔴 [X-Ray Ratio: {xray_ratio} (TUZAK / AĞIR MAL BOŞALTMA!)]\nMarket Alım (Taker Buy): {buy_vol_str}\nMarket Satım (Taker Sell): {sell_vol_str}"
+                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Hacim artışı güçlü kurumsal alıcılarla destekleniyor. Para girişi net ve kırılım yukarı yönlü."
+                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (POZİTİF ALIM)]\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
 
                                     xray_badge = f"<b>[X-Ray Ratio: {xray_ratio}]</b>\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
                                         
-                                    html_msg = f"Normalde {clean_sym} için {_fvol(expected_cumulative_vol)} hacim beklenirken, {_fvol(vol)} hacim var ({vol_ratio}x Patlama)!\n{xray_badge}\n\n{ai_thought}"
-                                    tel_msg = f"⚡ 🔥 <b>HACİM PATLAMASI ({vol_ratio}x) | {clean_sym}</b>\n\n<b>Normal Hacim:</b> {_fvol(expected_cumulative_vol)}\n<b>Şu anki Hacim:</b> {_fvol(vol)}\n\n{tel_badge}\n\n{ai_thought}"
+                                    html_msg = f"⚡ MUAZZAM FIRSAT: {clean_sym} için {_fvol(vol)} hacim var ({vol_ratio:.1f}x Patlama, Değişim: +%{chg_pct:.2f})!\n{xray_badge}\n\n{ai_thought}"
+                                    tel_msg = f"🚀 🔥 <b>MUAZZAM FIRSAT ({vol_ratio:.1f}x) | {clean_sym}</b>\n\n<b>Fiyat Değişimi:</b> +%{chg_pct:.2f}\n<b>Şu anki Hacim:</b> {_fvol(vol)}\n<b>Normal Hacim:</b> {_fvol(expected_cumulative_vol)}\n\n{tel_badge}\n\n{ai_thought}"
                                     
-                                    # Dashboard için HTML bildirim (Dinamik Risk/Fırsat Seviyesi)
-                                    radar_lvl = "SUCCESS" if xray_ratio >= 1.0 else ("WARNING" if xray_ratio >= 0.75 else "ERROR")
-                                    radar_cat = "🚀 DEVASA HACİM & TAKER" if xray_ratio >= 1.5 else ("🟢 HACİM RADARI (ALICI)" if xray_ratio >= 1.0 else ("⚠️ DİKKAT (DAĞITIM)" if xray_ratio >= 0.75 else "🚨 ÖLÜMCÜL TUZAK"))
+                                    # Dashboard için HTML bildirim
                                     bot_thought_stream.add_throttled(
-                                        category=radar_cat, 
+                                        category="🚀 MUAZZAM FIRSAT", 
                                         symbol=clean_sym, 
                                         message=html_msg, 
-                                        level=radar_lvl, 
+                                        level="SUCCESS", 
                                         cooldown_sec=43200
                                     )
-                                    # Telegram'a da doğrudan uyarı gönder (12 saat cooldown ile)
+                                    # Telegram'a seyreltilmiş uyarı (12 saat cooldown ile)
                                     send_telegram_alert_throttled(tel_msg, throttle_key=f"VOL_RADAR_{clean_sym}", cooldown_sec=43200)
                                     
                                     # 🚀 [KONSEY / OTONOM OVERRIDE - KADERİNE TERK ETME!]
@@ -772,14 +813,21 @@ class TradingViewLiveClient:
                             supertrend_proxy = ((high + low) / 2) - (3 * atr)
                             supertrend_bullish = price > supertrend_proxy
 
+                            daily_high_val = round(float(vals[66] if len(vals) > 66 and vals[66] is not None else high), prec)
+                            daily_low_val = round(float(vals[67] if len(vals) > 67 and vals[67] is not None else low), prec)
+                            daily_open_val = round(float(vals[68] if len(vals) > 68 and vals[68] is not None else price), prec)
+
                             results[clean_sym] = {
                                 "symbol": clean_sym,
                                 "ticker": raw_sym,
                                 "market": "CRYPTO",
                                 "price": price,
                                 "change_pct": chg,
-                                "high": high,
-                                "low": low,
+                                "high": daily_high_val,
+                                "low": daily_low_val,
+                                "daily_high": daily_high_val,
+                                "daily_low": daily_low_val,
+                                "daily_open": daily_open_val,
                                 "volume": vol,
                                 "rsi": rsi,
                                 "macd": macd,

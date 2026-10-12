@@ -73,8 +73,21 @@ class MarketDataFetcher:
             # yfinance max period for intraday (like 15m) is 60d
             df = ticker.history(period="60d", interval=interval)
             
-            if df.empty:
-                logger.warning(f"[DATA FETCHER] Yahoo Finance {symbol} verisi boş döndü.")
+            if df is None or df.empty:
+                logger.warning(f"[DATA FETCHER] Yahoo Finance {symbol} verisi boş döndü, TradingView önbellek yedeği taranıyor.")
+                try:
+                    from services.data_ingestion.tradingview_live_client import tradingview_live_client
+                    tv_cached = tradingview_live_client.cached_us_data.get(symbol.upper())
+                    if tv_cached and "price" in tv_cached:
+                        p = float(tv_cached["price"])
+                        df = pd.DataFrame([{
+                            "open": p, "high": float(tv_cached.get("high", p)),
+                            "low": float(tv_cached.get("low", p)), "close": p,
+                            "volume": float(tv_cached.get("volume", 1000))
+                        }])
+                        return df
+                except Exception:
+                    pass
                 return None
                 
             df = df.tail(limit)
@@ -84,7 +97,19 @@ class MarketDataFetcher:
             self._cache[cache_key] = (time.time(), df)
             return df
         except Exception as e:
-            logger.error(f"[DATA FETCHER] Yahoo Finance {symbol} bağlantı hatası: {e}")
+            logger.warning(f"[DATA FETCHER] Yahoo Finance {symbol} bağlantı sorunu: {e}, TradingView yedeğine geçiliyor.")
+            try:
+                from services.data_ingestion.tradingview_live_client import tradingview_live_client
+                tv_cached = tradingview_live_client.cached_us_data.get(symbol.upper())
+                if tv_cached and "price" in tv_cached:
+                    p = float(tv_cached["price"])
+                    return pd.DataFrame([{
+                        "open": p, "high": float(tv_cached.get("high", p)),
+                        "low": float(tv_cached.get("low", p)), "close": p,
+                        "volume": float(tv_cached.get("volume", 1000))
+                    }])
+            except Exception:
+                pass
             return None
 
     def get_ohlcv(self, symbol: str, market_type: str = "CRYPTO", interval: str = "15m", limit: int = 100) -> Optional[pd.DataFrame]:

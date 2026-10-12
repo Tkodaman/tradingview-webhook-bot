@@ -1,0 +1,243 @@
+[
+  {
+    "round_id": "ARENA-ROUND-20261012-2357",
+    "timestamp": "2026-10-12 23:57:44 TRT",
+    "timestamp_epoch": 1791838664.1072402,
+    "hour": 23,
+    "evaluated": false,
+    "groups": {
+      "CRYPTO": [
+        {
+          "rank": 1,
+          "symbol": "BTCUSDT",
+          "market": "CRYPTO",
+          "entry_price": 83063.97,
+          "target_price": 87217.1685,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.06,
+          "cmf": 0.027,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 2,
+          "symbol": "ETHUSDT",
+          "market": "CRYPTO",
+          "entry_price": 2520.0,
+          "target_price": 2646.0,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.15,
+          "cmf": -0.14,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 3,
+          "symbol": "SOLUSDT",
+          "market": "CRYPTO",
+          "entry_price": 108.55,
+          "target_price": 113.9775,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.22,
+          "cmf": -0.12,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 4,
+          "symbol": "AVAXUSDT",
+          "market": "CRYPTO",
+          "entry_price": 10.53,
+          "target_price": 11.0565,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.02,
+          "cmf": -0.3,
+          "rsi": 50.0,
+          "badge": ""
+        }
+      ],
+      "NASDAQ": [
+        {
+          "rank": 1,
+          "symbol": "NVDA",
+          "market": "NASDAQ",
+          "entry_price": 228.73,
+          "target_price": 240.1665,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 4.66,
+          "cmf": -0.035,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 2,
+          "symbol": "AAPL",
+          "market": "NASDAQ",
+          "entry_price": 338.2,
+          "target_price": 355.11,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 2.16,
+          "cmf": 0.062,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 3,
+          "symbol": "MSFT",
+          "market": "NASDAQ",
+          "entry_price": 537.47,
+          "target_price": 564.3435000000001,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 2.57,
+          "cmf": 0.212,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 4,
+          "symbol": "AMZN",
+          "market": "NASDAQ",
+          "entry_price": 262.45,
+          "target_price": 275.5725,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 2.74,
+          "cmf": -0.188,
+          "rsi": 50.0,
+          "badge": ""
+        }
+      ],
+      "BIST": [
+        {
+          "rank": 1,
+          "symbol": "THYAO",
+          "market": "BIST",
+          "entry_price": 285.75,
+          "target_price": 300.0375,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.0,
+          "cmf": -0.134,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 2,
+          "symbol": "ASELS",
+          "market": "BIST",
+          "entry_price": 341.75,
+          "target_price": 358.83750000000003,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.0,
+          "cmf": -0.428,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 3,
+          "symbol": "EREGL",
+          "market": "BIST",
+          "entry_price": 37.6,
+          "target_price": 39.480000000000004,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.0,
+          "cmf": 0.001,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 4,
+          "symbol": "TUPRS",
+          "market": "BIST",
+          "entry_price": 384.75,
+          "target_price": 403.9875,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 1.0,
+          "cmf": 0.253,
+          "rsi": 50.0,
+          "badge": ""
+        }
+      ],
+      "MUAZZAM_FIRSAT": [
+        {
+          "rank": 1,
+          "symbol": "TMUS",
+          "market": "NASDAQ",
+          "entry_price": 149.62,
+          "target_price": 157.101,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 8.0,
+          "cmf": 0.082,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 2,
+          "symbol": "ADBE",
+          "market": "NASDAQ",
+          "entry_price": 234.69,
+          "target_price": 246.4245,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 8.0,
+          "cmf": 0.06,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 3,
+          "symbol": "MU",
+          "market": "NASDAQ",
+          "entry_price": 1002.14,
+          "target_price": 1052.247,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 8.0,
+          "cmf": -0.195,
+          "rsi": 50.0,
+          "badge": ""
+        },
+        {
+          "rank": 4,
+          "symbol": "MRVL",
+          "market": "NASDAQ",
+          "entry_price": 274.69,
+          "target_price": 288.4245,
+          "target_pct": 5.0,
+          "confidence": 50.0,
+          "xray_ratio": 1.0,
+          "volume_ratio": 8.0,
+          "cmf": -0.081,
+          "rsi": 50.0,
+          "badge": ""
+        }
+      ]
+    }
+  }
+]

@@ -162,9 +162,30 @@ class TradeJournalLearningEngine:
             "lesson": lesson
         }
         self.shadow_journal_entries.append(entry)
-        if len(self.shadow_journal_entries) > 50:
-            self.shadow_journal_entries.pop(0)
         logger.info(f"[SHADOW AUTOPSY] {symbol} {status_text} -> {lesson}")
+
+        # Otonom Deneyim Hafızasına Mühürle
+        try:
+            from services.engine.experience_memory_engine import experience_memory_engine
+            calc_pnl_usd = round(100.0 * (pnl_pct / 100.0), 2)
+            experience_memory_engine.record_completed_trade(
+                symbol=symbol,
+                action=side,
+                entry_price=entry_price,
+                exit_price=exit_price,
+                pnl_pct=pnl_pct,
+                market_regime="SHADOW_ARENA",
+                indicators={"is_shadow": True, "source": "SHADOW_SURF"},
+                duration_minutes=duration_mins,
+                exit_reason="TAKE_PROFIT" if success else "STOP_LOSS",
+                pnl_amount=calc_pnl_usd,
+                strategy_type="SHADOW_AUTONOMOUS"
+            )
+            # 🧬 DARWİNİZM DERSİ: Gölge Arenada da 2 zarar alan tahta ardışık zarar motoruna işlenir ve 24 saat karantinaya alınır!
+            from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
+            consecutive_loss_breaker.record_trade_result(symbol, calc_pnl_usd)
+        except Exception as e:
+            logger.error(f"[SHADOW TO EXPERIENCE RECORD ERROR] {e}")
 
     def darwinian_mutation_engine(self):
         """

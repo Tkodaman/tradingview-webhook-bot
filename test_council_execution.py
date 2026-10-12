@@ -19,6 +19,9 @@ def evaluate_synthetic_asset(sym, data):
     magnitude = vol_ratio
     vector_impact = xr_direction * magnitude * 15.0
 
+    if chg_pct <= -2.0 and vector_impact > 0:
+        vector_impact = 0.0
+
     score += vector_impact
 
     if vector_impact <= -15.0:

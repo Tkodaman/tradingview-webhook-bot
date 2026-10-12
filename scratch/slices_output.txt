@@ -1,0 +1,42 @@
+
+=================== BIST TOP 3 BREAKDOWN ===================
+GARAN | Total Conf: %93.4 | Phase: NEUTRAL | Badge: 💎 YAY GERİLDİ
+  Breakdown: RSI: 10.0 | Vol: 18.62 | Tech: 13.24 | Chg: 6.0 | ML: 7.5 | Qual: 10.0
+  Reason: 💎 SIKIŞMA DİP CEVHERİ: CMF 0.05 Para Girişi | RSI 51.4 | Henüz Gitmedi (%+0.1) | Patlamaya Hazır!
+  Indicators: rsi=51.43, vol_ratio=0.53, xray=None, cmf=0.05, adx=19.92, stoch_k=47.22, chg=0.15
+ISCTR | Total Conf: %91.2 | Phase: NEUTRAL | Badge: 💎 YAY GERİLDİ
+  Breakdown: RSI: 10.0 | Vol: 18.62 | Tech: 11.11 | Chg: 6.0 | ML: 7.5 | Qual: 10.0
+  Reason: 💎 SIKIŞMA DİP CEVHERİ: CMF 0.05 Para Girişi | RSI 49.5 | Henüz Gitmedi (%+0.4) | Patlamaya Hazır!
+  Indicators: rsi=49.53, vol_ratio=0.65, xray=None, cmf=0.052, adx=17.6, stoch_k=51.85, chg=0.39
+SAHOL | Total Conf: %50.7 | Phase: NEUTRAL | Badge: 🟡 WAIT_PATIENT
+  Breakdown: RSI: 6.0 | Vol: 5.37 | Tech: 11.83 | Chg: 10.0 | ML: 7.5 | Qual: 10.0
+  Reason: ⏳ Yatay Konsolidasyon (Kırılım Bekleniyor)
+  Indicators: rsi=43.68, vol_ratio=1.16, xray=None, cmf=-0.04, adx=22.73, stoch_k=57.27, chg=1.38
+
+=================== NASDAQ TOP 3 BREAKDOWN ===================
+MNST | Total Conf: %91.2 | Phase: WHALE_WAVE | Badge: 🚀 FÜZE ADAYI
+  Breakdown: RSI: 16.0 | Vol: 22.56 | Tech: 9.11 | Chg: 10.0 | ML: 7.5 | Qual: 10.0
+  Reason: 🚀 ERKEN FÜZE: Hacim 3.6x | XR 1.00 | RSI 63.2 (Taze Uyanış, Önü Açık!)
+  Indicators: rsi=63.23, vol_ratio=3.65, xray=None, cmf=0.236, adx=24.73, stoch_k=92.5, chg=0.57
+LIN | Total Conf: %87.3 | Phase: FRESH_BREAKOUT | Badge: 🚀 FÜZE ADAYI
+  Breakdown: RSI: 16.0 | Vol: 20.38 | Tech: 7.39 | Chg: 10.0 | ML: 7.5 | Qual: 10.0
+  Reason: 🚀 ERKEN FÜZE: Hacim 1.8x | XR 1.00 | RSI 61.4 (Taze Uyanış, Önü Açık!)
+  Indicators: rsi=61.41, vol_ratio=1.84, xray=None, cmf=0.116, adx=12.41, stoch_k=88.93, chg=0.66
+META | Total Conf: %85.9 | Phase: LATE_ENTRY_RISK | Badge: 🐋 BALİNA
+  Breakdown: RSI: 20.0 | Vol: 20.62 | Tech: 11.77 | Chg: 8.0 | ML: 7.5 | Qual: 10.0
+  Reason: ⚠️ Uyumsuz İndikatör (Teyit Bekleniyor)
+  Indicators: rsi=67.22, vol_ratio=9.81, xray=None, cmf=0.078, adx=35.86, stoch_k=83.09, chg=3.5
+
+=================== CRYPTO TOP 3 BREAKDOWN ===================
+INJUSDT | Total Conf: %96.0 | Phase: FRESH_BREAKOUT | Badge: 💎 YAY GERİLDİ
+  Breakdown: RSI: 10.0 | Vol: 17.75 | Tech: 12.71 | Chg: 10.0 | ML: 7.5 | Qual: 10.0
+  Reason: 💎 SIKIŞMA DİP CEVHERİ: CMF 0.07 Para Girişi | RSI 53.3 | Henüz Gitmedi (%+2.0) | Patlamaya Hazır!
+  Indicators: rsi=53.27, vol_ratio=1.36, xray=1.0, cmf=0.071, adx=8.65, stoch_k=41.82, chg=2.02
+METISUSDT | Total Conf: %81.2 | Phase: LATE_ENTRY_RISK | Badge: 🐋 BALİNA
+  Breakdown: RSI: 16.0 | Vol: 25.0 | Tech: 9.65 | Chg: 8.0 | ML: 7.5 | Qual: 10.0
+  Reason: Hacim Patlaması (Vol: 5.5x) ve Yüksek Skor (6.0)
+  Indicators: rsi=57.27, vol_ratio=5.51, xray=1.0, cmf=0.288, adx=15.72, stoch_k=85.99, chg=4.21
+RENDERUSDT | Total Conf: %63.6 | Phase: FRESH_BREAKOUT | Badge: 🟡 WAIT_PATIENT
+  Breakdown: RSI: 10.0 | Vol: 11.0 | Tech: 14.09 | Chg: 8.0 | ML: 7.5 | Qual: 10.0
+  Reason: ⏳ Yatay Konsolidasyon (Kırılım Bekleniyor)
+  Indicators: rsi=53.82, vol_ratio=1.77, xray=1.0, cmf=0.016, adx=27.33, stoch_k=26.86, chg=3.35

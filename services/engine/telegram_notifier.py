@@ -7,15 +7,20 @@ logger = logging.getLogger("telegram_notifier")
 
 _telegram_message_cache = {}
 
+_token_warned = False
+
 def send_telegram_alert(message: str, parse_mode: str = "HTML"):
     """
     Yüce Divan'dan Telegram'a acil istihbarat / İz Sürücü Stop (Trailing Stop) mesajı gönderir.
     """
+    global _token_warned
     TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
     TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
     
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        logger.warning("Telegram Bot Token veya Chat ID bulunamadı. Mesaj gönderilemedi.")
+        if not _token_warned:
+            logger.info("Telegram Bot Token veya Chat ID tanımlı değil, bildirimler sessiz modda.")
+            _token_warned = True
         return False
         
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"

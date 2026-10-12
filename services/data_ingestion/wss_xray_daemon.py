@@ -2,6 +2,12 @@ import asyncio
 import json
 import time
 import os
+import sys
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 import websockets
 from collections import defaultdict
 from core.logger import logger
@@ -21,23 +27,36 @@ async def binance_xray_stream():
     """
     logger.info("[WSS DAEMON] Binance X-Ray WebSocket kalkanı başlatılıyor...")
     
-    universe = asset_universe_manager.get_universe()
-    crypto_symbols = [asset["symbol"].replace("BINANCE:", "").lower() for asset in universe if asset["market"] == "CRYPTO"]
-    
-    if not crypto_symbols:
-        logger.warning("[WSS DAEMON] İzlenecek kripto asset bulunamadı.")
-        return
-
-    # Sockets 1024 symbol'den fazlasını desteklemez ama bizde az var.
-    # Kline 15m dinleyelim: <symbol>@kline_15m
-    streams = [f"{sym}@kline_15m" for sym in crypto_symbols]
-    stream_url = f"wss://stream.binance.com:9443/stream?streams={'/'.join(streams)}"
-
     while True:
         try:
+            # Dinamik Binance Evrenini Senkronize Et
+            asset_universe_manager._refresh_dynamic_binance_universe()
+            raw_universe = getattr(asset_universe_manager, "master_crypto_universe", [])
+            crypto_symbols = sorted(list(set([
+                sym.replace("BINANCE:", "").replace("CRYPTO:", "").lower()
+                for sym in raw_universe 
+                if "USDT" in sym and not asset_universe_manager._is_meme_or_junk(sym)
+            ])))[:100]
+            
+            if not crypto_symbols:
+                logger.warning("[WSS DAEMON] İzlenecek kripto asset bulunamadı.")
+                await asyncio.sleep(5)
+                continue
+
+            # Binance Kline 15m dinleyelim: <symbol>@kline_15m
+            streams = [f"{sym}@kline_15m" for sym in crypto_symbols]
+            stream_url = f"wss://stream.binance.com:9443/stream?streams={'/'.join(streams)}"
+
             async with websockets.connect(stream_url) as websocket:
-                logger.info(f"[WSS DAEMON] {len(crypto_symbols)} varlık için WSS tüneli kuruldu (Görünmez Mod Aktif).")
+                logger.info(f"[WSS DAEMON] {len(crypto_symbols)} temizlenmiş kurumsal altyapı varlığı için hafifletilmiş WSS tüneli kuruldu (100 Varlık Sınırı).")
+                connect_time = time.time()
+                last_dump_time = time.time()
                 while True:
+                    # Her 15 dakikada bir yeni çıkan roketleri yakalamak için tüneli yenile
+                    if time.time() - connect_time > 900:
+                        logger.info("[WSS DAEMON] Yeni roketler için dinamik WSS tüneli güncelleniyor...")
+                        break
+
                     response = await websocket.recv()
                     data = json.loads(response)
                     
@@ -69,8 +88,10 @@ async def binance_xray_stream():
                         xray_data[sym]["total"] = total_vol
                         xray_data[sym]["last_update"] = time.time()
                         
-                        # Her 10 saniyede bir JSON dosyasına dumpla
-                        if time.time() % 10 < 1:
+                        # Minimum 5 saniyede bir JSON dosyasına dumpla (Disk I/O ve döngü rahatlatıldı)
+                        now_t = time.time()
+                        if now_t - last_dump_time >= 5.0:
+                            last_dump_time = now_t
                             _dump_to_cache()
                             
         except Exception as e:

@@ -252,6 +252,14 @@ class ExperienceMemoryEngine:
 
         self._derive_synthesized_insights()
         self.save_memory()
+
+        # Darwinian Kümülatif Hafızaya ve Çift Tetikleyiciye (2 Saat / 2 MB) İlet
+        try:
+            from services.engine.darwin_evolution_engine import darwin_evolution_engine
+            darwin_evolution_engine.record_trade_experience(trade.model_dump())
+        except Exception as e:
+            logger.error(f"[DARWIN INTEGRATION ERROR] {e}")
+
         return trade
 
     def _derive_synthesized_insights(self):
@@ -333,36 +341,29 @@ class ExperienceMemoryEngine:
                 rule_idx += 1
 
 
-        # Otonom Universal Varlık Toksik Kalkanı (Gerekli Minimum Veri: 5+ işlem)
+        # Otonom Universal Varlık Toksik Kalkanı (Darwinizm Kuralı: 2+ stop = 24 saat karantina)
         for sym, stats in self.asset_toxic_registry.items():
-            total = stats["total_trades"]
-            if total < 5:
-                # Yetersiz veri — blok yok, geçmiş öğrenilmemiş
-                continue
+            total = stats.get("total_trades", 0)
+            consec = stats.get("consecutive_losses", 0)
             win_rate = (stats["win_trades"] / total * 100) if total > 0 else 50.0
 
-            # Toksisite kriteri: Cüretkarlık için 4+ peş peşe zarar VE %30'dan düşük kazanma oranı
-            # Eski 2 ve 3 consecutive loss sistemi kilitliyordu — eşik cüretkarca yükseltildi
-            is_toxic = (stats["consecutive_losses"] >= 4 and win_rate < 30.0)
-            is_catastrophic = (stats["total_loss_pct"] >= 10.0 and win_rate < 20.0)
-
-            if is_toxic or is_catastrophic:
+            # Toksisite kriteri: 2+ peş peşe zarar ALAN HER TAHTAYA 24 SAAT KİLİT!
+            if consec >= 2 or (total >= 3 and win_rate <= 20.0):
                 self.learned_rules.append({
                     "rule_id": f"TOXIC-ASSET-{rule_idx}",
                     "cluster_key": f"TOXIC_ASSET_{sym}",
                     "type": "BLOCK",
-                    "category": f"Otonom Koruma Kalkanı: [{sym}]",
-                    "insight": f"[{sym}] yapısal zayıflık ({total} işlem, {win_rate:.0f}% kazanma, {stats['consecutive_losses']} peş peşe zarar).",
-                    "action_taken": f"{sym} sinyalleri hafıza düzelene kadar engelleniyor.",
-                    "impact_status": f"⛔ {sym} KARANTİNADA",
+                    "category": f"Darwinizm Karantinası: [{sym}]",
+                    "insight": f"[{sym}] {consec} kez üst üste stop oldu. Darwinizm Gölge Arena Dersi gereği 24 saat tam kilit devrede.",
+                    "action_taken": f"{sym} işlemleri 24 saat boyunca tamamen engelleniyor.",
+                    "impact_status": f"⛔ {sym} 24 SAAT KARANTİNADA",
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 })
                 rule_idx += 1
 
     def evaluate_signal_against_memory(self, symbol: str, action: str, indicators: Dict[str, Any], market_regime: str = "BİLİNMİYOR") -> Dict[str, Any]:
         """
-        Hafıza filtresi: Yalnızca varlığa özgü toksik kalkan bloke eder.
-        Cluster BLOCK kuralı artık CAUTION'a düşürüldü — aşırı bloğu önler.
+        Hafıza filtresi: Varlığa özgü toksik kalkan ve ardışık zarar karantinası kesin bloke eder.
         """
         cluster_key = self._get_cluster_key(market_regime)
         toxic_key = f"TOXIC_ASSET_{symbol}"
@@ -377,8 +378,7 @@ class ExperienceMemoryEngine:
         for rule in self.learned_rules:
             matched_key = rule["cluster_key"]
 
-            # ===== TIER-1 İNTİKAM YASAĞI (COOLDOWN) VE REVERSE PYRAMIDING =====
-            # Son işlemi zarar olan bir varlıkta, aynı varlığa hemen "zararı kurtarmak" için tekrar girmek (İntikam) yasaktır.
+            # ===== TIER-1 İNTİKAM YASAĞI (COOLDOWN) VE 24 SAAT TOKSİK KARANTİNA =====
             symbol_history = [t for t in self.trade_history if t.symbol == symbol]
             symbol_history.sort(key=lambda x: x.timestamp, reverse=True)
             
@@ -386,19 +386,12 @@ class ExperienceMemoryEngine:
                 last_trade = symbol_history[0]
                 if not last_trade.is_win:
                     # Son işlem zarar. Ne zaman kapanmış?
-                    time_since_last = (datetime.now(ZoneInfo("Europe/Istanbul")) - datetime.strptime(last_trade.timestamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Europe/Istanbul"))).total_seconds()
+                    try:
+                        trade_dt = datetime.strptime(last_trade.timestamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Europe/Istanbul"))
+                        time_since_last = (datetime.now(ZoneInfo("Europe/Istanbul")) - trade_dt).total_seconds()
+                    except Exception:
+                        time_since_last = 0.0
                     
-                    # 12 Saatlik İntikam Yasağı (Cooldown)
-                    if time_since_last < 12 * 3600:
-                        logger.warning(f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {(12*3600 - time_since_last)/3600:.1f} saat.")
-                        return {
-                            "is_safe": False,
-                            "confidence_modifier": -100.0,
-                            "qty_multiplier": 0.0,
-                            "reason": f"12 Saatlik İntikam Yasağı (Cooldown). Kalan bekleme: {(12*3600 - time_since_last)/3600:.1f} sa."
-                        }
-                    
-                    # Eğer Cooldown bittiyse ama hala peş peşe zararlar (Yara İzi) varsa, Reverse Pyramiding ile cephaneyi kısıtla
                     consecutive_loss_count = 0
                     for t in symbol_history:
                         if not t.is_win:
@@ -406,15 +399,27 @@ class ExperienceMemoryEngine:
                         else:
                             break
                             
+                    # 🧬 DARWİNİZM DERSİ 1: 2 VE DAHA FAZLA STOP OLAN TAHTAYA 24 SAAT TAM KİLİT!
                     if consecutive_loss_count >= 2:
-                        # Dinamik Cephane Kısma: Her bir peş peşe zararda bütçeyi %25 daha kes.
-                        qty_mult = max(0.2, 1.0 - (consecutive_loss_count * 0.25))
-                        logger.warning(f"🛡️ [YARA İZİ PROTOKOLÜ] {symbol} {consecutive_loss_count} ardışık zarar. Reverse Pyramiding devrede: Cephane %{int((1-qty_mult)*100)} kısıldı.")
+                        if time_since_last < 24 * 3600:
+                            rem_hours = round((24 * 3600 - time_since_last) / 3600, 1)
+                            logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} {consecutive_loss_count} ardışık stop! 24 saat tam kilit devrede. Kalan süre: {rem_hours} saat.")
+                            return {
+                                "is_safe": False,
+                                "confidence_modifier": -100.0,
+                                "qty_multiplier": 0.0,
+                                "reason": f"24 Saatlik Toksik Karantina ({consecutive_loss_count} ardışık stop). Kalan bekleme: {rem_hours} sa."
+                            }
+                    
+                    # Tek zarar durumunda 6 Saatlik İntikam Yasağı (Cooldown)
+                    elif time_since_last < 6 * 3600:
+                        rem_hours = round((6 * 3600 - time_since_last) / 3600, 1)
+                        logger.warning(f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {rem_hours} saat.")
                         return {
-                            "is_safe": True,
-                            "confidence_modifier": -20.0,
-                            "qty_multiplier": qty_mult,
-                            "reason": f"Yara İzi (Scar): {consecutive_loss_count} ardışık zarar. Cephane {qty_mult}x seviyesine kısıldı."
+                            "is_safe": False,
+                            "confidence_modifier": -100.0,
+                            "qty_multiplier": 0.0,
+                            "reason": f"6 Saatlik İntikam Yasağı (Cooldown). Kalan bekleme: {rem_hours} sa."
                         }
 
             # ===== VAR LIK-ÖZGÜ TOKSİK BLOK (HARD BLOCK) =====
@@ -607,7 +612,9 @@ class ExperienceMemoryEngine:
                 "wilson_lower_pct": wilson_lower,
                 "wilson_upper_pct": wilson_upper,
                 "statistical_confidence_label": statistical_confidence_label,
-                "last_trade_is_shadow": trades[-1].is_shadow if trades else False
+                "last_trade_is_shadow": trades[-1].is_shadow if trades else False,
+                "last_entry_price": trades[-1].entry_price if trades else 0.0,
+                "last_exit_price": trades[-1].exit_price if trades else 0.0
             })
 
         results.sort(key=lambda x: x["confidence_score"], reverse=True)

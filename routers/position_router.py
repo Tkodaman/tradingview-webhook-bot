@@ -138,7 +138,8 @@ def get_active_positions():
                     # Tüm pozisyonları göster, sembol bazlı filtreleme (tekilleştirme) yapma.
                     # Ayrıca Alpaca'da aynı sembol var diye Binance (CRYPTO) pozisyonunu gizleme.
                     is_alpaca_overlap = (lp.market != "CRYPTO") and (local_sym in alpaca_symbols)
-                    if lp.status == "OPEN" and not is_alpaca_overlap:
+                    is_ghost_stock = (lp.market != "CRYPTO") and api_health.get("alpaca", False) and (local_sym not in alpaca_symbols)
+                    if lp.status == "OPEN" and not is_alpaca_overlap and not is_ghost_stock:
                         # Yerel pozisyonu Alpaca formatında hazırla (Paper Trading)
                         local_p = {
                             "id": lp.id,

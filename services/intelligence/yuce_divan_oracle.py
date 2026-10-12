@@ -38,7 +38,7 @@ class YuceDivanOracle:
         elif volume_ratio < 0.8:
             approved = False
             veto_agent = "♟️ Gölge Avcısı"
-            veto_reason = f"Hacim çok cılız ({volume_ratio:.2fx}). Karanlık Havuzda para girişi teyidi YOK!"
+            veto_reason = f"Hacim çok cılız ({volume_ratio:.2f}x). Karanlık Havuzda para girişi teyidi YOK!"
             
         # 3. Kriz Mühendisi İncelemesi (Bıçak Yakalama)
         elif rsi < 30 and current_score < 60:

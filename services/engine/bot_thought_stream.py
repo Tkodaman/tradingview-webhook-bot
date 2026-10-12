@@ -18,7 +18,21 @@ MAX_THOUGHTS = 250
 class BotThoughtStream:
     def __init__(self):
         self._log: deque = deque(maxlen=MAX_THOUGHTS)
+        self._crypto_log: deque = deque(maxlen=MAX_THOUGHTS)
+        self._stock_log: deque = deque(maxlen=MAX_THOUGHTS)
         self._last_seen: Dict[str, float] = {}
+
+    def _is_crypto(self, symbol: str) -> bool:
+        if not symbol:
+            return False
+        s = symbol.upper().strip()
+        crypto_majors = {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "AVAX", "DOGE", "DOT", "LINK", "SUI", "NEAR", "RENDER", "FET", "TIA"}
+        if "USDT" in s or "BUSD" in s or "USDC" in s or s.startswith("BINANCE:") or s.startswith("CRYPTO:"):
+            return True
+        clean = s.replace("BINANCE:", "").replace("CRYPTO:", "").replace("USDT", "").replace("USD", "")
+        if clean in crypto_majors:
+            return True
+        return False
 
     def add(self, category: str, symbol: str, message: str, level: str = "INFO"):
         # TOXIC FILTER / SPAM KESİCİ (Kesin Çözüm)
@@ -30,14 +44,26 @@ class BotThoughtStream:
         if message and any(toxic in message.upper() for toxic in toxic_keywords):
             return # Sessizce yok say
 
-        self._log.appendleft({
+        item = {
             "id": str(uuid.uuid4()),
             "timestamp": datetime.now(TRT).strftime("%Y-%m-%d %H:%M:%S"),
             "category": category,
             "symbol": symbol,
             "message": message,
             "level": level,
-        })
+        }
+
+        self._log.appendleft(item)
+
+        # Kripto ve Hisse kanallarını izole et (NASDAQ seli kriptoyu ASLA boğamaz)
+        if self._is_crypto(symbol):
+            self._crypto_log.appendleft(item)
+        elif symbol and symbol not in ["SİSTEM", "SISTEM", "GLOBAL"]:
+            self._stock_log.appendleft(item)
+        else:
+            # Sistem genel mesajları her iki kanala da yansır
+            self._crypto_log.appendleft(item)
+            self._stock_log.appendleft(item)
 
     def add_throttled(
         self, 
@@ -73,8 +99,23 @@ class BotThoughtStream:
 
         self.add(category, symbol, message, level)
 
-    def get_recent(self, limit: int = 30) -> List[Dict[str, Any]]:
-        return list(self._log)[:limit]
+    def get_recent(self, limit: int = 60) -> List[Dict[str, Any]]:
+        """
+        Dengeli akış: Hem en taze kriptolar hem en taze hisseler bir arada sunulur.
+        """
+        half = max(15, limit // 2)
+        cryptos = list(self._crypto_log)[:half]
+        stocks = list(self._stock_log)[:half]
+        combined = cryptos + stocks
+        # Zaman damgasına göre sırala
+        combined.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+        return combined[:limit] if combined else list(self._log)[:limit]
+
+    def get_crypto_recent(self, limit: int = 40) -> List[Dict[str, Any]]:
+        return list(self._crypto_log)[:limit]
+
+    def get_stock_recent(self, limit: int = 40) -> List[Dict[str, Any]]:
+        return list(self._stock_log)[:limit]
 
 
 bot_thought_stream = BotThoughtStream()

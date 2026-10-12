@@ -177,16 +177,55 @@ class AutonomousCouncil:
         logger.info(f"⚙️ [DERİN ANALİZ & YÜRÜTME] Fonksiyonel ve Kantitatif Veri Toplandı. (Skor: {total_score:.1f})")
         logger.info(f"⚖️ [YARGI BİRİMİ] Baş Yargıç ve Konsey son kararı veriyor...")
 
+        # 🚀 KOMUTAN DİREKTİFİ: FÜZE ADAYLARI İÇİN KONSEY BARAJI ESNEKLİĞİ
+        # Katı Kural: Konsey skoru mutlak >= 75/100 olmak zorunda.
+        # Esneme: 🚀 FÜZE ADAYI rozetine sahip varlıklarda (Hacim >= 1.8x, X-Ray >= 1.20, RSI <= 68);
+        #         patlama hızı çok yüksek olduğu için bürokrasi azaltılır, baraj 65 puana esnetilir!
+        indicators = getattr(signal, 'indicators', {}) or {}
+        vol_ratio = float(indicators.get("volume_ratio", 1.0))
+        xray_val = float(indicators.get("xray", indicators.get("xray_ratio", 1.0)))
+        rsi_val = float(indicators.get("rsi", 50.0))
+        macro_tags = getattr(signal, "macro_tags", []) or []
+
+        is_missile_candidate = (
+            (vol_ratio >= 1.6 and xray_val >= 1.15 and 52.0 <= rsi_val <= 68.0)
+            or indicators.get("is_missile", False)
+            or any("MISSILE" in str(tag).upper() or "FÜZE" in str(tag).upper() for tag in macro_tags)
+        )
+
+        min_pass_score = 65.0 if is_missile_candidate else 75.0
+
         # HUMMINGBOT GRID MODE KONTROLÜ
-        if results["REGIME"].get("mode") == "GRID":
-            return {"approved": True, "reason": f"YARGI KARARI: YATAY PİYASA (GRID MODU ONAYLANDI) ({total_score:.1f}/100)", "score": total_score, "mode": "GRID"}
-        
-        # Tam Otonom Cüretkar Mod (Geçer Not: 35'e düşürüldü - Korku Zincirleri Kırıldı!)
-        if total_score >= 35:
+        if results["REGIME"].get("mode") == "GRID" and total_score >= min_pass_score:
+            return {
+                "approved": True, 
+                "reason": f"YARGI KARARI: YATAY PİYASA (GRID MODU ONAYLANDI) ({total_score:.1f}/{min_pass_score:.0f})", 
+                "score": total_score, 
+                "mode": "GRID",
+                "threshold": min_pass_score,
+                "is_missile": is_missile_candidate
+            }
+
+        if total_score >= min_pass_score:
+            tag_name = "🚀 FÜZE ADAYI (ESNETİLMİŞ BARAJ)" if is_missile_candidate else "KONSEY MUTABAKATI"
             reason_str = " | ".join([f"{k}: {v['reason']}" for k,v in results.items() if v.get("score",0) > 60])
-            return {"approved": True, "reason": f"YARGI KARARI (ONAY - CÜRETKAR) ({total_score:.1f}/100) - {reason_str}", "score": total_score, "mode": "DIRECTIONAL"}
+            return {
+                "approved": True, 
+                "reason": f"YARGI KARARI (ONAY - {tag_name}) ({total_score:.1f}/{min_pass_score:.0f}) - {reason_str}", 
+                "score": total_score, 
+                "mode": "DIRECTIONAL",
+                "is_missile": is_missile_candidate,
+                "threshold": min_pass_score
+            }
         else:
             reason_str = " | ".join([f"{k}: {v['reason']}" for k,v in results.items() if v.get("score",100) <= 50])
-            return {"approved": False, "reason": f"YARGI KARARI (RED - RİSKLİ) ({total_score:.1f}/100). Sebepler: {reason_str}", "score": total_score, "mode": "NONE"}
+            return {
+                "approved": False, 
+                "reason": f"YARGI KARARI (RED - YETERSİZ SKOR) ({total_score:.1f}/{min_pass_score:.0f}). Sebepler: {reason_str}", 
+                "score": total_score, 
+                "mode": "NONE",
+                "is_missile": is_missile_candidate,
+                "threshold": min_pass_score
+            }
 
 council_engine = AutonomousCouncil()

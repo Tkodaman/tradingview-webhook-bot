@@ -1,0 +1,91 @@
+[
+  {
+    "trade_id": "CRASH-EXPERIENCE-20261012-17",
+    "symbol": "CRYPTO_MARKET_CRASH",
+    "action": "DEFENSE_SHIELD",
+    "entry_price": 0.0,
+    "exit_price": 0.0,
+    "pnl_pct": 0.0,
+    "pnl_amount": 0.0,
+    "is_win": true,
+    "market_regime": "PANIC_CRASH",
+    "panic_score": 100.0,
+    "bleeding_ratio": 91.5,
+    "severe_crash_count": 26,
+    "avg_needle_depth_pct": 5.68,
+    "avg_rebound_pct": 0.98,
+    "max_needle_asset": {
+      "symbol": "STRKUSDT",
+      "price": 0.0974,
+      "daily_open": 0.1231,
+      "daily_high": 0.1249,
+      "daily_low": 0.0897,
+      "change_pct": -20.82,
+      "daily_needle_depth_pct": 27.13,
+      "rebound_from_low_pct": 8.58,
+      "daily_wick_ratio": 0.219,
+      "c_wick_drop_pct": 0.52,
+      "c_wick_ratio": 0.172,
+      "volume_ratio": 1.42,
+      "xray_ratio": 1.0,
+      "wai_score": 47.4,
+      "behavior": "CAPITULATION_CASCADE",
+      "behavior_label": "💥 AŞIRI KAPİTÜLASYON / LİKİDASYON SELİ",
+      "needle_floor_level": 0.0897,
+      "stop_loss_anchor": 0.0889824
+    },
+    "structural_defense_lessons": [
+      "ÇÖKÜŞ_NAKİT_KALKANI: Çöküş rejiminde nakitte beklemek (%100 sermaye koruması) en karlı pozisyondur.",
+      "BALİNA_İĞNESİ_MESAFESİ: Balinalar likidasyonu süpürmek için ortalama %5.65+ derinliğe iğne saplar. İğne oturmadan dip aranmaz.",
+      "DÜŞEN_BIÇAK_MUTLAK_YASAK: WAI < 50 ve XR < 1.15 olan bıçaklara giriş Darwinist kural gereği kesinlikle engellendi.",
+      "ACİL_KÂR_KİLİDİ: Çöküş kokusunda açık pozisyonlar acilen başabaşa (BEP) çekilir veya kârda kapatılır."
+    ],
+    "summary": "🚨 ÇÖKÜŞ & BALİNA İĞNESİ PANİĞİ: 26 ağır çöküş, Ortalama İğne: %5.68, En Derin İğne: STRKUSDT (%27.13). 1 aktif düşen bıçak engellendi!",
+    "timestamp": "2026-10-12 17:41:18 UTC",
+    "recorded_at_epoch": 1791826878.9387748
+  },
+  {
+    "case_id": "ARCHETYPE-STX-10D-VCP-EXPLOSION",
+    "symbol": "STXUSDT",
+    "market_group": "CRYPTO",
+    "pattern_name": "💎 10 GÜNLÜK VCP SIKIŞMASI & İMPULSİF PATLAMA ŞABLONU (VCP COILING PREDATOR)",
+    "entry_price": 0.4005,
+    "peak_price": 0.4519,
+    "pnl_pct": 12.83,
+    "is_win": true,
+    "market_regime": "POST_CRASH_REBOUND",
+    "compression_phase": {
+      "duration_days": 10,
+      "date_range": "2026-10-02 - 2026-10-11",
+      "compression_box": "0.3509 $ - 0.4144 $",
+      "avg_daily_range_pct": 9.0,
+      "tightest_squeeze_day": "2026-10-06 (Aralık: %4.06)",
+      "volume_contraction": "24.9M'den 3.7M'ye (%85 hacim kuruması)",
+      "ema_knots": "EMA9, EMA21, EMA50'nin $0.385 civarında düğümlenmesi"
+    },
+    "breakout_phase": {
+      "date": "2026-10-12",
+      "spring_liquidity_sweep_low": 0.3779,
+      "breakout_high": 0.4519,
+      "daily_expansion_range_pct": 19.37,
+      "volume_explosion_ratio": 1.60,
+      "btcturk_try_peak": 22.25
+    },
+    "mathematical_targets": {
+      "tp1_target": 0.441,
+      "tp1_realized_price": 0.4456,
+      "tp1_status": "MİLİMETRİK VURULDU (HIT 100%)",
+      "tp2_target": 0.457,
+      "tp2_status": "NEREDEYSE VURULDU (0.4519 $ / 22.25 TL - Kalan Mesafe <%1)",
+      "fib_ratios": "TP1=Fib 1.272 (0.4393), TP2=Fib 1.618 (0.4560)"
+    },
+    "darwinian_takeaways": [
+      "10 GÜNLÜK SIKIŞMA FORMÜLÜ: Günlük dalgalanma aralığı %8'in altına indiğinde ve hacim %70+ kuruduğunda patlama potansiyeli %85'tir.",
+      "SON SİLKELEME İĞNESİ (SPRING WICK): Patlama sabahı $0.3779'a atılan iğne zayıf ellerin stoplarını patlattı; iğne absorbe edildiği anda tetiğe basılmalıdır.",
+      "FİBONACCİ 1.272 HASSASİYETİ: Daralma kutusundan taşan ilk dalga milimetrik olarak Fib 1.272 seviyesine ($0.441 / 21.78 TL) vurur ve ilk kâr burada alınmalıdır.",
+      "RUNNER KORUMASI: TP1 alındıktan sonra stop seviyesi kırılım tavanına ($0.4140) çekilerek TP2 sıfır riskle beklenir."
+    ],
+    "timestamp": "2026-10-12 23:12:00 UTC",
+    "recorded_at_epoch": 1791835933.752217
+  }
+]

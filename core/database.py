@@ -15,12 +15,20 @@ class DatabaseManager:
         if "instance" in socket.gethostname().lower():
             self.pg_dsn = self.pg_dsn.replace("34.34.50.3", "localhost")
             
+        self._pg_conn = None
+        self._store_cache = {}  # key -> (value, timestamp)
         self.init_db()
 
     def get_connection(self):
         if self.use_postgres:
             import psycopg2
-            return psycopg2.connect(self.pg_dsn)
+            try:
+                if self._pg_conn is None or self._pg_conn.closed != 0:
+                    self._pg_conn = psycopg2.connect(self.pg_dsn, connect_timeout=5)
+                return self._pg_conn
+            except Exception:
+                # Fallback to local SQLite if remote PostgreSQL is unreachable
+                return sqlite3.connect(DB_PATH, isolation_level=None)
         else:
             return sqlite3.connect(DB_PATH, isolation_level=None)
 
@@ -119,31 +127,46 @@ class DatabaseManager:
                 return [{'node_id': r[0], 'last_seen': r[1], 'is_preferred_leader': bool(r[2]), 'db_time': time.time()} for r in rows]
 
     def set_store(self, key: str, value: Dict[str, Any]):
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            val_str = json.dumps(value)
-            if self.use_postgres:
-                cursor.execute('''
-                    INSERT INTO store (key, value) VALUES (%s, %s)
-                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
-                ''', (key, val_str))
-            else:
-                cursor.execute('''
-                    INSERT INTO store (key, value) VALUES (?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value=excluded.value
-                ''', (key, val_str))
-            conn.commit()
+        import time
+        self._store_cache[key] = (value, time.time())
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                val_str = json.dumps(value)
+                if self.use_postgres:
+                    cursor.execute('''
+                        INSERT INTO store (key, value) VALUES (%s, %s)
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+                    ''', (key, val_str))
+                else:
+                    cursor.execute('''
+                        INSERT INTO store (key, value) VALUES (?, ?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                    ''', (key, val_str))
+                conn.commit()
+        except Exception:
+            pass
 
     def get_store(self, key: str) -> Dict[str, Any]:
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            if self.use_postgres:
-                cursor.execute('SELECT value FROM store WHERE key = %s', (key,))
-            else:
-                cursor.execute('SELECT value FROM store WHERE key = ?', (key,))
-            row = cursor.fetchone()
-            if row:
-                return json.loads(row[0])
+        import time
+        now = time.time()
+        cached = self._store_cache.get(key)
+        if cached and (now - cached[1]) < 3.0:
+            return cached[0]
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                if self.use_postgres:
+                    cursor.execute('SELECT value FROM store WHERE key = %s', (key,))
+                else:
+                    cursor.execute('SELECT value FROM store WHERE key = ?', (key,))
+                row = cursor.fetchone()
+                val = json.loads(row[0]) if row else {}
+                self._store_cache[key] = (val, now)
+                return val
+        except Exception:
+            if cached:
+                return cached[0]
             return {}
 
     def insert_trade_history(self, trade: Dict[str, Any]):

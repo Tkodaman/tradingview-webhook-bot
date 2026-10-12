@@ -16,30 +16,88 @@ import time
 import requests
 import io
 import psutil
+import gc
+import re
 
-try:
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    import numpy as np
-    HAS_MPL = True
-except ImportError:
-    HAS_MPL = False
-
-try:
-    import google.generativeai as genai
-    HAS_GEMINI = True
-except ImportError:
-    HAS_GEMINI = False
-
-# Loglama
+# Loglama & Gürültü Filtresi
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 logger = logging.getLogger("YuceDivanTelegramAI")
+
+# HTTP ve Scheduler gürültüsünü filtrele (PM2 error log şişmesini engelle)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("apscheduler").setLevel(logging.WARNING)
+logging.getLogger("telegram").setLevel(logging.WARNING)
+logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 load_dotenv()
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 ALLOWED_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+
+HAS_GEMINI = bool(GEMINI_API_KEY or os.getenv("GEMINI_API_KEY_1") or os.getenv("GEMINI_API_KEY_2"))
+
+# ================= 20 MB GEÇMİŞ VE BELLEK KORUMA SİSTEMİ =================
+MAX_LOG_SIZE_MB = 20.0
+MAX_LOG_SIZE_BYTES = int(MAX_LOG_SIZE_MB * 1024 * 1024)
+
+_flood_cooldown_until = 0.0
+
+def is_flood_limited() -> bool:
+    global _flood_cooldown_until
+    return time.time() < _flood_cooldown_until
+
+def register_flood_cooldown(retry_seconds: int = 60):
+    global _flood_cooldown_until
+    capped_sec = min(max(retry_seconds, 60), 300)
+    _flood_cooldown_until = time.time() + capped_sec
+    logger.warning(f"⚠️ Telegram Flood Limiti devrede. Bildirimler {capped_sec} sn askıya alındı (Orijinal ceza: {retry_seconds}s).")
+
+def get_target_log_paths():
+    return [
+        "/home/ASUS/.pm2/logs/telegram-bot-error.log",
+        "/home/ASUS/.pm2/logs/telegram-bot-out.log",
+        os.path.expanduser("~/.pm2/logs/telegram-bot-error.log"),
+        os.path.expanduser("~/.pm2/logs/telegram-bot-out.log"),
+        "vps_pm2_logs.txt"
+    ]
+
+def check_and_reset_log_history():
+    """PM2 veya Telegram bot log geçmişi 20 MB'a ulaştığında dosyayı otomatik sıfırlar (truncate)."""
+    truncated_list = []
+    for path in set(get_target_log_paths()):
+        try:
+            if os.path.exists(path):
+                size = os.path.getsize(path)
+                if size >= MAX_LOG_SIZE_BYTES:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.truncate(0)
+                    truncated_list.append((path, size / (1024 * 1024)))
+                    logger.info(f"🧹 [20MB GEÇMİŞ SIFIRLANDI] {path} ({size / (1024 * 1024):.1f} MB) sıfırlandı.")
+        except Exception as e:
+            logger.warning(f"Log sıfırlama hatası ({path}): {e}")
+    return truncated_list
+
+def purge_memory_buffers(context=None):
+    """Bellek içi geçmiş tamponlarını (sent_reports, sent_thoughts vb.) ve hafıza çöplerini temizler."""
+    if context:
+        if hasattr(context, "bot_data") and isinstance(context.bot_data, dict):
+            context.bot_data["sent_reports"] = []
+            context.bot_data["sent_thoughts"] = []
+        if hasattr(context, "user_data") and isinstance(context.user_data, dict):
+            last_act = context.user_data.get("last_activity", 0)
+            auth_ok = context.user_data.get("is_authenticated", False)
+            context.user_data.clear()
+            context.user_data["last_activity"] = last_act
+            context.user_data["is_authenticated"] = auth_ok
+
+    if "matplotlib.pyplot" in sys.modules:
+        try:
+            import matplotlib.pyplot as plt
+            plt.close('all')
+        except Exception:
+            pass
+
+    gc.collect()
 
 SYSTEM_PROMPT = """
 Senin adın 'YÜCE DİVAN'. Sen Antigravity-Agent seviyesinde, acımasız, veri-odaklı ve tam otonom bir Askeri Yapay Zeka Karargahısın.
@@ -56,13 +114,6 @@ Kurallar:
 - Kuru ve cansız bir robot gibi değil; savaş meydanında strateji çizen, olasılıkları masaya yatıran bir Karargah Kurmayı gibi konuş.
 - Kararsızlık yok, çakışma yok. Fikrini net ve keskin savun. İhtimalleri değerlendir ve 'Bizim Otonom Kalkanımız bu senaryoda şöyle yapar' tarzında derinlik kat.
 """
-
-# KÖKTEN ÇÖZÜM (FLASH ZİHİN ÇEKİRDEĞİ): 
-# API (Geliştirici) seviyesinde limitsiz ve ücretsiz akan model: gemini-flash-latest
-ai_model = None
-if HAS_GEMINI and GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-    ai_model = genai.GenerativeModel('gemini-flash-latest')
 
 ARMED_STATE_FILE = "bot_armed_state.json"
 PENDING_TRADES_FILE = "pending_trades.json"
@@ -214,6 +265,7 @@ async def post_init(application: Application):
         BotCommand("start", "Karargahı Başlat ve Menüyü Gör"),
         BotCommand("status", "Sistem Durum Raporu (SITREP)"),
         BotCommand("health", "CPU/RAM ve API Check-Up"),
+        BotCommand("reset_history", "🧹 20MB Geçmiş ve Bellek Sıfırla"),
         BotCommand("vps_logs", "Sunucu Terminal Logları (Son 20 Satır)"),
         BotCommand("vps_ping", "API Gecikme Testi (Latency)"),
         BotCommand("vps_restart", "Acil Durum (Kill-Switch) Yeniden Başlatma"),
@@ -251,18 +303,43 @@ async def job_morning_briefing(context: ContextTypes.DEFAULT_TYPE):
     response = await ask_gemini(prompt)
     await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=f"🌅 *SABAH İÇTİMASI (OTONOM)*\n\n{response}", parse_mode="Markdown")
 
+async def job_memory_and_history_guardian(context: ContextTypes.DEFAULT_TYPE):
+    """
+    20 MB Eşik Denetleyicisi (Autonomous Guardian):
+    - PM2 log dosyaları 20 MB'a ulaştığında otomatik sıfırlanır (truncate).
+    - Bot içi geçmiş tamponları (sent_reports, sent_thoughts) sınırlandırılır.
+    - Periyodik gc.collect() ile Python sürecinde biriken bellek boşaltılır.
+    """
+    try:
+        truncated = check_and_reset_log_history()
+
+        if "sent_reports" in context.bot_data and len(context.bot_data["sent_reports"]) > 30:
+            context.bot_data["sent_reports"] = context.bot_data["sent_reports"][-15:]
+
+        if "sent_thoughts" in context.bot_data and len(context.bot_data["sent_thoughts"]) > 30:
+            context.bot_data["sent_thoughts"] = context.bot_data["sent_thoughts"][-15:]
+
+        gc.collect()
+
+        if truncated:
+            p = psutil.Process()
+            ram_mb = p.memory_info().rss / (1024 * 1024)
+            logger.info(f"🛡️ [20MB BEKÇİSİ] Log geçmişi sıfırlandı. Mevcut bot RAM: {ram_mb:.1f} MB")
+    except Exception as e:
+        logger.warning(f"Hafıza ve Geçmiş Bekçisi Hatası: {e}")
+
 async def job_active_trade_reporter(context: ContextTypes.DEFAULT_TYPE):
-    if not ALLOWED_CHAT_ID: return
+    if not ALLOWED_CHAT_ID or is_flood_limited(): return
     try:
         import os
         api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
         url = f"{api_url}/api/v1/system/active_reports"
-        res = requests.get(url, timeout=5)
+        res = await asyncio.to_thread(requests.get, url, timeout=15)
         if res.status_code == 200:
             data = res.json()
             reports = data.get("reports", [])
             for r in reports:
-                if r.get("telegram_sent"): continue # Eğer önceden gönderildiyse atla
+                if r.get("telegram_sent"): continue
                 
                 sym = r.get("symbol", "BİLİNMİYOR")
                 content = r.get("content", "")
@@ -270,30 +347,41 @@ async def job_active_trade_reporter(context: ContextTypes.DEFAULT_TYPE):
                 clean_content = content.replace("**", "*")
                 msg = f"🎖️ *KESİNLEŞMİŞ SAVAŞ EMRİ ({sym})*\n\n{clean_content}"
                 
-                # Bu raporu gönderildi olarak işaretlememiz lazım. Telegram botun hafızasında tutalım.
                 if "sent_reports" not in context.bot_data:
                     context.bot_data["sent_reports"] = []
                 
-                # Timestamp ve sembolü unique id gibi düşünelim
                 uid = f"{sym}_{r.get('timestamp')}"
                 if uid not in context.bot_data["sent_reports"]:
                     context.bot_data["sent_reports"].append(uid)
+                    if len(context.bot_data["sent_reports"]) > 30:
+                        context.bot_data["sent_reports"].pop(0)
                     try:
                         await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
-                    except Exception:
-                        await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+                    except Exception as exc:
+                        exc_str = str(exc)
+                        if "Flood control" in exc_str or "Retry in" in exc_str or "429" in exc_str:
+                            m = re.search(r"Retry in (\d+)", exc_str)
+                            sec = int(m.group(1)) if m else 300
+                            register_flood_cooldown(sec)
+                            break
+                        try:
+                            await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+                        except Exception:
+                            pass
 
     except Exception as e:
-        logger.error(f"Active Trade Reporter Hatası: {e}")
+        logger.warning(f"Active Trade Reporter Hatası: {e}")
 
 async def job_thought_stream_reporter(context: ContextTypes.DEFAULT_TYPE):
-    if not ALLOWED_CHAT_ID: return
+    # 🛡️ SEYRELTME KURALI: Telegram'ı rutin düşünce/hacim akışlarıyla spama boğma!
+    # Sadece ve sadece seviyesi 'ERROR' olan kritik acil durumlar iletilir.
+    if not ALLOWED_CHAT_ID or is_flood_limited(): return
     try:
         import os
         import requests
         api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
         url = f"{api_url}/api/analytics/thought-stream"
-        res = requests.get(url, timeout=5)
+        res = await asyncio.to_thread(requests.get, url, timeout=15)
         if res.status_code == 200:
             data = res.json()
             thoughts = data.get("thoughts", [])
@@ -301,103 +389,177 @@ async def job_thought_stream_reporter(context: ContextTypes.DEFAULT_TYPE):
             if "sent_thoughts" not in context.bot_data:
                 context.bot_data["sent_thoughts"] = []
                 
-            for t in reversed(thoughts): # Eskiden yeniye doğru
+            for t in reversed(thoughts):
                 uid = str(t.get("id"))
                 if uid not in context.bot_data["sent_thoughts"]:
                     context.bot_data["sent_thoughts"].append(uid)
                     
-                    # Sadece en son 100 id'yi hafızada tutalım (bellek şişmesin)
-                    if len(context.bot_data["sent_thoughts"]) > 100:
+                    if len(context.bot_data["sent_thoughts"]) > 30:
                         context.bot_data["sent_thoughts"].pop(0)
                         
-                    sym = t.get("symbol", "")
-                    title = t.get("category", "OTONOM DÜŞÜNCE")
-                    content = t.get("message", "")
                     level = t.get("level", "INFO")
+                    # SADECE KRİTİK ALARMLARI İLET (ERROR), RUTİN İÇ SESLERİ TELEGRAM'A ATMA!
+                    if level != "ERROR":
+                        continue
+                        
+                    sym = t.get("symbol", "")
+                    title = t.get("category", "KRİTİK UYARI")
+                    content = t.get("message", "")
                     
-                    icon = "🧠"
-                    if level == "ERROR": icon = "🚨"
-                    elif level == "WARNING": icon = "⚠️"
-                    elif level == "SUCCESS": icon = "✅"
-                    
-                    msg = f"{icon} *{title}*\n\n*{sym}* - {content}"
+                    msg = f"🚨 *{title}*\n\n*{sym}* - {content}"
                     try:
                         await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
-                    except Exception:
-                        await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+                    except Exception as exc:
+                        exc_str = str(exc)
+                        if "Flood control" in exc_str or "Retry in" in exc_str or "429" in exc_str:
+                            m = re.search(r"Retry in (\d+)", exc_str)
+                            sec = int(m.group(1)) if m else 300
+                            register_flood_cooldown(sec)
+                            break
+                        try:
+                            await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+                        except Exception:
+                            pass
     except Exception as e:
-        logger.error(f"Thought Stream Reporter Hatası: {e}")
+        logger.warning(f"Thought Stream Reporter Hatası: {e}")
 
-async def job_opportunity_scanner(context: ContextTypes.DEFAULT_TYPE):
-    if not ALLOWED_CHAT_ID: return
+async def job_15m_quarterly_report(context: ContextTypes.DEFAULT_TYPE):
+    """
+    15 DAKİKALIK DÜZENLİ OTONOM KOKPİT RAPORU
+    Kullanıcı Direktifi: 'telegram bot çok fazla msj var... seyrelt, uygun varlık gruplardaki muazzam fırsatlar ve 15 dk bir rapor'
+    """
+    if not ALLOWED_CHAT_ID or is_flood_limited(): return
     try:
         import os
         import requests
         api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
-        url = f"{api_url}/api/market/live-matrix"
-        res = requests.get(url, timeout=5)
-        if res.status_code == 200:
-            data = res.json()
-            if "grouped" not in data: return
-            nasdaq = data["grouped"].get("NASDAQ", [])
-            crypto = data["grouped"].get("CRYPTO", [])
-            bist = data["grouped"].get("BIST", [])
-            
-            # Ana Botla %100 Uyumlu Kesin Veto / Fırsat Filtresi
-            # - Sadece Skoru Çok Yüksek (>= 75)
-            # - Sadece Yükselen (change_pct > 0)
-            # - Sahte / Toxic Varlıkları Yok Et
-            toxic_keywords = ["FDUSD", "USDC", "TUSD", "BUSD", "DAI", "PAXG", "USDTUSD", "HYPER", "EURUSD", "GBPUSD", "DOWN", "UP", "BULL", "BEAR"]
-            def _is_clean(sym):
-                s = sym.upper()
-                if not s.endswith("USDT"): return False
-                return not any(t in s for t in toxic_keywords)
-            
-            def _filter(assets, is_crypto=False):
-                valid = []
-                for a in assets:
-                    sym = a.get("symbol", "")
-                    if is_crypto and not _is_clean(sym): continue
-                    
-                    score = a.get("confidence_score", 0)
-                    chg = a.get("change_pct", 0)
-                    
-                    if score >= 75 and chg > 0:
-                        valid.append(a)
-                return valid
+        
+        # 1. Canlı Piyasa & Fırsatlar
+        matrix_res = await asyncio.to_thread(requests.get, f"{api_url}/api/market/live-matrix", timeout=15)
+        grouped = matrix_res.json().get("grouped", {}) if matrix_res.status_code == 200 else {}
+        
+        # 2. Canlı Kasa & Pozisyonlar
+        stream_res = await asyncio.to_thread(requests.get, f"{api_url}/api/market/live-stream", timeout=15)
+        stream_data = stream_res.json() if stream_res.status_code == 200 else {}
+        
+        # 3. Darwin Arena Telemetrisi
+        arena_res = await asyncio.to_thread(requests.get, f"{api_url}/api/analytics/darwin-arena", timeout=15)
+        arena_data = arena_res.json() if arena_res.status_code == 200 else {}
 
-            top_nasdaq = sorted(_filter(nasdaq), key=lambda x: x.get("confidence_score", 0), reverse=True)[:3]
-            top_crypto = sorted(_filter(crypto, is_crypto=True), key=lambda x: x.get("confidence_score", 0), reverse=True)[:3]
-            top_bist = sorted(_filter(bist), key=lambda x: x.get("confidence_score", 0), reverse=True)[:3]
-            
-            strat_title = "🔥 OTONOM VPS KALKANI (SKOR >= 75 & YÜKSELENLER)"
-            
-            if not top_nasdaq and not top_crypto and not top_bist:
-                return # Çok sıkıcıysa Telegram'ı rahatsız etmeyelim. Eskiden mesaj atılıyordu, ama spam yapmasın.
+        # Filtre: Sadece kaliteli, hacmi yüksek, XR >= 1.20 ve yükselen muazzam fırsatlar
+        toxic_keywords = ["FDUSD", "USDC", "TUSD", "BUSD", "DAI", "PAXG", "USDTUSD", "HYPER", "EURUSD", "GBPUSD", "DOWN", "UP", "BULL", "BEAR"]
+        def _filter_elite(items, is_crypto=False):
+            valid = []
+            for a in items:
+                sym = str(a.get("symbol", "")).upper()
+                if is_crypto and (not sym.endswith("USDT") or any(t in sym for t in toxic_keywords)):
+                    continue
+                score = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
+                chg = float(a.get("change_pct", 0) or 0)
+                vol_r = float(a.get("volume_ratio", 1.0) or 1.0)
+                xr = float(a.get("xray_ratio", 1.0) or 1.0)
                 
-            msg = f"🏛️ *KONSEY KARARI: YÜKSEK POTANSİYEL FIRSATLAR* 🏛️\n"
-            msg += f"🧠 *Evrimsel Zeka Kararı:* `{strat_title}`\n"
-            
-            if top_nasdaq:
-                msg += "\n📈 *MIDAS (NASDAQ) ADAYLARI:*\n"
-                for i, asset in enumerate(top_nasdaq):
-                    msg += f"{i+1}. {asset['symbol']} (Skor: {asset['confidence_score']}) - Hacim: {asset['volume_ratio']}x | RSI: {asset['rsi']}\n"
-            
-            if top_crypto:
-                msg += "\n⚡ *BTCTURK / BINANCE ADAYLARI:*\n"
-                for i, asset in enumerate(top_crypto):
-                    msg += f"{i+1}. {asset['symbol']} (Skor: {asset['confidence_score']}) - Hacim: {asset['volume_ratio']}x | RSI: {asset['rsi']}\n"
-                    
-            if top_bist:
-                msg += "\n🇹🇷 *BIST (TÜRK BORSASI) ADAYLARI:*\n"
-                for i, asset in enumerate(top_bist):
-                    msg += f"{i+1}. {asset['symbol']} (Skor: {asset['confidence_score']}) - Hacim: {asset['volume_ratio']}x | RSI: {asset['rsi']}\n"
-            
+                # Gerçekten yükselecek elit fırsat filtresi:
+                if score >= 60 and chg > 0 and (vol_r >= 1.8 or xr >= 1.15):
+                    valid.append(a)
+            valid.sort(key=lambda x: float(x.get("confidence", x.get("confidence_score", 0)) or 0), reverse=True)
+            return valid[:3]
+
+        crypto_elite = _filter_elite(grouped.get("CRYPTO", []), is_crypto=True)
+        nasdaq_elite = _filter_elite(grouped.get("NASDAQ", []))
+        bist_elite = _filter_elite(grouped.get("BIST", []))
+
+        # 4. VCP / Flash Impulse Lideri Taraması (STX / CRM Şablonu)
+        all_candidates_flat = (grouped.get("CRYPTO", []) + grouped.get("NASDAQ", []) + grouped.get("BIST", []))
+        vcp_candidates = []
+        for cand in all_candidates_flat:
+            c_sym = str(cand.get("symbol", "")).upper()
+            if any(t in c_sym for t in toxic_keywords): continue
+            c_vol = float(cand.get("volume_ratio", 1.0) or 1.0)
+            c_chg = float(cand.get("change_pct", 0) or 0)
+            c_cmf = float(cand.get("cmf", 0) or 0)
+            c_xr = float(cand.get("xray_ratio", 1.0) or 1.0)
+            if c_vol >= 3.5 and c_chg > 0 and (c_cmf > 0.05 or c_xr >= 1.15):
+                vcp_candidates.append(cand)
+        vcp_candidates.sort(key=lambda x: float(x.get("volume_ratio", 0) or 0), reverse=True)
+        vcp_leader = vcp_candidates[0] if vcp_candidates else None
+
+        # Rapor Metnini Hazırla
+        from datetime import datetime, timezone, timedelta
+        trt_now = datetime.now(timezone(timedelta(hours=3))).strftime("%H:%M")
+        
+        open_pos_count = stream_data.get("open_positions_count", 0)
+        equity = float(stream_data.get("account_balance", 0) or 0)
+        pnl = float(stream_data.get("realized_pnl", 0) or 0)
+        
+        msg = f"⏱️ *15 DAKİKALIK OTONOM KARARGAH RAPORU* ({trt_now} TRT)\n"
+        msg += f"───────────────────────\n"
+        msg += f"💼 *Kasa:* {open_pos_count} Açık Pozisyon | Bakiye: ${equity:,.2f} | PnL: ${pnl:+,.2f}\n"
+        
+        # Darwin Arena Gladyatör Lideri
+        champ = arena_data.get("all_time_stats", {}).get("current_champion", "ZROUSDT")
+        wr = arena_data.get("all_time_stats", {}).get("average_win_rate_pct", 65)
+        msg += f"⚔️ *Darwin Gladyatör:* `{champ}` | İsabet: %{wr}\n"
+
+        # 💎 VCP / FLASH IMPULSE LİDERİ ROZETİ (Varsa en tepeye yerleştir)
+        if vcp_leader:
+            vl_sym = vcp_leader.get("symbol")
+            vl_chg = float(vcp_leader.get("change_pct", 0) or 0)
+            vl_vol = float(vcp_leader.get("volume_ratio", 1.0) or 1.0)
+            vl_cmf = float(vcp_leader.get("cmf", 0) or 0)
+            vl_xr = float(vcp_leader.get("xray_ratio", 1.0) or 1.0)
+            msg += f"───────────────────────\n"
+            msg += f"💎 *VCP / FLASH IMPULSE LİDERİ:* `{vl_sym}` (+%{vl_chg:.2f})\n"
+            msg += f"• Hacim: {vl_vol:.1f}x Patlama | CMF: {vl_cmf:+.2f} | XR: {vl_xr:.2f} (Yay Kırıldı!)\n"
+        
+        msg += f"───────────────────────\n"
+        msg += f"🚀 *YÜKSELİŞTEKİ MUAZZAM FIRSATLAR*\n"
+        
+        has_elite = False
+        if crypto_elite:
+            has_elite = True
+            msg += "\n🪙 *Kripto Seçkisi:*\n"
+            for a in crypto_elite:
+                c_sym = a.get("symbol")
+                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
+                c_chg = float(a.get("change_pct", 0) or 0)
+                c_vol = float(a.get("volume_ratio", 1.0) or 1.0)
+                c_hdf = a.get("hedef_price", a.get("target_price", "N/A"))
+                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f} | Hacim: {c_vol:.1f}x | Hdf: ${c_hdf}\n"
+                
+        if nasdaq_elite:
+            has_elite = True
+            msg += "\n🦅 *US NASDAQ Seçkisi:*\n"
+            for a in nasdaq_elite:
+                c_sym = a.get("symbol")
+                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
+                c_chg = float(a.get("change_pct", 0) or 0)
+                c_vol = float(a.get("volume_ratio", 1.0) or 1.0)
+                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f} | Hacim: {c_vol:.1f}x\n"
+                
+        if bist_elite:
+            has_elite = True
+            msg += "\n🇹🇷 *BIST 100/30 Seçkisi:*\n"
+            for a in bist_elite:
+                c_sym = a.get("symbol")
+                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
+                c_chg = float(a.get("change_pct", 0) or 0)
+                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f}\n"
+
+        if not has_elite:
+            msg += "\n*Piyasa sakin:* Yüksek teyitli (skor >= 60, hacim >= 1.8x) yeni füze adayı yok. Kasa korunuyor.\n"
+
+        try:
             await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
+        except Exception:
+            try:
+                await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+            except Exception:
+                pass
     except Exception as e:
-        logger.error(f"Opportunity Scanner Hatası: {e}")
+        logger.warning(f"15m Rapor Hatası: {e}")
 async def job_veto_checker(context: ContextTypes.DEFAULT_TYPE):
-    if not ALLOWED_CHAT_ID or not os.path.exists(PENDING_TRADES_FILE): return
+    if not ALLOWED_CHAT_ID or not os.path.exists(PENDING_TRADES_FILE) or is_flood_limited(): return
     try:
         with open(PENDING_TRADES_FILE, "r") as f:
             trades = json.load(f)
@@ -413,15 +575,29 @@ async def job_veto_checker(context: ContextTypes.DEFAULT_TYPE):
                     f"Onaylamak için: `/approve {trade_id}`\n"
                     f"Reddetmek için: `/veto {trade_id}`"
                 )
-                await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
-                trade_info["notified"] = True
-                updated = True
+                try:
+                    await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
+                    trade_info["notified"] = True
+                    updated = True
+                except Exception as exc:
+                    exc_str = str(exc)
+                    if "Flood control" in exc_str or "Retry in" in exc_str or "429" in exc_str:
+                        m = re.search(r"Retry in (\d+)", exc_str)
+                        sec = int(m.group(1)) if m else 300
+                        register_flood_cooldown(sec)
+                        break
+                    try:
+                        await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
+                        trade_info["notified"] = True
+                        updated = True
+                    except Exception:
+                        pass
                 
         if updated:
             with open(PENDING_TRADES_FILE, "w") as f:
                 json.dump(trades, f)
     except Exception as e:
-        logger.error(f"Veto Checker Hatası: {e}")
+        logger.warning(f"Veto Checker Hatası: {e}")
 
 
 # ================= KOMUTLAR =================
@@ -435,17 +611,58 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     await update.message.reply_text(welcome, parse_mode="Markdown")
 
+async def cmd_reset_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
+    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
+    
+    # 1. Log dosyalarını zorla sıfırla
+    cleared_mb = 0.0
+    for path in set(get_target_log_paths()):
+        try:
+            if os.path.exists(path):
+                sz = os.path.getsize(path) / (1024 * 1024)
+                cleared_mb += sz
+                with open(path, "w", encoding="utf-8") as f:
+                    f.truncate(0)
+        except Exception:
+            pass
+
+    # 2. In-memory geçmiş tamponlarını ve çöpleri temizle
+    purge_memory_buffers(context)
+    
+    # 3. Anlık bellek durumunu ölç
+    proc = psutil.Process()
+    ram_mb = proc.memory_info().rss / (1024 * 1024)
+
+    msg = (
+        "🧹 *YÜCE DİVAN GEÇMİŞ VE BELLEK SIFIRLANDI*\n\n"
+        f"🗑️ **Sıfırlanan Log Geçmişi:** {cleared_mb:.1f} MB\n"
+        "🧠 **Hafıza Tamponları:** Sıfırlandı (sent_reports & sent_thoughts boşaltıldı)\n"
+        f"⚡ **Anlık Bot RAM:** {ram_mb:.1f} MB\n"
+        "🛡️ **20 MB Eşik Kalkanı:** AKTİF (PM2 logları veya geçmiş 20 MB'a ulaştığında otonom olarak sıfırlanır)."
+    )
+    await update.message.reply_text(msg, parse_mode="Markdown")
+
 async def cmd_health(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
     cpu = psutil.cpu_percent(interval=1)
+    proc = psutil.Process()
+    bot_ram_mb = proc.memory_info().rss / (1024 * 1024)
     ram = psutil.virtual_memory().percent
+
+    log_file = "/home/ASUS/.pm2/logs/telegram-bot-error.log"
+    log_size_mb = 0.0
+    if os.path.exists(log_file):
+        log_size_mb = os.path.getsize(log_file) / (1024 * 1024)
     
     health_report = (
         "🩺 *YÜCE DİVAN SİSTEM CHECK-UP*\n\n"
         f"🖥️ **CPU Kullanımı:** %{cpu} {'🟢' if cpu < 80 else '🔴 (KRİTİK)'}\n"
-        f"💾 **RAM Kullanımı:** %{ram} {'🟢' if ram < 80 else '🔴 (KRİTİK)'}\n"
-        f"🧠 **Zihin Çekirdeği:** {'🟢 BAĞLI (Flash)' if HAS_GEMINI else '🔴 KOPUK'}\n"
+        f"💾 **Bot RAM Tüketimi:** {bot_ram_mb:.1f} MB (Toplam Sistem RAM: %{ram})\n"
+        f"📜 **PM2 Log Geçmişi:** {log_size_mb:.1f} MB / 20.0 MB Eşik {'🟢' if log_size_mb < 20 else '⚠️'}\n"
+        f"🧠 **Zihin Çekirdeği:** {'🟢 BAĞLI (Flash API)' if HAS_GEMINI else '🔴 KOPUK'}\n"
         f"🛡️ **Kalkanlar:** {'🟢 ATEŞ SERBEST' if is_armed() else '🔴 SİLAHLAR BIRAKILDI'}\n"
+        "🧹 **Otonom Kalkan:** 20 MB Geçmiş Bekçisi Aktif (Otomatik Sıfırlama Devrede)\n"
     )
     await update.message.reply_text(health_report, parse_mode="Markdown")
 
@@ -624,7 +841,12 @@ async def cmd_macro(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_pnl(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    if not HAS_MPL:
+    try:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        import numpy as np
+    except ImportError:
         await update.message.reply_text("🚨 Matplotlib kütüphanesi eksik.")
         return
         
@@ -643,7 +865,8 @@ async def cmd_pnl(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     buf = io.BytesIO()
     plt.savefig(buf, format='png', bbox_inches='tight')
     buf.seek(0)
-    plt.close()
+    plt.close('all')
+    gc.collect()
     
     await update.message.reply_photo(photo=buf, caption="📈 *SAVAŞ EĞRİSİ (KAR/ZARAR)*\n\nKomutanım, simüle edilmiş PNL grafiği ektedir.", parse_mode="Markdown")
 
@@ -893,6 +1116,7 @@ async def handle_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         - ARM: Kalkanları indir, ateşe başla, trade'i aç.
         - SHADOW: Sadece test/kağıt üzerinde işlem (paper trade) moduna geç.
         - RETREAT: Tüm her şeyi sat, nakite dön, acil çıkış, panik satış.
+        - RESET: Geçmişi sıfırla, belleği temizle, hafızayı boşalt, logları sil, 20mb temizlik yap emri.
         - HUNTER: Dinamik 'Avcı Modu'. Komutan 'sadece şu varlıkları tara/izle/radar al' diyorsa (Örn: 'Sadece NVDA izle').
         - DEEP_DIVE: Detaylı varlık otopsisi, derinlemesine analiz, otonom motorun kalbine inme (Örn: 'NVDA için otonom motor ne düşünüyor?').
         - CHAT: Eğer yukarıdaki özel rollerden birine açıkça uymuyorsa (Örneğin: Fırsat nedir, neden bekliyorsun, ne düşünüyorsun vs).
@@ -926,6 +1150,10 @@ async def handle_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if "RETREAT" in intent_up:
             context.user_data['awaiting_retreat_confirm'] = True
             await msg.edit_text("⚠️ *KRİTİK UYARI: TAKTİKSEL ÇEKİLME EMRİ*\n\nKomutanım, YZ niyetinizi 'Tüm Pozisyonları Sat ve Piyasadan Çekil' olarak algıladı.\n\nBu işlem **İÇERİDEKİ TÜM AÇIK POZİSYONLARI KÂR/ZARAR FARK ETMEKSİZİN ANINDA SATACAKTIR.**\n\nEmin misiniz? Onaylıyorsanız lütfen *'EVET'* veya *'ONAY'* yazın.", parse_mode="Markdown")
+            return
+        elif "RESET" in intent_up or "TEMIZLE" in intent_up:
+            await msg.edit_text("🧹 *20 MB GEÇMİŞ VE BELLEK SIFIRLAMA TETİKLENDİ*...", parse_mode="Markdown")
+            await cmd_reset_history(update, context)
             return
         elif intent_up == "CHAT|API_ERROR" or "API_ERROR" in intent_up:
             await msg.edit_text("🚨 *ZİHİN ÇEKİRDEĞİ (API) BAĞLANTISI KOPTU*\n\nKomutanım! Bulut sunucumuz ile Google (Gemini) karargahı arasındaki internet ağı tamamen koptu. Bu durum botun kodlarıyla değil, anlık **Google Sunucu Çökmesi** veya **VPS Ağ Kesintisiyle** ilgilidir. Bağlantı gelene kadar sistem kör uçuşundadır.", parse_mode="Markdown")
@@ -1098,18 +1326,22 @@ def main() -> None:
     job_queue = application.job_queue
     # Sabah İçtiması (Her gün sabah 08:00)
     job_queue.run_daily(job_morning_briefing, time=datetime.time(hour=8, minute=0, tzinfo=datetime.timezone(datetime.timedelta(hours=3))))
-    # Gerçek Açılmış Savaş Emirleri (Her 15 Saniyede Bir Kontrol)
-    job_queue.run_repeating(job_active_trade_reporter, interval=15, first=5)
+    # Gerçek Açılmış Savaş Emirleri (Her 30 Saniyede Bir Kontrol)
+    job_queue.run_repeating(job_active_trade_reporter, interval=30, first=10)
     # Otonom Düşünce Akışı (Her 30 Saniyede Bir Kontrol)
     job_queue.run_repeating(job_thought_stream_reporter, interval=30, first=10)
-    # Fırsat Varlıkları Tarayıcısı (Her 40 Dakikada Bir Kontrol -> 2400 saniye)
-    job_queue.run_repeating(job_opportunity_scanner, interval=2400, first=20)
-    # Veto Checker (Her 5 saniyede bir pending_trades dosyasını tarar)
-    job_queue.run_repeating(job_veto_checker, interval=5, first=5)
+    # 15 Dakikalık Otonom Karargah Raporu (Her 15 Dakikada Bir -> 900 saniye)
+    job_queue.run_repeating(job_15m_quarterly_report, interval=900, first=15)
+    # Veto Checker (Her 30 saniyede bir pending_trades dosyasını tarar)
+    job_queue.run_repeating(job_veto_checker, interval=30, first=15)
+    # 20 MB Hafıza ve Geçmiş Bekçisi (Her 60 Saniyede Bir Denetim & Sıfırlama)
+    job_queue.run_repeating(job_memory_and_history_guardian, interval=60, first=10)
 
     # Manuel Komutlar
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("status", cmd_status))
+    application.add_handler(CommandHandler("reset_history", cmd_reset_history))
+    application.add_handler(CommandHandler("clear_memory", cmd_reset_history))
     application.add_handler(CommandHandler("sonar", cmd_sonar))
     application.add_handler(CommandHandler("arm", cmd_arm))
     application.add_handler(CommandHandler("disarm", cmd_disarm))

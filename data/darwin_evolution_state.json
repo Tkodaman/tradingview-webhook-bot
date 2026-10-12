@@ -1,0 +1,56 @@
+{
+    "generation": 3,
+    "active_stance": "GUARD",
+    "stance_label": "\ud83d\udee1\ufe0f DEFANS (\u00c7EL\u0130K KALKAN / NAK\u0130T KORUMA)",
+    "market_regime": "PANIC_CRASH",
+    "market_sniff_summary": "\ud83d\udea8 \u00c7\u00d6K\u00dc\u015e & BAL\u0130NA \u0130\u011eNES\u0130 PAN\u0130\u011e\u0130: 26 a\u011f\u0131r \u00e7\u00f6k\u00fc\u015f, Ortalama \u0130\u011fne: %5.68, En Derin \u0130\u011fne: STRKUSDT (%27.13). 1 aktif d\u00fc\u015fen b\u0131\u00e7ak engellendi!",
+    "cash_preservation_active": true,
+    "last_analysis_timestamp": 1791826874.657862,
+    "last_analysis_time_str": "2026-10-12 17:41 UTC",
+    "next_analysis_due_str": "19:41 UTC (veya +2 MB)",
+    "last_analysis_size_bytes": 2498,
+    "current_data_size_bytes": 2498,
+    "current_data_size_mb": 0.002,
+    "cumulative_trades_count": 1,
+    "win_rate_cumulative": 100.0,
+    "total_pnl_cumulative": 0.0,
+    "learned_mutations": [
+        {
+            "rule": "\u00c7\u00d6K\u00dc\u015e_\u00c7EL\u0130K_KALKANI",
+            "trigger": "Piyasa \u00c7\u00f6k\u00fc\u015f\u00fc & Balina \u0130\u011fnesi Panik Dalgas\u0131 (Panik Skoru: 100.0)",
+            "action": "Sermaye %100 nakit kalkan\u0131yla korundu. Altcoin al\u0131mlar\u0131 kilitlendi.",
+            "status": "AKT\u0130F"
+        },
+        {
+            "rule": "BAL\u0130NA_\u0130\u011eNES\u0130_MESAFES\u0130_SAVUNMASI",
+            "trigger": "Ortalama Balina \u0130\u011fnesi Derinli\u011fi: %5.68",
+            "action": "Balinalar likidasyonu temizleyene ve WAI >= 65 olana kadar dip aramak yasakland\u0131.",
+            "status": "AKT\u0130F"
+        },
+        {
+            "rule": "D\u00dc\u015eEN_BI\u00c7AK_MUTLAK_YASAK",
+            "trigger": "1 Aktif D\u00fc\u015fen B\u0131\u00e7ak Engellendi",
+            "action": "Alt i\u011fne emilimi teyit edilmemi\u015f t\u00fcm d\u00fc\u015f\u00fc\u015flere giri\u015f engellendi.",
+            "status": "AKT\u0130F"
+        }
+    ],
+    "guard_rules": {
+        "min_confidence_score": 80.0,
+        "min_volume_ratio": 2.0,
+        "min_xray_ratio": 1.15,
+        "capital_risk_multiplier": 0.5,
+        "force_wait_on_choppy": true
+    },
+    "attack_rules": {
+        "min_confidence_score": 65.0,
+        "min_volume_ratio": 1.2,
+        "min_xray_ratio": 1.0,
+        "capital_risk_multiplier": 1.2,
+        "trailing_profit_expansion": true
+    },
+    "avg_needle_depth_pct": 5.68,
+    "panic_score": 100.0,
+    "podium_accuracy_rate": 0.0,
+    "podium_hard_target_rate": 0.0,
+    "podium_avg_pullback_pct": 0.0
+}

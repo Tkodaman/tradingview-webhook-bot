@@ -6,6 +6,7 @@ from services.engine.ml_wick_detector import MLWickDetector
 # Initialize global ML Wick Detector
 _ml_detector = MLWickDetector()
 _ml_detector_trained_for = None
+_ml_train_attempts = {}
 
 class RiskEngine:
     """
@@ -39,7 +40,7 @@ class RiskEngine:
         Direction: "LONG" or "SHORT"
         Asset Type: "CRYPTO" uses wider multiplier (3.5) to avoid Stop Hunting. "STOCK" uses standard (2.0).
         """
-        global _ml_detector, _ml_detector_trained_for
+        global _ml_detector, _ml_detector_trained_for, _ml_train_attempts
         
         # Anti-Stop-Hunt Logic: Widen the spread for Crypto to survive liquidity sweeps
         multiplier = 3.5 if asset_type.upper() == "CRYPTO" else 2.0
@@ -47,8 +48,12 @@ class RiskEngine:
         # ML Wick Detection Override
         is_wick = False
         if ticker:
-            # Train model if not trained for this ticker
-            if _ml_detector_trained_for != ticker:
+            # Train model if not trained for this ticker and cooldown passed
+            import time
+            now_ts = time.time()
+            last_attempt = _ml_train_attempts.get(ticker, 0.0)
+            if _ml_detector_trained_for != ticker and (now_ts - last_attempt > 600.0):
+                _ml_train_attempts[ticker] = now_ts
                 print(f"[ML] Training Wick Detector for {ticker}...")
                 success = _ml_detector.train(ticker)
                 if success:

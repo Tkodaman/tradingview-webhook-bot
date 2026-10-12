@@ -1,0 +1,63 @@
+{
+  "timestamp": 1791833991.6365361,
+  "time_str": "2026-10-12 19:39:51 UTC",
+  "total_positions": 176,
+  "pnl_distribution": {
+    "wins": 101,
+    "losses": 56,
+    "neutrals": 19,
+    "win_rate_active": 57.4,
+    "avg_pnl_pct": 0.191
+  },
+  "stx_status": {
+    "id": "SHADOW_A9E2F1",
+    "symbol": "STXUSDT",
+    "market": "CRYPTO",
+    "side": "BUY",
+    "entry_price": 0.4215,
+    "current_price": 0.4405,
+    "quantity": 237.2479240806643,
+    "nominal_value": 100.0,
+    "target_profit_price": 0.442575,
+    "stop_loss_price": 0.40885499999999997,
+    "break_even_trigger_price": 0.42782249999999994,
+    "break_even_activated": false,
+    "partial_profit_taken": false,
+    "highest_price_seen": 0.0,
+    "trailing_stop_activated": false,
+    "unrealized_pnl": 4.51,
+    "unrealized_pnl_pct": 4.51,
+    "opened_at": "2026-10-12 19:08 UTC",
+    "commission_fees": 0.0,
+    "status": "OPEN",
+    "atr_value": 0.0,
+    "use_chandelier_exit": false,
+    "capital_allocated": 0.0,
+    "broker_order_id": null,
+    "confidence_score": 90.0,
+    "entry_indicators": {
+      "score": 90.0
+    },
+    "source": "OTONOM",
+    "is_paper": false
+  },
+  "delta": {
+    "win_count_diff": -7,
+    "loss_count_diff": 7,
+    "win_rate_diff_pct": -4.7,
+    "avg_pnl_diff_pct": -0.04,
+    "stx_pnl_diff": -0.14
+  },
+  "council_verdict": {
+    "arbiter": "🧬 Darwin Baş Hakemi",
+    "final_consensus_regime": "PANIC_CRASH",
+    "final_consensus_stance": "DEFENSE",
+    "effective_capital_multiplier": 0.0,
+    "conflicts_detected": [],
+    "bottlenecks_detected": [],
+    "indecision_detected": false,
+    "applied_adaptations": [],
+    "action_plan_summary": "ÇÖKÜŞ PLANI: Alımlar kilitli. Majör alımı varsa +%0.8 kârda başabaşa (BEP) çek, ilk tepkide kârı al ve kaç.",
+    "operational_readiness": "100% KUSURSUZ (Tüm çakışmalar ve tıkanıklıklar çözüldü)"
+  }
+}
