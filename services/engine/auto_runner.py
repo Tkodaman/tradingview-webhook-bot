@@ -419,6 +419,50 @@ class TradingViewAutoStrategyRunner:
                 logger.info(f"[FOMO HARD] {sym} RSI={rsi:.0f}+CHG={chg_pct:.1f}% — aşırı FOMO pump, atlanıyor.")
                 continue
 
+            # ================================================================
+            # 🏙️ KONSEY DİNAMİK FİLTRE KATMANI v1.0 — Sabah Analizi + Tecrübe
+            # Kural 1: SPIKE TEİYAT FİLTRESİ (AR/EGLD gözlemi)
+            # Kural 2: NEGATİF CMF LOT KÜÇÜLTME (ETH gözlemi)
+            # Kural 3: GECE MODU 00–09 TRT — Likidite düşük
+            # Kural 4: TEMİZ SETUP ÖDÜLÜ (FLOW/PENDLE gözlemi)
+            # Kural 5: SHADOW ARENA ÖN TECT (Spike uyarısı varsa)
+            # ================================================================
+            import datetime as _dt
+            _council_lot_mult   = 1.0
+            _council_shadow_first = False
+            _council_note       = ""
+
+            # K1: Tek gün spike — CMF teyidi zayıf
+            if chg_pct >= 4.5 and cmf < 0.10:
+                _council_lot_mult     = 0.50
+                _council_shadow_first = True
+                _council_note = f"SPIKE_WEAK_CMF(chg={chg_pct:.1f}%,CMF={cmf:.3f})"
+                logger.warning(f"⚡ [KONSEY-SPIKE] {sym} +{chg_pct:.1f}% ama CMF={cmf:.3f} — sahte spike riski. Lot %50, shadow önce.")
+
+            # K2: Negatif CMF + yüksek RSI (gizli dağıtım)
+            elif cmf < 0.0 and rsi >= 55.0:
+                _council_lot_mult = 0.65
+                _council_note = f"CMF_DISTRIB(CMF={cmf:.3f},RSI={rsi:.0f})"
+                logger.warning(f"💧 [KONSEY-CMF] {sym} CMF={cmf:.3f} negatif + RSI={rsi:.0f} — dağıtım riski. Lot %65.")
+
+            # K3: Gece modu 00:00–09:00 TRT
+            _now_tr_h = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=3))).hour
+            if 0 <= _now_tr_h < 9:
+                _council_lot_mult = min(_council_lot_mult, 0.50)
+                logger.info(f"🌙 [GECE MODU] {sym} TRT={_now_tr_h:02d}h — düşük likidite. Max lot %50.")
+
+            # K4: Temiz setup ödülü — erken birikim (FLOW/PENDLE tipi)
+            if 50.0 <= rsi <= 65.0 and cmf >= 0.20:
+                _council_lot_mult     = min(1.25, _council_lot_mult + 0.25)
+                _council_shadow_first = False
+                _council_note += f" CLEAN_SETUP(RSI={rsi:.0f},CMF={cmf:.3f})"
+                logger.info(f"✅ [KONSEY-CLEAN] {sym} RSI={rsi:.0f}+CMF={cmf:.3f} — temiz birikim. Lot bonusu +%25.")
+
+            # K5: Shadow arena önce bildir
+            if _council_shadow_first:
+                logger.info(f"🔬 [KONSEY-SHADOW-ÖNCE] {sym} önce gölge arenada test. ({_council_note})")
+
+
             # ============================================================
             # YENİ: MAKRO & TEMEL ANALİZ KALKANI + STOCKCIRCLE CASUSU
             # ============================================================
@@ -1638,6 +1682,11 @@ class TradingViewAutoStrategyRunner:
                 kelly_mult = kelly_engine.calculate_multiplier(live_trade_manager.trade_history)
                 
                 dyn_cap = dyn_cap * _regime_cap_mult * audacious_mult * kelly_mult
+                # 🏛️ KONSEY DİNAMİK LOT ÇARPANI — Spike/CMF/Gece/Temiz Setup
+                dyn_cap = dyn_cap * _council_lot_mult
+                if _council_lot_mult != 1.0:
+                    logger.info(f"🏛️ [KONSEY-CAP] {sym} dyn_cap x{_council_lot_mult:.2f} → {dyn_cap:.1f} USDT ({_council_note})")
+
                 # ═══════════════════════════════════════════════════════════
                 # 7'Lİ YÜCE DİVAN (ORACLE) ONAY KATMANI
                 # ═══════════════════════════════════════════════════════════

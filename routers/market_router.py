@@ -1216,9 +1216,9 @@ async def get_live_buy_sell_wait_matrix():
     final_nasdaq = nasdaq_normal
 
     grouped_matrix = {
-        "CRYPTO": final_crypto[:50],
-        "BIST": final_bist[:15],
-        "NASDAQ": final_nasdaq[:50]
+        "CRYPTO": final_crypto[:22],
+        "BIST": final_bist[:12],
+        "NASDAQ": final_nasdaq[:22]
     }
     
     # ── DARWİNİAN PODYUM (İLK 4 YARIŞ ADAYI) BİRİKİM, ANALİZ VE EVRİM TAKİBİ ──

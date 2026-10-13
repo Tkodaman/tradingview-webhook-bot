@@ -905,12 +905,15 @@ class LiveTradeManager:
             qty = round(capital / entry_price, 4)
 
         # 🚀 1. KAUÇUK KALKAN (ATR BAZLI ESNEK SL)
+        # KONSEY DÜZELTMESİ: ATR çarpanı 1.5→2.0 (stop-hunt önleme)
+        # DB analizi: DOGE/BTC/THETA dar SL'de stop-hunt kurbanı oldu
+        # Grafik: 'Zarar Kes' ~27 adet — en büyük zarar kategorisi
         if atr_value > 0 and curr_price > 0:
             atr_pct_val = (atr_value / curr_price) * 100.0
-            # ATR'nin 1.5 katı kadar esneme payı verelim (Maks %4, Min %1.5)
-            dynamic_sl_pct = min(4.0, max(sl_pct, atr_pct_val * 1.5))
+            # ATR'nin 2.0 katı esneme payı (Maks %5.5, Min %1.5) — stop-hunt kalkanı
+            dynamic_sl_pct = min(5.5, max(sl_pct, atr_pct_val * 2.0))
             sl_pct = round(dynamic_sl_pct, 2)
-            logger.info(f"🛡️ [KAUÇUK KALKAN] {sym} için SL esnetildi: %{sl_pct} (ATR Bazlı)")
+            logger.info(f"🛡️ [KAUÇUK KALKAN v2] {sym} SL esnetildi: %{sl_pct} (ATR x2.0 Bazlı — Stop-Hunt Koruması)")
 
         # Dinamik Başa Baş (Break-Even): TP mesafesinin %40'ında (min %0.8, maks %1.5) kilitle
         be_dist_pct = max(0.8, min(1.5, tp_pct * 0.40))
@@ -959,14 +962,28 @@ class LiveTradeManager:
                 broker = get_broker("ALPACA", paper=is_paper)
                     
                 if broker and getattr(broker, 'api', None):
-                    res = broker.place_bracket_order(
-                        symbol=sym,
-                        side=side,
-                        qty=qty,
-                        take_profit_price=tp_price,
-                        stop_loss_price=sl_price,
-                        limit_price=entry_price
-                    )
+                    # P1 KONSEY DÜZELTMESİ: 3x Exponential Backoff Retry
+                    # Ağ gecikmesi/API timeout nedeniyle kaybedilen emirleri önler
+                    res = {"status": "error", "message": "retry_exhausted"}
+                    for _retry in range(3):
+                        try:
+                            res = broker.place_bracket_order(
+                                symbol=sym,
+                                side=side,
+                                qty=qty,
+                                take_profit_price=tp_price,
+                                stop_loss_price=sl_price,
+                                limit_price=entry_price
+                            )
+                            if res.get("status") == "success":
+                                break  # Başarılı, döngüden çık
+                            logger.warning(f"[BROKER RETRY {_retry+1}/3] {sym} emir reddedildi: {res.get('message','?')} — tekrar denenecek.")
+                        except Exception as _re:
+                            logger.warning(f"[BROKER RETRY {_retry+1}/3] {sym} exception: {_re}")
+                            res = {"status": "error", "message": str(_re)}
+                        if _retry < 2:
+                            import time as _bt; _bt.sleep(2 ** _retry)  # 0s, 2s, 4s
+
                     if res.get("status") == "success":
                         pos.broker_order_id = res.get("order_id")
                         pos.status = "OPEN"
@@ -1502,13 +1519,18 @@ class LiveTradeManager:
                 if trailing_dist_raw is not None:
                     trailing_dist = 1.0 - trailing_dist_raw  # dist=0.05 -> 1.0-0.05=0.95
 
-                    # İşleme girildiğinden itibaren her yükselişte anında iz sürer
-                    pos.trailing_stop_activated = True
-                    new_sl = round(pos.highest_price_seen * trailing_dist, 8)
-                    if new_sl > pos.stop_loss_price:
-                        old_sl = pos.stop_loss_price
-                        pos.stop_loss_price = new_sl
-                        logger.info(f"🤖 [AI-TRAILING] {pos.symbol} için Kademeli İzleyen Stop makası (Mesafe: %{round((1-trailing_dist)*100, 1)}) daraltıldı! Eski: ${old_sl} -> Yeni: ${new_sl}")
+                    # KONSEY DÜZELTMESİ: Trailing stop min %1.0 kârda aktive olur
+                    # ICP örneği: entry 3.38 → 3.38'de kesildi (giriş noktasında)
+                    # Sebep: trailing_stop giriş anında aktive ediliyordu
+                    # Grafik: 'CLOSED_TRAILING' & 'VIRTUAL_STOP_HIT' ~11 adet
+                    if pct >= 1.0:  # Min %1.0 kâr şartı
+                        pos.trailing_stop_activated = True
+                        new_sl = round(pos.highest_price_seen * trailing_dist, 8)
+                        if new_sl > pos.stop_loss_price:
+                            old_sl = pos.stop_loss_price
+                            pos.stop_loss_price = new_sl
+                            logger.info(f"🤖 [AI-TRAILING v2] {pos.symbol} Makas daraltıldı (Kâr: %{pct:.2f}, SL: ${old_sl:.6f}→${new_sl:.6f})")
+
                         try:
                             from services.broker.factory import get_broker
                             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
@@ -1609,8 +1631,11 @@ class LiveTradeManager:
                         pos_open_time = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M:%S")
                         diff_hours = (now_time - pos_open_time).total_seconds() / 3600.0
                         
-                        # BÖLÜNMÜŞ ZEKA (SPLIT-BRAIN) ZAMAN AŞIMI: Kripto 4 Saat, NASDAQ/BIST 2 Saat
-                        time_limit = 4.0 if pos.market == "CRYPTO" else 2.0
+                        # BÖLÜNMÜŞ ZEKA (SPLIT-BRAIN) ZAMAN AŞIMI
+                        # KONSEY DÜZELTMESİ: Kripto 4h → 6h (erken çıkış önleme)
+                        # DB analizi: Birikim fazındaki pozisyonlar 4 saate sığmıyor
+                        # Grafik: 'Zaman Stopu' ~22 adet — ikinci büyük zarar kategorisi
+                        time_limit = 6.0 if pos.market == "CRYPTO" else 2.5
                         
                         if diff_hours >= time_limit and not getattr(pos, 'time_stop_evaluated', False):
                             pos.time_stop_evaluated = True

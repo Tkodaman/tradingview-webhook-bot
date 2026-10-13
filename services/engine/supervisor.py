@@ -1,4 +1,4 @@
-﻿import time
+import time
 from datetime import datetime, timezone, timedelta
 from core.logger import logger
 from services.broker.alpaca_client import alpaca_client

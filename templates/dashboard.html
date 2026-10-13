@@ -3148,10 +3148,10 @@
                     }
                 }
 
-                // RENDER HEATMAP BOXES
-                renderHeatmapBoxes('top15CryptoBody', (data.grouped.CRYPTO || []).slice(0, 33), cryptoInfo, 'tickerCrypto');
-                renderHeatmapBoxes('top15BistBody', (data.grouped.BIST || []).slice(0, 20), bistInfo, 'tickerBist');
-                renderHeatmapBoxes('top15NasdaqBody', (data.grouped.NASDAQ || []).slice(0, 33), nasdaqInfo, 'tickerNasdaq');
+                // RENDER HEATMAP BOXES (Kullanıcı Direktifi: Kripto 22, BIST 12, NASDAQ 22)
+                renderHeatmapBoxes('top15CryptoBody', (data.grouped.CRYPTO || []).slice(0, 22), cryptoInfo, 'tickerCrypto');
+                renderHeatmapBoxes('top15BistBody', (data.grouped.BIST || []).slice(0, 12), bistInfo, 'tickerBist');
+                renderHeatmapBoxes('top15NasdaqBody', (data.grouped.NASDAQ || []).slice(0, 22), nasdaqInfo, 'tickerNasdaq');
 
                 // OTONOM İÇ SES: GERÇEK DİNAMİK VERİ (bot_thought_stream'den beslenir)
                 // Sabit ve donuk metinler kaldırıldı. Marquee güncellemeleri fetchDynamicVoice() tarafından yönetilmelidir.
@@ -4983,9 +4983,9 @@
                             const nowTs = Date.now();
                             if (!window._lastMarketGroupRender || nowTs - window._lastMarketGroupRender >= 1200) {
                                 window._lastMarketGroupRender = nowTs;
-                                renderMarketGroup('gridCrypto', cryptoData.slice(0, 30), true, 'cryptoStatsCount');
-                                renderMarketGroup('gridBist', bistData.slice(0, 30), true, 'bistStatsCount');
-                                renderMarketGroup('gridNasdaq', nasdaqData.slice(0, 30), true, 'nasdaqStatsCount');
+                                renderMarketGroup('gridCrypto', cryptoData.slice(0, 22), true, 'cryptoStatsCount');
+                                renderMarketGroup('gridBist', bistData.slice(0, 12), true, 'bistStatsCount');
+                                renderMarketGroup('gridNasdaq', nasdaqData.slice(0, 22), true, 'nasdaqStatsCount');
                             }
                         }
                     }

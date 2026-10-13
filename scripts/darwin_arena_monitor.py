@@ -50,16 +50,20 @@ def save_snapshots(snaps):
 
 # ── CANLI VERİ ÇEKME ────────────────────────────────────────────────────────
 def fetch_live_matrix():
-    """Bot'tan canlı matrix skor listesini çek."""
-    try:
-        r = requests.get(f"{VPS_BASE}/api/market-matrix", timeout=15)
-        r.raise_for_status()
-        data = r.json()
-        crypto = data.get("grouped", {}).get("CRYPTO", [])
-        return sorted(crypto, key=lambda x: x.get("ranking_score", 0), reverse=True)
-    except Exception as e:
-        print(f"[HATA] live-matrix: {e}")
-        return []
+    """Bot'tan canlı matrix skor listesini çek — 2x retry, 30s timeout."""
+    for attempt in range(2):
+        try:
+            r = requests.get(f"{VPS_BASE}/api/market/live-matrix", timeout=30)
+            r.raise_for_status()
+            data = r.json()
+            crypto = data.get("grouped", {}).get("CRYPTO", [])
+            return sorted(crypto, key=lambda x: x.get("ranking_score", 0), reverse=True)
+        except Exception as e:
+            print(f"[HATA] live-matrix (deneme {attempt+1}/2): {e}")
+            if attempt == 0:
+                import time as _t; _t.sleep(10)
+    return []
+
 
 def fetch_darwin_arena():
     """Darwin arena podium verisini çek."""
@@ -332,36 +336,36 @@ def generate_report(final=False):
 
 # ── ANA DÖNGÜ ────────────────────────────────────────────────────────────────
 def main():
+    MAX_PERIODS   = 8   # 8 x 2h = 16 saat izleme
+    START_TIME    = now_tr()
+
     print("=" * 70)
     print("  DARWIN ARENA — OTONOMİK İZLEME BAŞLADI")
     print(f"  Başlangıç: {ts_str()}")
-    print(f"  Her {INTERVAL_SEC//60} dakikada bir snapshot")
-    print(f"  Sabah 10:00'da nihai rapor")
+    print(f"  Her {INTERVAL_SEC//60} dakikada bir snapshot | Max {MAX_PERIODS} periyot ({MAX_PERIODS*2}h)")
     print("=" * 70)
 
     # İlk snapshot'ı hemen al
     take_snapshot("BAŞLANGIÇ (T0)")
 
-    while True:
-        now = now_tr()
-        
-        # Sabah 10:00'ı geçti mi? Final rapor sun ve çık.
-        if now.hour >= 10 and now.minute >= 0:
-            print(f"\n[{ts_str()}] Sabah 10:00 — Nihai Konsey Raporu hazırlanıyor...")
-            snap = take_snapshot("SABAH_KAPANIŞ (T_FINAL)")
-            generate_report(final=True)
-            print("\n[BİTİŞ] Darwin Arena izleme tamamlandı. Raporu okuyun.")
-            break
-
+    for period in range(1, MAX_PERIODS + 1):
         # 2 saatlik bekleme
-        print(f"[{ts_str()}] Sonraki snapshot: {INTERVAL_SEC//60} dakika sonra...")
+        print(f"[{ts_str()}] Periyot {period}/{MAX_PERIODS} — Sonraki snapshot: {INTERVAL_SEC//60} dakika sonra...")
         time.sleep(INTERVAL_SEC)
 
-        # Snapshot al
-        snap = take_snapshot(f"T+{(now_tr() - now_tr().replace(hour=now.hour, minute=now.minute)).seconds // 3600 + 1}h")
+        label = f"T+{period*2}h"
+        take_snapshot(label)
 
-        # Her snapshot sonrası ara rapor üret
-        generate_report(final=False)
+        # Son periyot mu?
+        is_final = (period == MAX_PERIODS)
+        generate_report(final=is_final)
+
+        if is_final:
+            print(f"\n[{ts_str()}] {MAX_PERIODS} periyot tamamlandı — Nihai Konsey Raporu hazır.")
+            break
+
+    print("\n[BİTİŞ] Darwin Arena izleme tamamlandı. Raporu okuyun.")
 
 if __name__ == "__main__":
     main()
+

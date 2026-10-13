@@ -1,4 +1,4 @@
-﻿import time
+import time
 from core.logger import logger
 
 class SpreadGuard:

@@ -112,26 +112,29 @@ class ConsecutiveLossBreaker:
 
             logger.warning(f"[LOSS BREAKER] {symbol} zarar kapandi. Arka arkaya zarar: {self.consecutive_losses}, Gunluk toplam: {self.daily_losses}")
 
-            if self.daily_losses >= 20:
+            # KONSEY P2 DÜZELTMESİ: Eşikler DB analizine göre kalibre edildi
+            # Gerçek oturum boyutu: 6-8 işlem → günlük 5 zarar = %75 kayıp oturumu
+            if self.daily_losses >= 5:
                 duration_seconds = 2 * 3600  # 2 saat
                 self.pause_until = now + duration_seconds
-                self.pause_reason = f"GUNLUK ZARAR BUTCESI DOLDU (20 ZARAR) — 2 SAAT DURAKLAMA"
+                self.pause_reason = f"GÜNLÜK ZARAR BÜTÇESI DOLDU (5 ZARAR) — 2 SAAT DURAKLAMA + SNIPER MOD"
                 try:
                     settings.set_risk_mode("SNIPER")
-                    logger.warning(f"[LOSS BREAKER] Gunluk maksimum zarar butcesine (20) ulasildi! SNIPER moduna gecildi ve 2 saat duraklatildi.")
+                    logger.warning(f"[LOSS BREAKER] Günlük 5 zarara ulaşıldı! SNIPER moduna geçildi, 2 saat duraklama.")
                 except Exception:
-                    logger.warning(f"[LOSS BREAKER] Gunluk maksimum zarar butcesine (20) ulasildi! 2 saat duraklatildi.")
+                    logger.warning(f"[LOSS BREAKER] Günlük 5 zarara ulaşıldı! 2 saat duraklama.")
 
-            elif self.consecutive_losses >= 10:
+            elif self.consecutive_losses >= 3:
                 duration_seconds = 15 * 60  # 15 dakika
                 self.pause_until = now + duration_seconds
-                self.pause_reason = f"10 ARKA ARKAYA ZARAR — 15 DK HIZLI DURAKLAMA"
-                logger.warning(f"[LOSS BREAKER] 10 arka arkaya zarar! Tum alimlar 15 dakika duraklandi.")
+                self.pause_reason = f"3 ARKA ARKAYA ZARAR — 15 DK HIZLI DURAKLAMA"
+                logger.warning(f"[LOSS BREAKER] 3 ardışık zarar! Tüm alımlar 15 dakika duraklıyor.")
 
             if self.symbol_losses.get(symbol, 0) >= 2:
-                block_duration = 24 * 3600  # 24 saat tam karantina (Darwinizm Gölge Arena Dersi)
+                block_duration = 6 * 3600  # 6 saat karantina (24h→6h: daha çabuk ikinci şans)
                 self.symbol_blocks[symbol] = now + block_duration
-                logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} üzerinde 2 ardışık zarar! Sembol 24 saat boyunca karantinaya alındı.")
+                logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} 2 ardışık zarar! 6 saat karantina.")
+
 
         else:
             if self.consecutive_losses > 0:

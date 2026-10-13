@@ -1,4 +1,4 @@
-﻿import time
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Dict, Any, List

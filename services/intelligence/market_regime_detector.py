@@ -1,4 +1,4 @@
-﻿"""
+"""
 Piyasa Rejimi Tespit Motoru (Market Regime Detector)
 4 Rejim: STRONG_TREND / WEAK_TREND / RANGING / HIGH_VOLATILITY
 
