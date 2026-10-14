@@ -277,6 +277,36 @@ def rank_audit():
     return snap
 
 
+@router.get("/engine/news/{symbol}")
+def symbol_news_get(symbol: str, refresh: bool = False):
+    """Etkileşimli haber paneli: bir varlığın GERÇEK haberleri (kaynak, bağlantı, yaş, yön) ve skora payı.
+    refresh=true: bu varlık için haber taramasını hemen yenile."""
+    from services.engine.symbol_news import symbol_news
+    sym = symbol.upper()
+    if refresh:
+        mk = "CRYPTO" if sym.endswith("USDT") else None
+        try:
+            from services.engine import rank_bridge
+            row = rank_bridge.get_row(sym, max_age=3600)
+            mk = (row or {}).get("market") or mk
+        except Exception:
+            pass
+        if mk:
+            symbol_news.fetch_symbol(sym, mk)
+    return symbol_news.get(sym)
+
+
+@router.get("/engine/news-health")
+def news_health():
+    """Haber köprülerinin durumu: hangi kaynak canlı, kaç hata, sembol haber kapsamı."""
+    from services.engine.symbol_news import symbol_news
+    from services.engine.news_pulse import news_pulse
+    st = news_pulse.status()
+    return {"general": {"sources": st["source_health"], "sources_total": st["sources_total"], "recent": st["recent"]},
+            "symbol_news": symbol_news.coverage(),
+            "not_connected": ["KAP resmi API (yok)", "Bloomberg uluslararası (lisanslı)"]}
+
+
 @router.get("/engine/council-report/preview")
 def council_report_preview():
     """2 saatlik Telegram konsey raporunun şu anki metni (göndermeden)."""

@@ -61,12 +61,32 @@ class LLMMarketIntelligenceEngine:
         return [_fmt(i, now) for i in sorted(rows, key=lambda x: x["ts"], reverse=True)[:30]]
 
     def get_bloomberg_macro_feed(self) -> List[Dict[str, Any]]:
-        """Geri uyum: Bloomberg lisanslı veri bağlı değil. Uydurma manşet döndürülmez."""
-        return []
+        """Bloomberg HT (Bloomberg'in Türkçe baskısı) GERÇEK RSS kayıtları. Uluslararası Bloomberg RSS kapalıdır;
+        yoksa/boşsa boş liste (uydurma manşet yok)."""
+        now = time.time()
+        rows = [i for i in _items() if i.get("source") == "bloomberght" and now - float(i["ts"]) <= MAX_AGE_S]
+        return [dict(_fmt(i, now), title=i.get("title"), link=i.get("link"), label="Bloomberg HT")
+                for i in sorted(rows, key=lambda x: x["ts"], reverse=True)[:20]]
 
     def get_kap_disclosures(self) -> List[Dict[str, Any]]:
-        """KAP için bağlı bir kaynak yok: boş liste (uydurma bildirim yok)."""
-        return []
+        """KAP bildirimlerini haberleştiren GERÇEK medya kayıtları (Google Haber TR). kap.org.tr'nin kendisi değildir
+        (kamuya açık/kararlı API yok); kayıtlar `label` ile bunu açıkça belirtir. Yoksa boş liste."""
+        now = time.time()
+        out = [dict(_fmt(i, now), title=i.get("title"), link=i.get("link"), label="KAP haberleri (Google Haber)")
+               for i in _items() if i.get("source") == "google_kap_haberleri" and now - float(i["ts"]) <= MAX_AGE_S]
+        try:
+            from services.engine.symbol_news import symbol_news
+            with symbol_news._lock:
+                cache = dict(symbol_news.cache)
+            for sym, row in cache.items():
+                for it in row["items"]:
+                    if it["source"] == "kap_haberleri" and now - it["ts"] <= MAX_AGE_S:
+                        out.append({"source": "kap_haberleri", "symbol": sym, "title": it["title"], "link": it["link"],
+                                    "age_min": round((now - it["ts"]) / 60.0, 1), "direction": it["direction"],
+                                    "strength": it["strength"], "label": "KAP haberleri (Google Haber)"})
+        except Exception:
+            pass
+        return sorted(out, key=lambda x: x["age_min"])[:50]
 
     def get_financial_earnings_breakdown(self, symbol: str) -> Dict[str, Any]:
         return {"symbol": symbol.upper(), "status": "NO_DATA",
@@ -85,10 +105,12 @@ class LLMMarketIntelligenceEngine:
             "status": "LIVE" if (social or macro) else "NO_LIVE_DATA",
             "last_sync": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "connected_sources": live,
-            "not_connected": ["KAP", "Bloomberg", "Bilanço/Kâr-Zarar"],
+            "not_connected": ["KAP resmi API (yok; haberleri Google Haber üzerinden)", "Bloomberg uluslararası (lisanslı; Bloomberg HT bağlı)",
+                              "Bilanço/Kâr-Zarar"],
             "social_stream": social,
             "macro_stream": macro,
-            "kap_disclosures": [],
+            "kap_disclosures": self.get_kap_disclosures(),
+            "bloomberg_ht_stream": self.get_bloomberg_macro_feed(),
             "earnings_reports": [],
             "composite_score": None,          # uydurma bileşik skor yok
         }

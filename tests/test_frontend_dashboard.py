@@ -49,6 +49,12 @@ def handler(route):
         if state["mode"] == "fail":
             return route.fulfill(status=500, body="boom")
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(payload(state["items"])))
+    if url.startswith("http://dash.test/api/engine/news/"):
+        state["news_calls"] = state.get("news_calls", 0) + 1
+        body = {"symbol": "SPRINGUSDT", "scanned": True, "evidence_ok": True, "pts": 1.8, "score": 0.45, "n": 2, "sources": ["google_news", "yahoo_symbol"],
+                "items": [{"title": "SPRING listing <b>x</b>", "link": "https://example.com/a", "source": "google_news", "age_min": 12.0, "direction": 0.6, "strength": 0.55},
+                          {"title": "Unsafe link item", "link": "javascript:alert(1)", "source": "yahoo_symbol", "age_min": 30.0, "direction": -0.5, "strength": 0.4}]}
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     if url.startswith("http://dash.test/api/"):
         return route.fulfill(status=200, content_type="application/json", body="{}")
     if url == "http://dash.test/":
@@ -140,6 +146,31 @@ with sync_playwright() as p:
     state["items"] = [ACC]
     pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(400)
     ok("listeden düşen kutu DOM'dan kalkar", pg.evaluate("document.getElementById('heatmap-box-LATEUSDT')") is None)
+
+    print("— F8 gerçek haber rozeti + etkileşimli panel")
+    state["items"] = [dict(SPRING, news_scanned=True, news_n=2, news_score=0.45, news_pts=1.8, news_sources=["google_news"], news_top="SPRING listing"),
+                      dict(ACC, news_scanned=False, news_n=0, news_score=None, news_pts=0.0),
+                      dict(LATE, news_scanned=True, news_n=0, news_score=None, news_pts=0.0),
+                      dict(BLK, news_scanned=True, news_n=3, news_score=None, news_pts=0.0)]
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
+    chips = pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.news-chip')].map(c => [c.dataset.sym, {t: c.innerText, title: c.title}]))""")
+    ok("haberli varlık: sayı + puan payı", "2" in chips["SPRINGUSDT"]["t"] and "+1.8" in chips["SPRINGUSDT"]["t"], str(chips.get("SPRINGUSDT")))
+    ok("taranmamış: nötr '📰…' (uydurma yok)", chips["ACCUSDT"]["t"].startswith("📰…") and "henüz yapılmadı" in chips["ACCUSDT"]["title"])
+    ok("haber yok: 📰0, puan etkisi yok", chips["LATEUSDT"]["t"] == "📰0" and "puan etkisi yok" in chips["LATEUSDT"]["title"])
+    ok("kanıt yetersiz: puan göstermez", chips["BLKUSDT"]["t"] == "📰3" and "yetersiz" in chips["BLKUSDT"]["title"], str(chips["BLKUSDT"]))
+    pg.click("#heatmap-box-SPRINGUSDT .news-chip"); pg.wait_for_selector("#news-panel-modal a", timeout=5000)
+    panel = pg.evaluate("document.getElementById('news-panel-modal').innerText")
+    ok("panel gerçek başlık + kaynak + puan payı", "SPRING listing" in panel and "google_news" in panel and "+1.8" in panel, panel[:200])
+    ok("HTML enjeksiyonu kaçırılır (<b> etiketi oluşmaz)", pg.evaluate("document.querySelectorAll('#news-panel-modal b').length") <= 3 and "<b>" in panel)
+    hrefs = pg.evaluate("[...document.querySelectorAll('#news-panel-modal a')].map(a => a.href)")
+    ok("yalnız http(s) bağlantı tıklanabilir (javascript: engellenir)", hrefs == ["https://example.com/a"], str(hrefs))
+    ok("bağlantı güvenli (noopener)", "noopener" in pg.evaluate("document.querySelector('#news-panel-modal a').rel"))
+    c0 = state.get("news_calls", 0)
+    pg.click("#news-panel-modal .np-refresh"); pg.wait_for_timeout(500)
+    ok("yenile düğmesi API'yi yeniden çağırır", state.get("news_calls", 0) == c0 + 1)
+    pg.click("#news-panel-modal .np-close")
+    ok("kapat düğmesi paneli kaldırır", pg.evaluate("document.getElementById('news-panel-modal')") is None)
+    state["items"] = [ACC]
 
     real_errs = [e for e in errs if "Chart" not in e and not e.startswith("console:")]
     ok("sayfa JS hatası yok (Chart.js CDN engelli hariç)", not real_errs, str(real_errs[:3]))

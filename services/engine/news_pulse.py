@@ -53,6 +53,12 @@ DEFAULT_SOURCES = [
     {"name": "cointelegraph", "kind": "rss", "url": "https://cointelegraph.com/rss", "weight": 0.9, "interval": 120},
     {"name": "investing_macro", "kind": "rss", "url": "https://www.investing.com/rss/news_25.rss", "weight": 1.0, "interval": 120},
     {"name": "yahoo_markets", "kind": "rss", "url": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC,^DJI,BTC-USD", "weight": 0.8, "interval": 180},
+    # [R9] Gerçek, ücretsiz, canlı test edilmiş ek kaynaklar (Bloomberg HT = Bloomberg'in Türkçe baskısı; uluslararası Bloomberg RSS kapalı)
+    {"name": "bloomberght", "kind": "rss", "url": "https://www.bloomberght.com/rss/tum-haberler.xml", "weight": 1.1, "interval": 180},
+    {"name": "aa_ekonomi", "kind": "rss", "url": "https://www.aa.com.tr/tr/rss/default?cat=ekonomi", "weight": 1.0, "interval": 180},
+    {"name": "cnbc_markets", "kind": "rss", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069", "weight": 1.0, "interval": 180},
+    {"name": "marketwatch", "kind": "rss", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories", "weight": 0.9, "interval": 180},
+    {"name": "google_kap_haberleri", "kind": "rss", "url": "https://news.google.com/rss/search?q=KAP+bildirimi+when:1d&hl=tr&gl=TR&ceid=TR:tr", "weight": 0.8, "interval": 300},
     {"name": "reddit_crypto", "kind": "rss", "url": "https://www.reddit.com/r/CryptoCurrency/.rss", "weight": 0.4, "interval": 300},
     {"name": "reddit_bitcoin", "kind": "rss", "url": "https://www.reddit.com/r/Bitcoin/.rss", "weight": 0.4, "interval": 300},
 ]
@@ -69,6 +75,8 @@ ENTITY_SYMBOLS = {
     "solana": "SOLUSDT", "ripple": "XRPUSDT", "xrp": "XRPUSDT", "dogecoin": "DOGEUSDT", "bnb": "BNBUSDT",
     "cardano": "ADAUSDT", "avalanche": "AVAXUSDT", "chainlink": "LINKUSDT", "near protocol": "NEARUSDT",
     "nvidia": "NVDA", "tesla": "TSLA", "apple": "AAPL", "microsoft": "MSFT", "amazon": "AMZN",
+    "türk hava yolları": "THYAO", "thy": "THYAO", "aselsan": "ASELS", "tüpraş": "TUPRS", "bim": "BIMAS", "ereğli": "EREGL",
+    "koç holding": "KCHOL", "garanti bbva": "GARAN", "akbank": "AKBNK", "şişecam": "SISE", "pegasus": "PGSUS",
     "alphabet": "GOOGL", "google": "GOOGL", "meta platforms": "META", "amd": "AMD",
 }
 CRYPTO_WORDS = ("bitcoin", "btc", "crypto", "ethereum", "ether", "altcoin", "stablecoin", "binance", "coinbase", "etf")
@@ -353,7 +361,8 @@ class NewsPulse:
             if now - ts > 6 * 3600:
                 continue
             c = classify(e["text"])
-            item = {"ts": ts, "source": src["name"], "weight": src["weight"], "text": e["text"][:200], **c}
+            item = {"ts": ts, "source": src["name"], "weight": src["weight"], "text": e["text"][:200],
+                    "title": (e.get("title") or "")[:200], "link": e.get("link") or "", **c}
             with self._lock:
                 self.items.append(item)
             n += 1
@@ -461,7 +470,8 @@ class NewsPulse:
         return {
             "defense": self.radar.get_defense(now),
             "recent": [{"age_min": round((now - i["ts"]) / 60, 1), "source": i["source"], "dir": i["direction"],
-                        "strength": i["strength"], "kind": i["kind"], "text": i["text"][:110]} for i in recent],
+                        "strength": i["strength"], "kind": i["kind"], "text": i["text"][:110],
+                        "title": i.get("title", ""), "link": i.get("link", "")} for i in recent],
             "lead_indicators": {k: v for k, v in self.lead.items() if v is not None},
             "source_health": self.health,
             "sources_total": len(self.sources),

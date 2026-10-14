@@ -40,9 +40,12 @@ CHANGELOG: List[tuple] = [
     ("T8", "Sahte 'bid/ask' vekili (hacimden türetilmişti, 'derinlikte balina alımı' sanılıyordu) kaldırıldı; kripto çekimini çökerten tanımsız değişken (chg_pct) düzeltildi"),
     ("T8", "KAP/Bloomberg/FinTwit/bilanço sabit sahte verisi, sahte yedek haber ve FinBERT'in 'hep pozitif' varsayımı (lot x1.5) kaldırıldı; yalnız gerçek RSS/Reddit/Fed/BLS akışı"),
     ("T8", "X-Ray: kopuk eski mumlar toplanmaz, pencere gerçek (30-45 dk), simetrik dengesizlik alanı; +15 çifte sayım kaldırıldı; 'balina/spoofing' etiketleri dürüstleştirildi"),
+    ("T9", "Gerçek haber köprüsü: Yahoo/Google Haber (KAP haberleri dahil)/Bloomberg HT/AA/CNBC/MarketWatch; sıralamaya sınırlı [-4,+3] puan payı, ≥2 haber ve ≥2 yayıncı kanıt şartı"),
+    ("T9", "Panelde tıklanabilir haber rozeti ve etkileşimli haber paneli (bağlantı, kaynak, yaş, yenile)"),
+    ("T9", "XR koruma: taker satış baskınsa açık pozisyonun stop'u sıkılaşır, pozisyon KAPATILMAZ"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
-CHANGELOG_SHOW = 7
+CHANGELOG_SHOW = 6
 
 
 def _esc(x: Any) -> str:
@@ -178,6 +181,24 @@ class CouncilTelegramReporter:
         except Exception:
             d["macro"] = None
 
+        try:
+            from services.engine.symbol_news import symbol_news
+            cov = symbol_news.coverage(now)
+            with symbol_news._lock:
+                syms = list(symbol_news.cache)
+            movers = []
+            for sy in syms:
+                g = symbol_news.get(sy, now)
+                if g["evidence_ok"] and g["pts"]:
+                    movers.append({"symbol": sy, "pts": g["pts"], "n": g["n"], "top": (g["items"][0]["title"][:70] if g["items"] else "")})
+            movers.sort(key=lambda x: -abs(x["pts"]))
+            from services.engine.news_pulse import news_pulse
+            live = sum(1 for v in news_pulse.health.values() if isinstance(v, dict) and v.get("ok") and not v.get("backoff"))
+            d["news"] = {"universe": cov["universe"], "scanned": cov["scanned_recent"], "movers": movers[:3],
+                         "sources_live": live, "sources_total": len(news_pulse.sources)}
+        except Exception:
+            d["news"] = None
+
         w = _read_json(os.path.join(self.data_dir, "darwin_learned_weights.json"), {})
         act = lambda m: [s for s, v in (m or {}).items() if _f((v or {}).get("expires_at")) > now]
         d["darwin"] = {"winners": act(w.get("proven_winners")), "penalized": act(w.get("penalized_symbols"))}
@@ -269,8 +290,20 @@ class CouncilTelegramReporter:
         else:
             L.append("• Savunma kapalı (L0): yakın yüksek-önemli olay/sürpriz yok.")
 
+        nw = d.get("news")
         L.append("")
-        L.append("<b>4) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
+        L.append("<b>4) Gerçek haber köprüsü</b>")
+        if nw:
+            L.append(f"• Genel akış: {nw['sources_live']}/{nw['sources_total']} kaynak canlı • Sembol taraması: {nw['scanned']}/{nw['universe']} varlık")
+            for mv in nw["movers"]:
+                L.append(f"  📰 {_esc(mv['symbol'])} {mv['pts']:+.1f} puan ({mv['n']} haber): {_esc(mv['top'])}")
+            if not nw["movers"]:
+                L.append("  Kanıtlı (≥2 haber, ≥2 yayıncı) puan etkisi olan varlık yok.")
+        else:
+            L.append("• Haber köprüsü verisi yok.")
+
+        L.append("")
+        L.append("<b>5) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
         for tur, txt in CHANGELOG[-CHANGELOG_SHOW:]:
             L.append(f"• [{tur}] {_esc(txt)}")
         L.append("")

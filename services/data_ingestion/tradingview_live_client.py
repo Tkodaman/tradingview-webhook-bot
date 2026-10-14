@@ -696,6 +696,19 @@ class TradingViewLiveClient:
                             except Exception as e:
                                 logger.error(f"[X-Ray Hata] {clean_sym} okunamadı: {e}")
 
+                            # [XR KORUMA] Gerçek taker verisi satış baskın ise AÇIK pozisyonun stop'u sıkılaşır (KAPATMA YOK).
+                            if xray_meta and xray_ratio is not None and xray_ratio < 0.75:
+                                try:
+                                    from services.engine.xr_protect import protect
+                                    from services.engine.telegram_notifier import send_telegram_alert_throttled
+                                    from services.market_feed.live_stream import live_trade_manager
+                                    if protect(live_trade_manager.positions, clean_sym, price, xray_ratio,
+                                               xray_meta.get("window_min", 0),
+                                               notify=lambda m: send_telegram_alert_throttled(m, throttle_key=f"XRPROT_{clean_sym}", cooldown_sec=300)):
+                                        live_trade_manager.save_state()
+                                except Exception as _pe:
+                                    logger.error(f"[XR KORUMA] {clean_sym}: {_pe}")
+
                             # 🛡️ SEYRELTİLMİŞ MUAZZAM FIRSAT KRİTERLERİ (Anti-Spam & Likidite Kalkanı)
                             # Kullanıcı Direktifi: 'telegram bot çok fazla msj var... seyrelt, muazzam fırsatlar paylaşılmalı yükselecek olan'
                             # 1. Hacim en az 250,000 $ olmalı (0.2K gibi ölü/çöp varlıklar bildirim üretemez!)
@@ -743,36 +756,6 @@ class TradingViewLiveClient:
                                     # Telegram'a seyreltilmiş uyarı (12 saat cooldown ile)
                                     send_telegram_alert_throttled(tel_msg, throttle_key=f"VOL_RADAR_{clean_sym}", cooldown_sec=43200)
                                     
-                                    # 🚀 [KONSEY / OTONOM OVERRIDE - KADERİNE TERK ETME!]
-                                    # Eğer balina boşaltması (Tuzak) varsa ve elimizde bu varlık (Manuel dahi olsa) açıksa Otonom ipleri ele alır!
-                                    if xray_ratio < 0.75:
-                                        try:
-                                            from services.market_feed.live_stream import live_trade_manager
-                                            for pid, pos in live_trade_manager.positions.items():
-                                                if pos.symbol == clean_sym and pos.status in ["OPEN", "SHADOW_OPEN"]:
-                                                    logger.warning(f"🚨 [OTONOM DİZGİNLERİ ELE ALDI] {clean_sym} Ölümcül Tuzak! Manuel pozisyon dahi olsa müdahale ediliyor!")
-                                                    
-                                                    # Güncel fiyatı al (kârda mıyız zararda mı?)
-                                                    curr_price = float(vals[1] if isinstance(vals, list) and len(vals) > 1 else pos.current_price)
-                                                    
-                                                    # Eğer pozisyon kârdaysa, tereddüt etmeden zirvede kârı al ve ÇIK.
-                                                    if (pos.side == "BUY" and curr_price > pos.entry_price) or (pos.side == "SELL" and curr_price < pos.entry_price):
-                                                        live_trade_manager.close_position(pid, "CLOSED_SMART_MONEY_DUMP")
-                                                        tel_msg_exit = f"🚨 <b>ACİL ÇIKIŞ (OTONOM YARGI)</b> 🚨\n{clean_sym} Balina boşaltması tespit edildi! Otonom risk yönetimi dizginleri ele aldı ve mevcut pozisyon zirve kârdan kapatıldı (Golden Lock)!"
-                                                        send_telegram_alert_throttled(tel_msg_exit, throttle_key=f"EMERGENCY_{clean_sym}", cooldown_sec=60)
-                                                    else:
-                                                        # Zarardaysa SL'i acımasızca giriş fiyatına çok yakın bir yere (Max %0.5 zarar) sıkılaştır!
-                                                        new_sl = round(pos.entry_price * 0.995, 8) if pos.side == "BUY" else round(pos.entry_price * 1.005, 8)
-                                                        if pos.side == "BUY" and new_sl > pos.stop_loss_price:
-                                                            pos.stop_loss_price = new_sl
-                                                            pos.trailing_stop_activated = True
-                                                        elif pos.side == "SELL" and new_sl < pos.stop_loss_price:
-                                                            pos.stop_loss_price = new_sl
-                                                            pos.trailing_stop_activated = True
-                                                        live_trade_manager.save_state()
-                                        except Exception as e:
-                                            logger.error(f"[Otonom Override Hatası] {e}")
-                                            
                                 except Exception:
                                     pass
                             

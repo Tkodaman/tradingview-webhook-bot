@@ -411,6 +411,13 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- SEMBOL BAZLI GERÇEK HABER KÖPRÜSÜ (Yahoo / Google Haber / KAP haberleri) ---
+    try:
+        from services.engine.symbol_news import symbol_news
+        asyncio.create_task(symbol_news.run_loop())
+    except Exception as e:
+        logger.error(f"[STARTUP] Sembol haber köprüsü başlatılamadı: {e}")
+
     # --- KONSEY 2 SAATLİK TELEGRAM RAPORU (TSİ çift saat başı, sonsuz döngü) ---
     try:
         from services.engine.council_telegram_report import council_reporter

@@ -18,7 +18,7 @@ ok("Bloomberg lisanslı veri yok: boş", L.get_bloomberg_macro_feed() == [])
 ok("bilanço uydurulmaz", L.get_financial_earnings_breakdown("NVDA")["status"] == "NO_DATA")
 s = L.generate_comprehensive_intelligence_summary()
 ok("veri yokken özet dürüst", s["status"] == "NO_LIVE_DATA" and s["composite_score"] is None and not s["social_stream"])
-ok("bağlı olmayanlar açıkça listelenir", "KAP" in s["not_connected"] and "Bloomberg" in s["not_connected"])
+ok("bağlı olmayanlar açıkça listelenir", any("KAP" in x for x in s["not_connected"]) and any("Bloomberg" in x for x in s["not_connected"]))
 
 now = time.time()
 with news_pulse._lock:

@@ -3443,6 +3443,56 @@
 
         // <FAIR_RANK_VIEW_START>
         // [R6] Kutucuk kararları için SAF yardımcılar (Node/tarayıcı testleri bu bloğu doğrudan çalıştırır).
+        // ── [R9] GERÇEK HABER: kutucuk rozeti + tıklanınca haber paneli (yalnız gerçek kaynaklar; veri yoksa uydurma yok) ──
+        function _escHtml(t) { return String(t === null || t === undefined ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+        function newsBadgeHtml(item) {
+            if (!item || !item.symbol) return '';
+            const sym = _escHtml(item.symbol).replace(/[^A-Za-z0-9._-]/g, '');
+            let label, color, tip;
+            if (!item.news_scanned) { label = '📰…'; color = '#64748b'; tip = 'Haber taraması bu varlık için henüz yapılmadı (nötr). Tıkla: şimdi tara.'; }
+            else if (!item.news_n) { label = '📰0'; color = '#64748b'; tip = 'Son 24 saatte bu varlıkla ilgili haber bulunamadı (puan etkisi yok). Tıkla: yenile.'; }
+            else if (item.news_score === null || item.news_score === undefined) { label = '📰' + item.news_n; color = '#94a3b8'; tip = item.news_n + ' haber var ama yön kanıtı yetersiz (≥2 bilgilendirici haber ve ≥2 kaynak gerekir): puan etkisi yok.'; }
+            else {
+                const pts = Number(item.news_pts || 0);
+                color = pts > 0 ? '#4ade80' : (pts < 0 ? '#f43f5e' : '#94a3b8');
+                label = '📰' + item.news_n + (pts ? (pts > 0 ? ' +' : ' ') + pts.toFixed(1) : '');
+                tip = item.news_n + ' haber • sıralamaya payı ' + (pts >= 0 ? '+' : '') + pts.toFixed(1) + ' puan (sınır −4/+3)';
+            }
+            if (item.news_top) tip += ' • ' + _escHtml(item.news_top);
+            return ' <span class="news-chip" data-sym="' + sym + '" style="cursor:pointer; display:inline-flex; align-items:center; color:' + color + '; border:1px solid ' + color + '55; padding:1px 4px; border-radius:4px; font-weight:700; font-size:9px; margin-left:4px;" title="' + tip + '" onclick="openNewsPanel(this.dataset.sym, event)">' + label + '</span>';
+        }
+        async function openNewsPanel(sym, ev, refresh) {
+            if (ev) { ev.stopPropagation(); }
+            let m = document.getElementById('news-panel-modal');
+            if (!m) {
+                m = document.createElement('div');
+                m.id = 'news-panel-modal';
+                m.style.cssText = 'position:fixed; inset:0; background:rgba(2,6,23,.72); z-index:99999; display:flex; align-items:center; justify-content:center;';
+                m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+                document.body.appendChild(m);
+            }
+            m.innerHTML = '<div style="background:#0f172a; border:1px solid #334155; border-radius:10px; width:min(680px,94vw); max-height:80vh; overflow:auto; padding:14px; color:#e2e8f0; font-size:12px;">Yükleniyor…</div>';
+            try {
+                const r = await fetch('/api/engine/news/' + encodeURIComponent(sym) + (refresh ? '?refresh=true' : ''));
+                const d = await r.json();
+                const items = d.items || [];
+                const dirIcon = i => i.direction > 0.15 ? '<span style="color:#4ade80">▲</span>' : (i.direction < -0.15 ? '<span style="color:#f43f5e">▼</span>' : '<span style="color:#94a3b8">●</span>');
+                const rows = items.map(i => '<div style="padding:6px 0; border-bottom:1px solid #1e293b;">' + dirIcon(i) + ' ' +
+                    (i.link && /^https?:\/\//.test(i.link) ? '<a href="' + _escHtml(i.link) + '" target="_blank" rel="noopener noreferrer" style="color:#93c5fd; text-decoration:none;">' + _escHtml(i.title) + '</a>' : _escHtml(i.title)) +
+                    '<div style="color:#64748b; font-size:10px;">' + _escHtml(i.source) + ' • ' + Math.round(i.age_min) + ' dk önce' + (i.strength ? ' • şiddet ' + Number(i.strength).toFixed(2) : '') + '</div></div>').join('');
+                const share = d.evidence_ok ? ('Skora payı: <b style="color:' + (d.pts >= 0 ? '#4ade80' : '#f43f5e') + '">' + (d.pts >= 0 ? '+' : '') + Number(d.pts).toFixed(1) + ' puan</b> (sınır −4/+3)') : 'Skora payı: <b>0</b> (kanıt yetersiz: ≥2 bilgilendirici haber ve ≥2 farklı kaynak gerekir)';
+                m.firstChild.innerHTML = '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><b style="font-size:14px;">📰 ' + _escHtml(sym) + ' — Gerçek Haber Akışı</b>' +
+                    '<span><button class="np-refresh" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:2px 8px; cursor:pointer;">↻ Yenile</button> ' +
+                    '<button class="np-close" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:2px 8px; cursor:pointer;">✕</button></span></div>' +
+                    '<div style="color:#94a3b8; margin-bottom:6px;">' + share + ' • Kaynaklar: ' + _escHtml((d.sources || []).join(', ') || '—') + (d.scanned ? '' : ' • henüz taranmadı') + '</div>' +
+                    (rows || '<div style="color:#64748b; padding:10px 0;">Son 24 saatte bu varlıkla ilgili haber bulunamadı. (Uydurma haber gösterilmez.)</div>') +
+                    '<div style="color:#475569; font-size:10px; margin-top:8px;">Kaynaklar: Yahoo Finance, Google Haber (KAP haberleri dahil; kap.org.tr için resmi API yoktur). Yön, başlıktan anahtar-kelime ile tahmin edilir; yatırım tavsiyesi değildir.</div>';
+                const rb = m.querySelector('.np-refresh'); if (rb) rb.onclick = () => openNewsPanel(sym, null, true);
+                const cb = m.querySelector('.np-close'); if (cb) cb.onclick = () => m.remove();
+            } catch (e) {
+                m.firstChild.innerHTML = 'Haber alınamadı: ' + _escHtml(e.message || e);
+            }
+        }
         function sanitizeXray(v) {
             if (v === null || v === undefined || v === '') return null;
             const f = Number(v);
@@ -3968,7 +4018,7 @@
                     volRsiEl.innerHTML = 
                         '<span>RSI(MTF):<span style="color:' + rsiColor + '; font-weight:700;">' + rsiStr + '</span></span>' +
                         '<span>Hac:<span style="color:#e2e8f0; font-weight:700;">' + volStr + (volVal !== null ? 'x' : '') + '</span></span>' +
-                        xrayStr;
+                        xrayStr + newsBadgeHtml(item);
                 }
 
                 const hedefPriceEl = box.querySelector('.hedef-price');

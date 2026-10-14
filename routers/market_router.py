@@ -1185,6 +1185,20 @@ async def get_live_buy_sell_wait_matrix():
         # 'data/darwin_learned_weights.json' dosyasından okunan aktif bonus/cezalar.
         darwin_boost = _fr.clamp_darwin_boost(_get_darwin_learned_boost(sym, market_name=market))  # sınırlı [-8,+5]
         smoothed_score += darwin_boost
+        # [R9] GERÇEK HABER PAYI: sembol bazlı gerçek haber (Yahoo/Google/KAP haberleri). Sınırlı [-4,+3], kanıt şartlı
+        # (>=2 bilgilendirici haber, >=2 kaynak); haber yoksa 0. Tier kapısını değiştirmez; FOMO tavanından ÖNCE eklenir.
+        try:
+            from services.engine.symbol_news import symbol_news as _sn
+            _nw = _sn.get(sym)
+        except Exception:
+            _nw = {"scanned": False, "items": [], "pts": 0.0, "score": 0.0, "n": 0, "sources": [], "evidence_ok": False}
+        smoothed_score += _nw["pts"]
+        m["news_scanned"] = bool(_nw["scanned"])
+        m["news_n"] = _nw["n"]
+        m["news_score"] = _nw["score"] if _nw["evidence_ok"] else None
+        m["news_pts"] = _nw["pts"]
+        m["news_sources"] = _nw["sources"]
+        m["news_top"] = (_nw["items"][0]["title"][:110] if _nw["items"] else None)
         if darwin_boost > 0:
             m["reason"] += f" | 🧬 DARWIN: 🏆+{darwin_boost:.1f}p"
         elif darwin_boost < 0:
@@ -1237,6 +1251,7 @@ async def get_live_buy_sell_wait_matrix():
 
         # Dilim dağılımını sakla
         m["score_breakdown"] = {
+            "news_pts": m.get("news_pts", 0.0),
             "rsi_momentum":  round(slice_rsi, 2),
             "volume_cmf":    round(slice_volume, 2),
             "technical":     round(slice_technical, 2),

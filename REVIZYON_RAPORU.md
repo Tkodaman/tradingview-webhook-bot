@@ -252,3 +252,21 @@ Doğrulanıp **değiştirilmeyenler:** tier'ın sıralamada kapı olması (VCP >
 **Bilinçli bırakılan / karar sizde:** `tradingview_live_client` içindeki "otonom dizginleri ele alma" (XR<0.75 iken açık pozisyonu kapatma) bloğu, çağrıldığı koşul (XR≥1.20) ile çeliştiği için hiç çalışmaz (ölü kod); etkinleştirmek canlı pozisyon kapatır, bu yüzden dokunulmadı. Gerçek KAP verisi için resmi/ücretsiz kararlı API yok; Bloomberg lisanslı. Haber köprülerinden Bluesky/Telegram/X varsayılan olarak KAPALI (`data/news_sources.json` boş) — yalnız Fed/BLS/CoinDesk/Cointelegraph/Investing/Yahoo/Reddit RSS aktif.
 
 Testler: `test_data_honesty.py` (18), `test_real_sources.py` (15), `test_council_report.py` (18); mevcut paketler geçti.
+
+---
+## 9. TUR — Gerçek haber köprüsü (sembol bazlı, sınırlı pay, etkileşimli) + XR koruma
+
+**Canlı test edilen gerçek kaynaklar:** Yahoo Finance sembol RSS, Google Haber (EN/TR; KAP haberleri sorgusu dahil), Bloomberg HT (Bloomberg'in Türkçe baskısı), AA ekonomi, CNBC, MarketWatch + mevcut Fed/BLS/CoinDesk/Cointelegraph/Investing/Yahoo/Reddit. **KAP'ın kendisi bağlı DEĞİL** (kap.org.tr/API 404/engelli): yalnız KAP bildirimlerini haberleştiren medya, `label` ile açıkça etiketli. Uluslararası Bloomberg RSS 301/kapalı.
+
+| # | İş | Detay |
+|---|---|---|
+| H1 | `symbol_news.py` | NASDAQ: Yahoo+Google; BIST: Google TR + "KAP bildirim" sorgusu; kripto: Google. Başlık/metinde ticker geçmeyen sonuç elenir (Yahoo'nun alakasız UPS/Dell manşeti NVDA'ya yazılmıyordu bile ölçüldü), ≥3 harf kuralı, tekrar ve 24 saatten eski elenir |
+| H2 | Adil pay | Sıralamaya haber payı [-4,+3] puan; kanıt şartı ≥2 bilgilendirici haber VE ≥2 farklı YAYINCI (aynı olay tek yayıncıdan çok kez sayılmaz); haber yok/taranmadı=0 (ödül/ceza yok); tier kapısını değiştirmez, veri-bloklu varlığı kurtarmaz; FOMO tavanından önce eklenir |
+| H3 | Adil tarama | Tüm evren dönüşümlü taranır (tur başına ≤8 sembol, 30 dk TTL); podyum adayları ve açık pozisyonlar 10 dk TTL ile öncelikli; 429'da 10 dk dinlenme |
+| H4 | Yön | Başlık anahtar-kelime (EN+TR) — TAHMİNDİR, panelde belirtilir; yönsüz başlık 0 |
+| H5 | Etkileşim | Kutuda 📰 rozeti (taranmadı/0/kanıt yetersiz/+pay); tıklayınca panel: başlık (http/https bağlantı, noopener), yayıncı, yaş, yön, puan payı, ↻ Yenile; HTML/`javascript:` kaçırılır. API: `/api/engine/news/{sym}[?refresh=true]`, `/api/engine/news-health` |
+| H6 | İstihbarat uçları | `get_kap_disclosures` / `get_bloomberg_macro_feed` artık gerçek kayıtları (etiketli) döner |
+| H7 | XR koruma | `xr_protect.py`: gerçek taker XR<0.75 (pencere≥15 dk) iken açık pozisyonun stop'u SIKILAŞIR (kârdaysa en az başa-baş), fiyatın %0.5 gerisinde kalır -> pozisyon KAPATILMAZ; eski ölü/tehlikeli blok kaldırıldı |
+
+Testler: `test_symbol_news` (23), `test_router_live_matrix` (30, haber payı dahil), `test_frontend_dashboard` (44, gerçek Chromium: rozet+panel+XSS), `test_xr_protect` (14).
+**Sınırlar:** Google Haber RSS resmi bir API değildir (kota/engelleme olabilir; hata halinde köprü atlanır, haber uydurulmaz); yön tahmini kelime tabanlıdır (FinBERT yok); SEC EDGAR 8-K akışı eklenmedi (şirket-ticker eşlemesi gerekir).

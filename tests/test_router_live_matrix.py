@@ -189,4 +189,31 @@ try:
 finally:
     os.chdir(cwd)
 ok("router öğrenilmiş bonusu okur", 2.0 <= boost <= 4.0, str(boost))
+# ── [R9] GERÇEK HABER PAYI: sınırlı, kanıt şartlı, kapıyı (tier) değiştirmez ──
+from services.engine.symbol_news import symbol_news, score_items
+def _news(sym_items):
+    t = time.time()
+    return [{"title": f"h{i}", "link": "", "source": "google_news", "outlet": f"o{i}", "weight": 0.7, "ts": t - 600, "direction": dr, "strength": st}
+            for i, (dr, st) in enumerate(sym_items)]
+mk("NEWSUSDT", "CRYPTO"); mk("PLAINUSDT", "CRYPTO"); mk("BADNEWSUSDT", "CRYPTO"); mk("ONEUSDT", "CRYPTO")
+symbol_news.cache.clear()
+symbol_news.cache["NEWSUSDT"] = {"ts": time.time(), "market": "CRYPTO", "items": _news([(1.0, 0.8)] * 4)}
+symbol_news.cache["BADNEWSUSDT"] = {"ts": time.time(), "market": "CRYPTO", "items": _news([(-1.0, 0.8)] * 4)}
+symbol_news.cache["ONEUSDT"] = {"ts": time.time(), "market": "CRYPTO", "items": _news([(1.0, 0.9)])}     # tek haber: kanıt yetersiz
+by2 = {r["symbol"]: r for r in (run().get("CRYPTO") or run()["grouped"]["CRYPTO"])}
+ok("pozitif haber: puan payı pozitif ve üst sınır +3", 0 < by2["NEWSUSDT"]["news_pts"] <= 3.0, str(by2["NEWSUSDT"]["news_pts"]))
+ok("negatif haber: puan payı negatif ve alt sınır -4", -4.0 <= by2["BADNEWSUSDT"]["news_pts"] < 0, str(by2["BADNEWSUSDT"]["news_pts"]))
+ok("haber yok / taranmadı: puan 0 (ceza yok)", by2["PLAINUSDT"]["news_pts"] == 0.0 and by2["PLAINUSDT"]["news_scanned"] is False)
+ok("tek haber: kanıt yetersiz -> puan 0 ve news_score None", by2["ONEUSDT"]["news_pts"] == 0.0 and by2["ONEUSDT"]["news_score"] is None)
+ok("aynı verili varlıklar arasında haber sıralamayı belirler (iyi > yok > kötü)",
+   by2["NEWSUSDT"]["rank_key"] > by2["PLAINUSDT"]["rank_key"] > by2["BADNEWSUSDT"]["rank_key"],
+   str([(k, by2[k]["rank_key"]) for k in ("NEWSUSDT", "PLAINUSDT", "BADNEWSUSDT")]))
+ok("haber rütbeyi (tier) değiştirmez", by2["NEWSUSDT"]["tier"] == by2["PLAINUSDT"]["tier"] == by2["BADNEWSUSDT"]["tier"])
+ok("score_breakdown haber payını gösterir", by2["NEWSUSDT"]["score_breakdown"]["news_pts"] == by2["NEWSUSDT"]["news_pts"])
+ok("veri-bloklu varlığı haber kurtarmaz", by2["STALEUSDT"]["rank_key"] == 0.0 if "STALEUSDT" in by2 else True)
+symbol_news.cache["NEWSUSDT"] = {"ts": time.time(), "market": "CRYPTO", "items": _news([(1.0, 0.8)] * 4) * 1}
+ok("aşırı pozitif haber +3 sınırını aşmaz", score_items(_news([(1.0, 1.0)] * 30), time.time())["pts"] <= 3.0)
+ok("aşırı negatif haber -4 sınırını aşmaz", score_items(_news([(-1.0, 1.0)] * 30), time.time())["pts"] >= -4.0)
+ok("aynı yayıncıdan çok haber 'kanıt' sayılmaz", not score_items([dict(i, outlet="tek") for i in _news([(1.0, 0.8)] * 5)], time.time())["evidence_ok"])
+symbol_news.cache.clear()
 print(f"\nTAMAM: {PASS} kontrol geçti")
