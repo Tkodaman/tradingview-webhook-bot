@@ -402,6 +402,15 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Darwin Arena Rotasyonu başlatılamadı: {e}")
 
+    # --- MAKRO OLAY RADARI + HABER NABZI (ücretsiz kaynaklar; savunma merdiveni) ---
+    try:
+        from services.engine.news_pulse import news_pulse
+        news_pulse.known_symbols = lambda: set((getattr(live_trade_manager, "market_ticks", {}) or {}).keys())
+        asyncio.create_task(news_pulse.run_loop())
+        logger.info("📰 [STARTUP] Makro Olay Radarı + Haber Nabzı başlatıldı.")
+    except Exception as e:
+        logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
+
     # Scheduler (BIST ve NASDAQ Zamanlanmış Görevleri)
     start_scheduler()
 

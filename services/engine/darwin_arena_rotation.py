@@ -40,6 +40,15 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.logger import logger
 
+
+def bridge_row(sym: str):
+    """Router sıralama köprüsünden taze satır (yoksa/bayatsa None)."""
+    try:
+        from services.engine.rank_bridge import get_row
+        return get_row(sym)
+    except Exception:
+        return None
+
 TRT = timezone(timedelta(hours=3))
 
 # --- Kurallar -----------------------------------------------------------------------------------
@@ -65,6 +74,9 @@ GENE_OF_COMPONENT = {
 }
 BULL_REGIMES = ("BULL", "MEGA_BULL", "TRENDING_BULL", "MEGA_BULL_PARABOLIC")
 CRASH_REGIMES = ("PANIC_CRASH", "CRASH", "CAPITULATION")
+
+# İşlem görmeyen endeks/gösterge sembolleri: gölge arenaya girmez (VIX, XU100 gibi)
+INDEX_SYMBOLS = {"VIX", "VXX_IDX", "XU100", "XU030", "XU050", "XBANK", "SPX", "NDX", "DJI", "DXY", "US10Y", "TNX"}
 
 _DEFAULT_ATR = {"CRYPTO": 1.6, "NASDAQ": 1.0, "BIST": 1.0}
 _SL_FLOOR = {"CRYPTO": 1.2, "NASDAQ": 0.8, "BIST": 0.8}
@@ -128,12 +140,14 @@ class DarwinArenaRotation:
         self.state_file = os.path.join(self.data_dir, "darwin_arena_state.json")
         self.genetics_file = os.path.join(self.data_dir, "darwin_genetics.json")
         self.external_file = os.path.join(self.data_dir, "external_signals.json")
+        self.weights_file = os.path.join(self.data_dir, "darwin_learned_weights.json")   # market_router okur
 
         self.providers: Dict[str, Callable[[str, str, Dict[str, Any]], float]] = {}
         # Enjeksiyon noktaları (test + canlı bağlama)
         self.open_shadow_fn: Optional[Callable[..., Any]] = None
-        self.market_open_fn: Optional[Callable[[str], bool]] = None
+        self.market_open_fn: Optional[Callable[[str, str], bool]] = None
         self.regime_fn: Optional[Callable[[], Dict[str, str]]] = None
+        self.macro_level_fn: Optional[Callable[[], int]] = None
 
         store = _read_json(self.picks_file, {})
         self.open_picks: List[Dict[str, Any]] = store.get("open", [])
@@ -239,8 +253,25 @@ class DarwinArenaRotation:
                 logger.warning(f"[ARENA SIGNAL] {name} hata: {e}")
         return out
 
+    # ------------------------------------------------------------------ piyasa açık mı (GRUBA göre)
+    def _is_open(self, sym: str, group: str) -> bool:
+        """Tick'in grubuna göre seans kontrolü. BIST kodu '.IS'siz gelirse doğrulayıcı NASDAQ sanıp 'açık'
+        diyebilir; bu yüzden BIST için .IS eklenerek sorulur."""
+        if self.market_open_fn:
+            try:
+                return bool(self.market_open_fn(sym, group))
+            except Exception:
+                return False
+        try:
+            from services.risk_engine.market_hours import market_hours_validator as v
+            q = sym if (group != "BIST" or sym.endswith(".IS")) else f"{sym}.IS"
+            return bool(v.is_market_open(q)[0])
+        except Exception:
+            return True       # doğrulayıcı yoksa tick'teki is_open bayrağına güven
+
     # ------------------------------------------------------------------ sıralama
-    def score_asset(self, tick: Dict[str, Any], genes: Dict[str, float], regime: str) -> Dict[str, Any]:
+    def score_asset(self, tick: Dict[str, Any], genes: Dict[str, float], regime: str,
+                    use_momentum: bool = True) -> Dict[str, Any]:
         sym = str(tick.get("symbol") or "")
         mkt = group_of(tick) or "CRYPTO"
         vol = _clip(_f(tick.get("volume_ratio"), 1.0) - 1.0, 0.0, 4.0) * 6.0
@@ -249,8 +280,10 @@ class DarwinArenaRotation:
         chg = _f(tick.get("change_pct"))
         rsi = _f(tick.get("rsi_mtf", tick.get("rsi")), 50.0)
         fomo = -max(0.0, rsi - 75.0) * 0.8
-        defier = 5.0 if (any(c in regime for c in CRASH_REGIMES) or "BEAR" in regime) and chg > 0 else 0.0
-        mom = _clip(chg, -5.0, 8.0) * 0.8
+        # Momentum ve 'defier' (düşüş rejiminde change_pct>0 bonusu) YÜKSELMİŞ varlığı ödüllendirir; router köprüsü
+        # varken (yükselmemiş adayı öne alan skor zaten conf içinde) ikisi de kapalıdır.
+        defier = 5.0 if use_momentum and (any(c in regime for c in CRASH_REGIMES) or "BEAR" in regime) and chg > 0 else 0.0
+        mom = _clip(chg, -5.0, 8.0) * 0.8 if use_momentum else 0.0
         conf = _f(tick.get("confidence"), 50.0)
         comps = {"vol": vol, "xr": xr, "cmf": cmf, "fomo": fomo, "defier": defier}
         signed = {k: v * genes[GENE_OF_COMPONENT[k]] for k, v in comps.items()}
@@ -274,15 +307,33 @@ class DarwinArenaRotation:
             sym = str(t.get("symbol") or key).upper()
             if not g or sym in exclude or _f(t.get("price")) <= 0:
                 continue
+            if sym.lstrip("^") in INDEX_SYMBOLS or sym.startswith("^"):
+                continue                      # endeks/gösterge işlem görmez
             ts = t.get("last_updated_ts")
             if ts and now - _f(ts) > STALE_TICK_S:
                 continue                      # bayat veri ile seçim yapma
-            if t.get("is_open") is False:
+            if t.get("is_open") is False or not self._is_open(sym, g):
                 continue                      # kapalı piyasa çöp veri üretir
-            sc = self.score_asset(t, genes, regime)
+            brow = bridge_row(sym)
+            if brow is not None:
+                # Canlı matris (router) bu varlığı değerlendirdi: TEK KAYNAK. Podyum-uygun değilse (tier<2, geç kalınmış,
+                # veri bloklu) arena da seçmez -> "yüksekten alınmaz" ilkesi iki yerde farklı uygulanmaz.
+                if not brow.get("podium_eligible"):
+                    continue
+                t = dict(t)
+                t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
+                if not _f(t.get("hedef_pct")) and _f(brow.get("runway_pct")) > 0:
+                    t["hedef_pct"] = _f(brow.get("runway_pct"))
+                sc = self.score_asset(t, genes, regime, use_momentum=False)
+                sc["tier"] = int(brow.get("tier") or 0)
+                sc["source"] = "ROUTER"
+            else:
+                sc = self.score_asset(t, genes, regime)
+                sc["tier"] = 2
+                sc["source"] = "ARENA"
             out[g].append({"symbol": sym, "group": g, "tick": t, **sc})
         for g in out:
-            out[g].sort(key=lambda r: r["score"], reverse=True)
+            out[g].sort(key=lambda r: (r.get("tier", 2), r["score"]), reverse=True)
         return out
 
     # ------------------------------------------------------------------ dinamik TP/SL
@@ -326,7 +377,22 @@ class DarwinArenaRotation:
                 q[g] = max(1, q[g] // 2)
         if rg.get("stance") in ("DEFENSE", "GUARD") or any(c in rg.get("regime", "") for c in CRASH_REGIMES):
             q["CRYPTO"] = min(q["CRYPTO"], 2)
+        lvl = self._macro_level()
+        if lvl >= 2:                                   # makro radar: haber şoku -> ekstra dalga en fazla 2'şer varlık
+            q["CRYPTO"], q["NASDAQ"] = min(q["CRYPTO"], 2), min(q["NASDAQ"], 2)
         return q
+
+    def _macro_level(self) -> int:
+        if self.macro_level_fn:
+            try:
+                return int(self.macro_level_fn())
+            except Exception:
+                return 0
+        try:
+            from services.engine.macro_event_radar import macro_event_radar
+            return int(macro_event_radar.get_defense()["level"])
+        except Exception:
+            return 0
 
     # ------------------------------------------------------------------ dalga
     def run_cycle(self, ticks: Dict[str, Any], kind: str = "EXTRA", now: Optional[float] = None) -> Dict[str, Any]:
@@ -490,9 +556,48 @@ class DarwinArenaRotation:
                 self.closed_picks.extend(done)
                 self.closed_picks = self.closed_picks[-CLOSED_KEEP:]
                 self._maybe_evolve()
+                self._export_learned_weights(now)
                 self._prune_refs()
                 self._save()
         return done
+
+    # ------------------------------------------------------------------ Darwin -> canlı matris geri besleme
+    def _export_learned_weights(self, now: Optional[float] = None, window_s: float = 6 * 3600,
+                                min_n: int = 3, throttle_s: float = 600.0) -> bool:
+        """Son 6 saatin KANITLANMIŞ sonuçlarından sembol bazlı küçük bonus/ceza yazar
+        (data/darwin_learned_weights.json — daha önce hiçbir yerde yazılmıyordu, okuyucu hep 0 dönüyordu).
+        Sınırlar: bonus +2..+4, ceza -3..-6, süreli (6 sa); router ayrıca [-8,+5] ile kırpar."""
+        now = now or time.time()
+        if now - float(self.state.get("last_weights_export", 0.0)) < throttle_s:
+            return False
+        rows = [p for p in self.closed_picks if p.get("learn", True) and now - float(p.get("closed_ts", 0)) <= window_s]
+        by: Dict[str, List[Dict[str, Any]]] = {}
+        for p in rows:
+            by.setdefault(str(p["symbol"]).upper(), []).append(p)
+        winners, toxic = {}, {}
+        for sym, rs in by.items():
+            if len(rs) < min_n:
+                continue
+            hit = sum(1 for r in rs if r.get("win")) / len(rs)
+            al = [r["alpha_pct"] for r in rs if r.get("alpha_pct") is not None]
+            avg_alpha = statistics.fmean(al) if al else statistics.fmean([r.get("net_pct", 0.0) for r in rs])
+            scale = min(1.0, (len(rs) - min_n) / 5.0)
+            if hit >= 0.67 and avg_alpha > 0:
+                winners[sym] = {"score_bonus": round(2.0 + 2.0 * scale, 2), "expires_at": now + window_s,
+                                "n": len(rs), "hit": round(hit, 2)}
+            elif hit <= 0.25 and avg_alpha < 0:
+                toxic[sym] = {"score_penalty": -round(3.0 + 3.0 * scale, 2), "expires_at": now + window_s,
+                              "n": len(rs), "hit": round(hit, 2)}
+        old = _read_json(self.weights_file, {}) or {}
+        doc = {"updated_ts": now, "proven_winners": winners, "penalized_symbols": toxic,
+               "regime_group_adaptations": old.get("regime_group_adaptations", {})}
+        try:
+            _atomic_write(self.weights_file, doc)
+            self.state["last_weights_export"] = now
+            return True
+        except Exception as e:
+            logger.warning(f"[ARENA WEIGHTS] yazılamadı: {e}")
+            return False
 
     @staticmethod
     def _find_tick(ticks: Dict[str, Any], symbol: str) -> Optional[Dict[str, Any]]:

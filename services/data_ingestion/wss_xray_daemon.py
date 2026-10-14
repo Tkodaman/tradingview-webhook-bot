@@ -32,11 +32,13 @@ async def binance_xray_stream():
             # Dinamik Binance Evrenini Senkronize Et
             asset_universe_manager._refresh_dynamic_binance_universe()
             raw_universe = getattr(asset_universe_manager, "master_crypto_universe", [])
-            crypto_symbols = sorted(list(set([
+            # [R7] Eskiden sorted(...)[:100] ALFABETİK ilk 100'ü alıyordu: 'N'den sonraki (SOL, SUI, XRP...) varlıklara
+            # hiç X-Ray gelmiyor, istemci onlara sahte nötr 1.0 yazıyordu. Evren sırası korunur, sınır 200.
+            crypto_symbols = list(dict.fromkeys([
                 sym.replace("BINANCE:", "").replace("CRYPTO:", "").lower()
-                for sym in raw_universe 
+                for sym in raw_universe
                 if "USDT" in sym and not asset_universe_manager._is_meme_or_junk(sym)
-            ])))[:100]
+            ]))[:200]
             
             if not crypto_symbols:
                 logger.warning("[WSS DAEMON] İzlenecek kripto asset bulunamadı.")
@@ -103,7 +105,7 @@ def _dump_to_cache():
     output = {}
     now = time.time()
     for sym, stats in xray_data.items():
-        if now - stats["last_update"] < 900: # Son 15 dk
+        if now - stats["last_update"] < 300: # Son 5 dk içinde güncellenmiş (istemci ayrıca 120 sn tazelik ister)
             # 45 Dakikalık Gerçek Kümülatif Toplam (Geçmiş 30D + Canlı 15D)
             hist_taker_buy = sum([h["taker_buy"] for h in stats["kline_history"]])
             hist_total = sum([h["total"] for h in stats["kline_history"]])
@@ -112,10 +114,15 @@ def _dump_to_cache():
             final_total = hist_total + stats["total"]
             final_taker_sell = final_total - final_taker_buy
             
+            if final_total <= 0:
+                continue                      # toplam hacim yok: oran hesaplanamaz, UYDURULMAZ
+            capped = False
             if final_taker_sell > 0:
                 raw_ratio = round(final_taker_buy / final_taker_sell, 2)
-            else:
-                raw_ratio = 9.99
+                if raw_ratio > 9.99:
+                    raw_ratio, capped = 9.99, True
+            else:                             # gerçekten hiç satış yok (tek taraflı alım): üst sınır, işaretli
+                raw_ratio, capped = 9.99, True
                 
             # Kaos Önleyici EMA (Hala koruma olarak kalabilir, ama asıl işi Rolling Window yapıyor)
             old_ratio = stats.get("smoothed_ratio", raw_ratio)
@@ -124,13 +131,18 @@ def _dump_to_cache():
             
             output[sym] = {
                 "xray_ratio": smoothed_ratio,
+                "xray_raw": raw_ratio,
+                "capped": capped,
+                "window_min": 15 * (len(stats["kline_history"]) + 1),
                 "taker_buy": final_taker_buy,
                 "taker_sell": final_taker_sell,
                 "ts": stats["last_update"]
             }
             
-    with open(CACHE_FILE, "w") as f:
+    tmp = CACHE_FILE + ".tmp"             # atomik yazım: istemci yarım dosya okumasın
+    with open(tmp, "w") as f:
         json.dump(output, f)
+    os.replace(tmp, CACHE_FILE)
 
 if __name__ == "__main__":
     try:

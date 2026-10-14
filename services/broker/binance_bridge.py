@@ -628,11 +628,54 @@ class BinanceBroker(BaseBroker):
         try:
             res = {}
             for s in symbols:
-                sym = self._format_symbol(s)
-                ticker = client_to_use.get_symbol_ticker(symbol=sym)
-                val = {"price": float(ticker['price'])}
-                res[sym] = val
-                res[s] = val      # çağıranın verdiği anahtarla da erişilebilsin (USDT/TRY anahtar uyuşmazlığı)
+                s_clean = s.upper().replace("BINANCE:", "").replace("CRYPTO:", "").replace("/", "").replace("-", "")
+                
+                # 1. TRY Pariteleri (Binance TR)
+                if s_clean.endswith("_TRY") or s_clean.endswith("TRY"):
+                    sym = self._format_symbol(s)
+                    ticker = client_to_use.get_symbol_ticker(symbol=sym)
+                    val = {"price": float(ticker.get('price', 0.0))}
+                    res[sym] = val
+                    res[s] = val
+                    res[s_clean] = val
+                else:
+                    # 2. USDT / Global Kripto Pariteleri
+                    # Binance TR'de USDT çifti bulunmaz; doğrudan global Binance API'sinden USDT fiyatı alınır.
+                    # Asla TRY fiyatı USDT çiftine atanmaz (örn: NEARUSDT'ye 236 TRY verilip %4600 saçma kâr üretilmez).
+                    usdt_price = 0.0
+                    try:
+                        r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={s_clean}", timeout=3)
+                        if r.status_code == 200:
+                            usdt_price = float(r.json().get("price", 0.0))
+                    except Exception:
+                        pass
+                    
+                    if usdt_price <= 0:
+                        try:
+                            r2 = requests.get(f"https://data-api.binance.vision/api/v3/ticker/price?symbol={s_clean}", timeout=3)
+                            if r2.status_code == 200:
+                                usdt_price = float(r2.json().get("price", 0.0))
+                        except Exception:
+                            pass
+                    
+                    # Son Çare Fallback: Binance TR TRY fiyatını USDT/TRY kuruna bölerek USDT fiyatını bul
+                    if usdt_price <= 0:
+                        try:
+                            sym = self._format_symbol(s)
+                            ticker = client_to_use.get_symbol_ticker(symbol=sym)
+                            try_p = float(ticker.get('price', 0.0))
+                            usdt_tk = client_to_use.get_symbol_ticker(symbol="USDT_TRY")
+                            usdt_rate = float(usdt_tk.get('price', 0.0)) or 35.0
+                            if try_p > 0 and usdt_rate > 0:
+                                usdt_price = round(try_p / usdt_rate, 4)
+                        except Exception:
+                            pass
+                    
+                    if usdt_price > 0:
+                        val = {"price": usdt_price}
+                        res[s] = val
+                        res[s_clean] = val
             return res
         except Exception:
             return {}
+

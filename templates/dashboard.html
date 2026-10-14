@@ -3246,8 +3246,12 @@
             if (window.isUIFrozen) return;
             try {
                 const res = await fetch('/api/market/live-matrix?t=' + Date.now());
+                if (!res.ok) throw new Error('HTTP ' + res.status);
                 const data = await res.json();
-                if (!data || !data.grouped) return;
+                if (!data || !data.grouped) throw new Error('grouped yok');
+                window.matrixLastOkMs = Date.now();
+                window.matrixFailCount = 0;
+                updateMatrixFreshness();
                 
                 // Zeka ajanları için global kaydet
                 window.latestDashboardData = data;
@@ -3350,8 +3354,36 @@
                 // RENDER EACH GRID SEPARATELY (REMOVED: Unified panel is deleted)
             } catch (err) {
                 console.error("fetchLiveMatrix error:", err);
+                window.matrixFailCount = (window.matrixFailCount || 0) + 1;
+                updateMatrixFreshness();
             }
         }
+
+        // [R6] Canlılık rozeti: veri 30 sn'den eskiyse kutular soluklaşır ve uyarı çıkar (donuk veri canlı sanılmasın).
+        function matrixFreshnessState(nowMs, lastOkMs, failCount) {
+            if (!lastOkMs) return { stale: false, text: 'Bağlanıyor…' };
+            const age = Math.max(0, Math.round((nowMs - lastOkMs) / 1000));
+            const stale = age > 30 || failCount >= 2;
+            return { stale, age, text: stale ? ('⚠ BAYAT VERİ • ' + age + ' sn önce') : ('● CANLI • ' + age + ' sn önce') };
+        }
+        function updateMatrixFreshness() {
+            let chip = document.getElementById('matrixFreshnessChip');
+            if (!chip) {
+                chip = document.createElement('div');
+                chip.id = 'matrixFreshnessChip';
+                chip.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:9999;font:700 11px monospace;padding:3px 8px;border-radius:10px;background:#0b0f19;border:1px solid #334155;';
+                document.body.appendChild(chip);
+            }
+            const st = matrixFreshnessState(Date.now(), window.matrixLastOkMs, window.matrixFailCount || 0);
+            chip.textContent = st.text;
+            chip.style.color = st.stale ? '#f87171' : '#4ade80';
+            chip.dataset.stale = st.stale ? '1' : '0';
+            ['top15CryptoBody', 'top15BistBody', 'top15NasdaqBody'].forEach(id => {
+                const c = document.getElementById(id);
+                if (c) c.style.opacity = st.stale ? '0.45' : '';
+            });
+        }
+        setInterval(updateMatrixFreshness, 5000);
 
         
                 
@@ -3409,8 +3441,62 @@
             return parts.join(' | ');
         }
 
+        // <FAIR_RANK_VIEW_START>
+        // [R6] Kutucuk kararları için SAF yardımcılar (Node/tarayıcı testleri bu bloğu doğrudan çalıştırır).
+        function sanitizeXray(v) {
+            if (v === null || v === undefined || v === '') return null;
+            const f = Number(v);
+            return (Number.isFinite(f) && f > 0) ? f : null;   // -1.0 "yükleniyor/ban" sentinel'i eksik veridir
+        }
+        // Backend (tier + badge) tekil otoritedir: varsa ön yüz anlamı değiştirmez.
+        function isAuthoritative(item) {
+            return !!item && item.tier !== undefined && item.tier !== null && !!item.badge && !item.is_reversal;
+        }
+        // Madalya yalnız podyum-uygun adaya; geç kalınmış / bloklu / izlemede olan #N gri rozet alır.
+        function rankDisplay(rank, item) {
+            const eligible = !item || item.podium_eligible === undefined ? true : !!item.podium_eligible;
+            if (!eligible) return { text: '#' + rank, color: '#475569', medal: false };
+            if (rank === 1) return { text: '🥇', color: '#fbbf24', medal: true };
+            if (rank === 2) return { text: '🥈', color: '#e2e8f0', medal: true };
+            if (rank === 3) return { text: '🥉', color: '#f59e0b', medal: true };
+            return { text: '#' + rank, color: '#64748b', medal: false };
+        }
+        // Rütbe 1 görünümde ödül değildir: podyum-uygun adaylar arasında kaçıncı olduğu gösterilir.
+        function eligibleRankMap(items) {
+            const m = {}; let n = 0;
+            items.forEach(it => { if (!it || it.podium_eligible === false) return; n += 1; m[it.symbol] = n; });
+            return m;
+        }
+        // Hedef yalnız veri kapısı açıkken güvenilirdir (eksik veride ATR varsayılanı hedef uydurur).
+        function targetAllowed(item) {
+            return !item || item.decision_gate === undefined || item.decision_gate === 'ALLOW_ENTRY';
+        }
+        const SEMANTIC_PHASE_BADGES = {
+            COILED_SPRING:      ['#e879f9', '💎 VCP YAY'],
+            EARLY_EXPLOSION:    ['#fde047', '⚡ ERKEN PATLAMA'],
+            ACCUMULATION:       ['#4ade80', '🌟 BİRİKİM'],
+            RELATIVE_STRENGTH:  ['#38bdf8', '🛡️ GÖRECELİ GÜÇ'],
+            LATE_MOMENTUM:      ['#fb923c', '⏸️ GEÇ KALINDI'],
+            TRAP_DISTRIBUTION:  ['#ef4444', '🚨 TUZAK'],
+            WHALE_WAVE:         ['#60a5fa', '🐋 BALİNA'],
+            FRESH_BREAKOUT:     ['#4ade80', '🌿 TAZE'],
+            PEAK_RISK:          ['#f43f5e', '⚠️ ZİRVE'],
+            PANIC_DUMP:         ['#ef4444', '🩸 ÇÖKÜŞ PANİK']
+        };
+        // "Ramak kala / füze": backend'in podyum kapısı varsa ONA uyulur (tier>=3 = VCP veya taze erken kırılım).
+        function isMissileOpportunityV2(item) {
+            if (!item) return false;
+            if (item.podium_eligible !== undefined && item.tier !== undefined) {
+                return item.podium_eligible === true && Number(item.tier) >= 3 && Number(item.confidence_score || 0) >= 60;
+            }
+            return null;   // eski veri biçimi: çağıran eski kurala düşer
+        }
+        // <FAIR_RANK_VIEW_END>
+
         function isMissileOpportunity(item) {
             if (!item) return false;
+            const v2 = isMissileOpportunityV2(item);
+            if (v2 !== null) return v2;
             const confidence = Number(item.confidence_score || 0);
             const volume = Number(item.volume_ratio || 0);
             const rsi = (item.rsi !== null && item.rsi !== undefined) ? Number(item.rsi) : null;
@@ -3619,26 +3705,16 @@
                 
                 // ─── X-Ray (Taker) Göstergesi ───
                 let xrayStr = '';
-                let xrayVal = item.xray_ratio !== undefined && item.xray_ratio !== null ? parseFloat(item.xray_ratio) : null;
+                let xrayVal = sanitizeXray(item.xray_ratio);
+                const xraySynthetic = false;
                 
-                // Hisse Senetleri (BIST/NASDAQ) için Binance X-Ray API'si olmadığı için
-                // Gerçek Para Akışı (CMF) ve Göreceli Hacim (Vol) ile Sentetik Kurumsal Taker (XR) Gücü hesaplanır.
-                if (xrayVal === null && typeof cmfVal !== 'undefined' && cmfVal !== null && typeof volVal !== 'undefined' && volVal !== null) {
-                    let cappedVol = Math.min(volVal, 3.0); // Pre-market veya aşırı hacim sapmalarını sınırla
-                    let baseXr = 1.0 + (cmfVal * 2.0); // CMF genelde -0.3 ile +0.3 arasıdır
-                    if (cappedVol > 1.0 && cmfVal > 0) {
-                        baseXr *= (cappedVol + 1.0) / 2.0; 
-                    } else if (cappedVol > 1.0 && cmfVal < 0) {
-                        baseXr /= (cappedVol + 1.0) / 2.0; 
-                    }
-                    xrayVal = Math.max(0.40, Math.min(baseXr, 2.50)); // Gerçekçi hisse senedi kurumsal sınırları (0.40 - 2.50)
-                }
-
+                // [R6] SAHTE/SENTETİK VERİ YOK: gerçek taker (X-Ray) verisi yoksa XR gösterilmez ve karar kurallarına girmez.
                 if (xrayVal !== null && !isNaN(xrayVal)) {
                     let xrIcon = '';
                     let xrBadgeBg = '';
                     let xrColor = '';
-                    let xrText = `XR: ${xrayVal.toFixed(2)}`;
+                    let xrText = `XR${xraySynthetic ? '~' : ''}: ${xrayVal.toFixed(2)}`;
+                    const xrayTip = 'Gerçek Binance taker alış/satış oranı' + (item.xray_window_min ? ' • son ' + item.xray_window_min + ' dk' : '') + (item.xray_age_s !== undefined && item.xray_age_s !== null ? ' • ' + Number(item.xray_age_s).toFixed(0) + ' sn önce' : '') + ' • >1 alıcı baskın';
                     
                     if (xrayVal === -1.0) {
                         xrIcon = '⚠️'; // Ban Yedik veya Timeout
@@ -3663,7 +3739,7 @@
                         xrBadgeBg = 'rgba(244, 63, 94, 0.1)';
                     }
                     
-                    xrayStr = ` <span style="display:inline-flex; align-items:center; background:${xrBadgeBg}; color:${xrColor}; padding:1px 4px; border-radius:4px; font-weight:700; font-size:9px; border: 1px solid ${xrBadgeBg}; margin-left: 4px;" title="Gerçek Hacim X-Ray (Taker Buy/Sell & Kurumsal Para Akışı)">${xrIcon} ${xrText}</span>`;
+                    xrayStr = ` <span style="display:inline-flex; align-items:center; background:${xrBadgeBg}; color:${xrColor}; padding:1px 4px; border-radius:4px; font-weight:700; font-size:9px; border: 1px solid ${xrBadgeBg}; margin-left: 4px;" title="${xrayTip}">${xrIcon} ${xrText}</span>`;
                 }
                 
                 // If it doesn't have an arrow yet, default based on change_pct
@@ -3681,7 +3757,7 @@
                 
                 // === X-RAY (GERÇEK HACİM) TABANLI OTONOM İÇ SES KONTROLÜ ===
                 // Klasik teknik analiz ile gerçek market emirleri (XR) uyuşmazsa, otonom ses tuzağı ifşa eder!
-                if (xrayVal !== null && !isNaN(xrayVal) && volVal !== null && volVal > 1.2) {
+                if (!isAuthoritative(item) && xrayVal !== null && !isNaN(xrayVal) && volVal !== null && volVal > 1.2) {
                     const chg = parseFloat(item.change_pct || 0);
                     if (xrayVal <= 0.85 && chg >= 0) {
                         aiRec = "ÖLÜMCÜL TUZAK (MAL DAĞITIMI): Fiyat yeşil ama balinalar gizlice tepeden boşaltıyor! UZAK DUR!";
@@ -3697,7 +3773,7 @@
                 }
                 
                 // SEMANTİK SENKRONİZASYON: Rozet YAY ise altyazı ASLA çelişkili veya tuzak uyarısı içeremez!
-                if (item.badge && item.badge.includes("YAY")) {
+                if (item.badge && (item.badge.includes("YAY") || item.badge.includes("VCP"))) {
                     aiRec = item.reason || "💎 SIKIŞMA DİP CEVHERİ: Taker alıcılar hazır, patlamaya hazır!";
                 }
                 
@@ -3706,6 +3782,7 @@
                 // Now directly displaying the genuine analytical reason from the engine.
                 
                 // ─── ATR VE RUNWAY BAZLI DİNAMİK TP HESAPLAMASI ───
+                const hasRealAtr = item.atr_pct !== undefined && item.atr_pct !== null && Number(item.atr_pct) > 0;
                 let tpFactor = (atrPctVal / 100) * 1.5;  // ATR'nin 1.5 katı hedef
                 if (item.runway_pct !== undefined && item.runway_pct > 0) {
                     tpFactor = item.runway_pct / 100.0;
@@ -3719,6 +3796,7 @@
                 }
                 
                 const isTargetUp = !isSell;
+                const hedefOk = targetAllowed(item) && ((item.runway_pct !== undefined && item.runway_pct > 0) || hasRealAtr);   // varsayılan ATR ile hedef UYDURULMAZ
                 const hedefPrice = parseFloat(item.price) * (1 + (isTargetUp ? tpFactor : -tpFactor));
                 const formattedHedef = formatDyn(hedefPrice);
                 const hedefPct = (tpFactor * 100).toFixed(1);
@@ -3781,18 +3859,15 @@
                 
                 // === YARIŞ SIRALAMA ROZETİ VE PODYUM (#1/#2/#3 madalya, diğerleri #N) ===
                 const rank = index + 1;
-                let rankStr = '#' + rank;
-                let rankColor = '#64748b';
-                if (rank === 1) { rankStr = '🥇'; rankColor = '#fbbf24'; }
-                else if (rank === 2) { rankStr = '🥈'; rankColor = '#e2e8f0'; }
-                else if (rank === 3) { rankStr = '🥉'; rankColor = '#f59e0b'; }
-                else { rankStr = '#' + rank; rankColor = '#64748b'; }
+                const rd = rankDisplay(rank, item);
+                let rankStr = rd.text;
+                let rankColor = rd.color;
 
                 let boxBorder = '1px solid rgba(255, 255, 255, 0.08)';
                 let boxBg = '#0b0f19';
                 let boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
 
-                if (rank === 1) {
+                if (rd.medal && rank === 1) {
                     boxBorder = '1px solid rgba(250, 204, 21, 0.4)';
                     boxShadow = '0 0 8px rgba(250, 204, 21, 0.15), 0 2px 4px rgba(0,0,0,0.3)';
                 } else if (isReversal) {
@@ -3821,7 +3896,9 @@
                     'overflow: hidden; ' +
                     'position: relative;';
 
-                box.title = item.symbol + ' AI Analizi: ' + aiRec;
+                box.title = item.symbol + ' AI Analizi: ' + aiRec
+                    + (item.rank_key !== undefined ? ' | Sıralama puanı: ' + Number(item.rank_key).toFixed(1) + ' (rütbe ' + item.tier + ')' : '')
+                    + (item.data_age_seconds ? ' | Veri yaşı: ' + Number(item.data_age_seconds).toFixed(0) + ' sn' : '');
                 
                 // Sembol Adı (TRXUSDT, CYBERUSDT vb.)
                 const symEl = box.querySelector('.sym-name');
@@ -3847,7 +3924,10 @@
                 if (confWrapEl) {
                     const phase = item.momentum_phase || "NEUTRAL";
                     let phaseBadgeHtml = "";
-                    if (phase === "EARLY_EXPLOSION") {
+                    if (SEMANTIC_PHASE_BADGES[phase]) {
+                        const pb = SEMANTIC_PHASE_BADGES[phase];
+                        phaseBadgeHtml = "<span style='color:" + pb[0] + "; font-weight:800; font-size:8px;'>" + pb[1] + "</span>";
+                    } else if (false && phase === "EARLY_EXPLOSION") {
                         phaseBadgeHtml = "<span style='color:#fde047; font-weight:800; font-size:8px;'>⚡ ERKEN PATLAMA</span>";
                     } else if (phase === "WHALE_WAVE") {
                         phaseBadgeHtml = "<span style='color:#60a5fa; font-weight:800; font-size:8px;'>🐋 BALİNA</span>";
@@ -3887,7 +3967,7 @@
                 if (volRsiEl) {
                     volRsiEl.innerHTML = 
                         '<span>RSI(MTF):<span style="color:' + rsiColor + '; font-weight:700;">' + rsiStr + '</span></span>' +
-                        '<span>Hac:<span style="color:#e2e8f0; font-weight:700;">' + volStr + 'x</span></span>' +
+                        '<span>Hac:<span style="color:#e2e8f0; font-weight:700;">' + volStr + (volVal !== null ? 'x' : '') + '</span></span>' +
                         xrayStr;
                 }
 
@@ -3901,7 +3981,9 @@
 
                     hedefPriceEl.innerHTML = 
                         '<span>📐<span style="color:' + cmfColor + '; font-weight:700;">' + cmfFormatted + '</span></span>' +
-                        '<span>Hdf:<span style="color:' + hedefPriceColor + '; font-weight:700;">' + itemCurrency + formattedHedef + '</span> <span style="font-size:8.5px; color:' + hedefPriceColor + ';">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span></span>';
+                        (hedefOk
+                          ? '<span>Hdf:<span style="color:' + hedefPriceColor + '; font-weight:700;">' + itemCurrency + formattedHedef + '</span> <span style="font-size:8.5px; color:' + hedefPriceColor + ';">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span></span>'
+                          : '<span title="Veri kapısı kapalı: hedef güvenilir değil">Hdf:<span style="color:#64748b; font-weight:700;">—</span></span>');
                 }
                 
                 // ─── 3. SATIR: NOKTA + REJİM/TAKİK DİREKTİFİ ───

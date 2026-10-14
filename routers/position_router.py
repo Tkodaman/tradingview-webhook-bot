@@ -316,13 +316,21 @@ def get_active_positions():
                             
                     pos_id_to_send = local_pos.id if local_pos else (p.get("id") or f"POS-{sym}")
                     
-                    # BinanceTR tespiti (Admin takibi ve UI için)
-                    is_binance_tr = False
+                    # BinanceTR ve Para Birimi Tespiti
                     clean_sym_upper = sym.upper()
-                    if (
-                        getattr(settings, "binance_is_tr", False) and (market_class == "CRYPTO" or "TRY" in clean_sym_upper)
-                    ) or "binance_tr" in str(pos_id_to_send).lower() or "_TRY" in clean_sym_upper or clean_sym_upper.endswith("TRY") or (local_pos and getattr(local_pos, "broker", "") in ["BINANCE_TR", "BinanceTR"]) or p.get("broker") == "BinanceTR":
-                        is_binance_tr = True
+                    is_try_pair = clean_sym_upper.endswith("TRY") or "_TRY" in clean_sym_upper
+                    is_usdt_pair = clean_sym_upper.endswith("USDT") or clean_sym_upper.endswith("USD") or "USDT" in clean_sym_upper
+                    
+                    is_binance_tr = False
+                    if not is_usdt_pair:
+                        if (
+                            (getattr(settings, "binance_is_tr", False) and is_try_pair)
+                            or "binance_tr" in str(pos_id_to_send).lower()
+                            or is_try_pair
+                            or (local_pos and getattr(local_pos, "broker", "") in ["BINANCE_TR", "BinanceTR"])
+                            or p.get("broker") == "BinanceTR"
+                        ):
+                            is_binance_tr = True
 
                     broker_name = "BinanceTR" if is_binance_tr else ("BINANCE" if market_class == "CRYPTO" else "ALPACA")
                     broker_badge = "🇹🇷 BinanceTR" if is_binance_tr else ("🪙 Binance" if market_class == "CRYPTO" else "🦙 Alpaca")
@@ -397,9 +405,19 @@ def get_active_positions():
         if p.status == "OPEN":
             p_dict = p.model_dump() if hasattr(p, "model_dump") else p.__dict__.copy()
             clean_sym_upper = str(p.symbol).upper()
-            is_binance_tr = (
-                getattr(settings, "binance_is_tr", False) and (p.market == "CRYPTO" or "TRY" in clean_sym_upper)
-            ) or "binance_tr" in str(p.id).lower() or "_TRY" in clean_sym_upper or clean_sym_upper.endswith("TRY") or getattr(p, "broker", "") in ["BINANCE_TR", "BinanceTR"]
+            is_try_pair = clean_sym_upper.endswith("TRY") or "_TRY" in clean_sym_upper
+            is_usdt_pair = clean_sym_upper.endswith("USDT") or clean_sym_upper.endswith("USD") or "USDT" in clean_sym_upper
+            
+            is_binance_tr = False
+            if not is_usdt_pair:
+                if (
+                    (getattr(settings, "binance_is_tr", False) and is_try_pair)
+                    or "binance_tr" in str(p.id).lower()
+                    or is_try_pair
+                    or getattr(p, "broker", "") in ["BINANCE_TR", "BinanceTR"]
+                ):
+                    is_binance_tr = True
+
             p_dict["broker"] = "BinanceTR" if is_binance_tr else ("BINANCE" if p.market == "CRYPTO" else "ALPACA")
             p_dict["broker_badge"] = "🇹🇷 BinanceTR" if is_binance_tr else ("🪙 Binance" if p.market == "CRYPTO" else "🦙 Alpaca")
             p_dict["is_binance_tr"] = is_binance_tr

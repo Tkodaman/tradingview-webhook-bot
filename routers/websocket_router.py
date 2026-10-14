@@ -92,13 +92,20 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                     mkt_u = str(pos_item.get("market", "")).upper()
                     id_l = str(pos_item.get("id", "")).lower()
                     b_u = str(pos_item.get("broker", "")).upper()
-                    is_btr = (
-                        pos_item.get("is_binance_tr") is True or
-                        "BINANCETR" in b_u or "BINANCE_TR" in b_u or
-                        "TRY" in sym_u or
-                        "binance_tr" in id_l or
-                        (getattr(settings, "binance_is_tr", False) and (mkt_u == "CRYPTO" or "USDT" in sym_u))
-                    )
+                    is_try_pair = sym_u.endswith("TRY") or "_TRY" in sym_u
+                    is_usdt_pair = sym_u.endswith("USDT") or sym_u.endswith("USD") or "USDT" in sym_u
+
+                    is_btr = False
+                    if not is_usdt_pair:
+                        if (
+                            pos_item.get("is_binance_tr") is True or
+                            "BINANCETR" in b_u or "BINANCE_TR" in b_u or
+                            is_try_pair or
+                            "binance_tr" in id_l or
+                            (getattr(settings, "binance_is_tr", False) and is_try_pair)
+                        ):
+                            is_btr = True
+
                     if is_btr:
                         pos_item["is_binance_tr"] = True
                         pos_item["broker"] = "BinanceTR"
@@ -106,14 +113,13 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                         pos_item["currency"] = "TRY"
                         pos_item["currency_symbol"] = "₺"
                     else:
-                        if not pos_item.get("broker"):
+                        pos_item["is_binance_tr"] = False
+                        if not pos_item.get("broker") or pos_item.get("broker") == "BinanceTR":
                             pos_item["broker"] = "BINANCE" if mkt_u == "CRYPTO" else "ALPACA"
-                        if not pos_item.get("broker_badge"):
+                        if not pos_item.get("broker_badge") or "BinanceTR" in str(pos_item.get("broker_badge", "")):
                             pos_item["broker_badge"] = "🪙 Binance" if mkt_u == "CRYPTO" else "🦙 Alpaca"
-                        if not pos_item.get("currency"):
-                            pos_item["currency"] = "USD"
-                        if not pos_item.get("currency_symbol"):
-                            pos_item["currency_symbol"] = "$"
+                        pos_item["currency"] = "USD"
+                        pos_item["currency_symbol"] = "$"
 
 
 

@@ -38,7 +38,12 @@ class SocialSentimentTracker:
         """
         Bu fonksiyon her sinyal geldiğinde çalışır. 
         Eğer o an aktif bir Kriz/Flaş Haber varsa 'EXTREME_BULL' veya 'EXTREME_BEAR' döner.
+        Kaynak: services.engine.news_pulse (ücretsiz RSS/Bluesky/Telegram/Reddit + makro radar).
         """
-        return "NONE"
+        try:
+            from services.engine.news_pulse import news_pulse
+            return news_pulse.check_for_flash_override(symbol)
+        except Exception:
+            return "NONE"
 
 social_tracker = SocialSentimentTracker()

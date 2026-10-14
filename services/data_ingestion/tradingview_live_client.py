@@ -652,73 +652,22 @@ class TradingViewLiveClient:
                             expected_cumulative_vol = vol_avg * (elapsed_minutes / 1440.0)
                             vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else 1.0
                             
-                            # +2 Adım Doktrini: Gerçek Binance X-Ray Verisini Çek (Proxy kullanma!)
-                            # Hacim 1.25'i geçerse yarışta (sıralamada) etkili olsun diye X-Ray'i çekeriz.
+                            # [R7] GERÇEK Binance taker (X-Ray) verisi — sahte nötr 1.0 YOK, bayat (>120 sn) veri gizlenir,
+                            # her sembol için (eski: yalnız vol_ratio>=1.25 iken). Kaynak/yaş arayüze taşınır.
                             xray_ratio = None
                             buy_vol_str = "Bilinmiyor"
                             sell_vol_str = "Bilinmiyor"
-                            
-                            if vol_ratio >= 1.25:
-                                try:
-                                    import requests
-                                    import traceback
-                                    import time
-                                    import random
-                                    
-                                    if not hasattr(self, '_req_session'):
-                                        self._req_session = requests.Session()
-                                        
-                                    if not hasattr(self, '_xray_ratios'):
-                                        self._xray_ratios = {}
-                                    if not hasattr(self, '_xray_last_fetch'):
-                                        self._xray_last_fetch = {}
-                                        
-                                    now_ts = time.time()
-                                    # Tereyağından kıl çeker gibi: Connection Pooling (Session) ile 15 saniyede bir çekilir, anlıktır.
-                                    if clean_sym not in self._xray_last_fetch or (now_ts - self._xray_last_fetch.get(clean_sym, 0)) > 15:
-                                        import json, os
-                                        # --- ŞALTER 1: GÖRÜNMEZ WSS KALKANI (SIFIR API) ---
-                                        wss_cache_path = os.path.join(os.path.dirname(__file__), "wss_xray_cache.json")
-                                        wss_data = {}
-                                        try:
-                                            if os.path.exists(wss_cache_path):
-                                                with open(wss_cache_path, "r") as f:
-                                                    wss_data = json.load(f)
-                                        except Exception:
-                                            pass
-                                            
-                                        taker_buy_vol = 0.0
-                                        taker_sell_vol = 0.0
-                                        
-                                        if clean_sym in wss_data and (now_ts - wss_data[clean_sym].get("ts", 0)) < 900:
-                                            # WSS Cache'ten başarıyla okundu
-                                            xray_ratio = wss_data[clean_sym]["xray_ratio"]
-                                            taker_buy_vol = wss_data[clean_sym].get("taker_buy", 0)
-                                            taker_sell_vol = wss_data[clean_sym].get("taker_sell", 0)
-                                            self._xray_ratios[clean_sym] = xray_ratio
-                                            self._xray_last_fetch[clean_sym] = now_ts
-                                        elif clean_sym in self._xray_ratios:
-                                            xray_ratio = self._xray_ratios[clean_sym]
-                                        else:
-                                            # WSS henüz veri yazmadıysa veya başlatılmadıysa, 60+ coine döngü içinde 
-                                            # senkron REST klines atmak sistemi 25-30 saniye kilitler! 
-                                            # Anlık 1.0 (nötr) verilir; arka plandaki WSS stream bunu doldurur.
-                                            xray_ratio = 1.0
-                                            self._xray_ratios[clean_sym] = 1.0
-                                            
-                                        def _fvol2(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
-                                        buy_vol_str = _fvol2(taker_buy_vol)
-                                        sell_vol_str = _fvol2(taker_sell_vol)
-                                    else:
-                                        # Önbellekteki (max 15 saniyelik) taze veriyi kullan
-                                        xray_ratio = self._xray_ratios.get(clean_sym, -1.0)
-                                        
-                                except Exception as e:
-                                    import traceback
-                                    logger.error(f"[X-Ray Hata] {clean_sym} API çekilemedi: {e}")
-                                    xray_ratio = self._xray_ratios.get(clean_sym, -1.0)
-                                    import traceback
-                                    logger.error(f"[X-Ray Hata] {clean_sym} API çekilemedi: {e}\n{traceback.format_exc()}")
+                            xray_meta = None
+                            try:
+                                from services.data_ingestion.xray_feed import get_xray
+                                xray_meta = get_xray(clean_sym)
+                                if xray_meta:
+                                    xray_ratio = xray_meta["ratio"]
+                                    def _fvol2(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
+                                    buy_vol_str = _fvol2(xray_meta["buy"])
+                                    sell_vol_str = _fvol2(xray_meta["sell"])
+                            except Exception as e:
+                                logger.error(f"[X-Ray Hata] {clean_sym} okunamadı: {e}")
 
                             # 🛡️ SEYRELTİLMİŞ MUAZZAM FIRSAT KRİTERLERİ (Anti-Spam & Likidite Kalkanı)
                             # Kullanıcı Direktifi: 'telegram bot çok fazla msj var... seyrelt, muazzam fırsatlar paylaşılmalı yükselecek olan'
@@ -837,7 +786,10 @@ class TradingViewLiveClient:
                                 "stoch_k": stoch_k,
                                 "adx": adx,
                                 "volume_ratio": vol_ratio,
-                                "xray_ratio": getattr(self, '_xray_ratios', {}).get(clean_sym, None),
+                                "xray_ratio": xray_ratio,
+                                "xray_age_s": (xray_meta or {}).get("age_s"),
+                                "xray_window_min": (xray_meta or {}).get("window_min"),
+                                "xray_source": (xray_meta or {}).get("source"),
                                 "atr_pct": round((atr / price) * 100.0, 2) if price > 0 else 1.5,
                                 "cmf": cmf,
                                 "rs_score": round(chg - benchmark_change, 2),

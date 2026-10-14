@@ -40,6 +40,7 @@ def fresh():
         a.calls.append((symbol, kw)); return object()
     a.open_shadow_fn = shadow
     a.regime_fn = lambda: {"regime": "TRENDING_BULL", "stance": "ATTACK"}
+    a.market_open_fn = lambda sym, grp: True
     return a, d
 
 
@@ -93,6 +94,37 @@ def test_closed_and_stale_excluded():
     assert "C0USDT" not in syms
     # bayat kontrolü gerçek saate bağlı: ts çok eski -> dışlanır
     assert "C1USDT" not in syms
+
+
+def test_indices_and_group_session_excluded():
+    a, _ = fresh()
+    u = universe()
+    u["VIX"] = mk("VIX", "NASDAQ", 16.8, confidence=99)
+    u["XU100"] = mk("XU100", "BIST", 12000, confidence=99)
+    r = a.rank_assets(u)
+    assert all(x["symbol"] not in ("VIX", "XU100") for g in r.values() for x in g)
+    seen = []
+    a.market_open_fn = lambda sym, grp: (seen.append((sym, grp)) or grp != "BIST")   # BIST kapalı
+    r = a.rank_assets(u)
+    assert r["BIST"] == [] and r["CRYPTO"] and r["NASDAQ"]
+    assert ("B0.IS", "BIST") in seen, "seans kontrolü tick'in grubuyla yapılmalı"
+
+
+def test_bist_code_without_suffix_asks_validator_with_is():
+    a, _ = fresh()
+    a.market_open_fn = None
+    mod = types.ModuleType("services.risk_engine.market_hours")
+    asked = []
+    mod.market_hours_validator = types.SimpleNamespace(is_market_open=lambda q: (asked.append(q) or (False, "", {})))
+    sys.modules["services.risk_engine.market_hours"], old = mod, sys.modules.get("services.risk_engine.market_hours")
+    try:
+        assert a._is_open("TTKOM", "BIST") is False and asked == ["TTKOM.IS"]
+        assert a._is_open("AAPL", "NASDAQ") is False and asked[-1] == "AAPL"
+    finally:
+        if old is not None:
+            sys.modules["services.risk_engine.market_hours"] = old
+        else:
+            del sys.modules["services.risk_engine.market_hours"]
 
 
 def test_levels_dynamic_and_rr():
@@ -243,6 +275,7 @@ def test_tournament_engine_quota_and_no_double_evolution():
     from services.engine import darwin_tournament_engine as T
     d = tempfile.mkdtemp(); cwd = os.getcwd(); os.chdir(d)
     try:
+        R.darwin_arena_rotation.market_open_fn = lambda sym, grp: True
         eng = T.DarwinTournamentEngine()
         assert eng.mutation_enabled is False
         snap = eng.take_hourly_snapshot(universe())

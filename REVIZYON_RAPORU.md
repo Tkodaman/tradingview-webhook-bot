@@ -138,3 +138,97 @@ Gerçek piyasa verisine erişim yok; bu yüzden gerçek strateji kârı iddia ed
 5. `LiveTradeManager.market_ticks` `__init__`’te tanımsızdı (ilk fetch öncesi AttributeError) → tanımlandı.
 
 **Doğrulanamayanlar (dürüst not):** X/sosyal/haber/ML sinyalleri için ağ erişimi yok; entegrasyon `register_signal_provider()` ve `data/external_signals.json` kancalarıyla hazır, ancak canlı veri akışını bir toplayıcı iş doldurmalı. “SS” yapısal JSON (+opsiyonel PNG) olarak üretilir; gerçek ekran görüntüsü alınmaz. Dinamik tick alanları (`volume_ratio` vb.) bu kod tabanında üretilen dosyada görünmüyor (sıralama modülü yoksa varsayılanlara düşer).
+
+---
+
+## 4. TUR — Makro Olay Radarı + Haber Nabzı (ücretsiz kaynaklar)
+
+**Yeni:** `services/engine/macro_event_radar.py`, `services/engine/news_pulse.py`, `tests/test_macro_radar.py` (21 test).
+
+**Düzeltilen hatalar**
+1. `macro_fundamental_engine.is_blackout_window_active`: FED penceresi (18:45-19:10 UTC) **her hafta içi** kilitliyordu → artık yalnızca takvimdeki FOMC karar olayında. TÜFE/NFP sabit karartması kullanıcı kararıyla kapalı kalır; onlar kademeli savunma ile yönetilir. `fetch_macro_calendar` (boş `pass`) → ücretsiz takvim.
+2. `social_sentiment_tracker.check_for_flash_override` hep `"NONE"` dönüyordu → haber nabzına bağlandı.
+3. `news_macro_feed`: `inflation` her zaman negatifti (beklentinin altındaki enflasyon da) → yön-bağlamlı sınıflama ("above/below expectations" + olay türü). `macro_risk_score` radar seviyesini içerir.
+4. Makro risk yalnızca tepkiseldi (3 varlık -%2) → radar: olay öncesi hazırlık + sürpriz + öncü gösterge.
+
+**Savunma merdiveni** — L0 normal · L1 giriş x0.7 · L2 yeni gerçek girişler durur (`is_macro_standby`) · L3 L2 + x0.3. Açık pozisyonların SL'ine dokunulmaz.
+Kaynaklar: Fed/BLS/CoinDesk/Cointelegraph/Investing/Yahoo/Reddit RSS, Bluesky, Telegram herkese açık kanallar, (isteğe bağlı) kendi RSS köprün ile X; öncü: DXY, ABD10Y, NQ/ES (Yahoo), BTC fonlama (Binance herkese açık).
+Telemetri: `GET /api/engine/macro-radar/status`; elle: `POST /api/engine/macro-radar/actual`, `/event`. Ayar: `data/news_sources.json` (örnek: `news_sources.example.json`).
+
+**Doğrulanamayanlar:** Canlı ağ erişimi yok; kaynakların güncel URL/yanıt biçimleri (özellikle Yahoo chart, Reddit RSS, Telegram önizleme) VPS'te ilk çalıştırmada `source_health` ile doğrulanmalıdır. Testler sahte HTTP ile yapıldı. Takvimdeki "gerçekleşen" değer ücretsiz kaynakta yok: başlıktan ayrıştırma veya elle giriş.
+
+---
+## 5. TUR — Dinamik Hedef Liste (muazzam fırsat) Yarışı: Adalet / Kararsızlık / Çakışma Denetimi
+
+**Amaç (kullanıcı ilkesi):** yükselmemiş, yükselmeye en yakın aday öne geçsin; yüksekten / iğne öncesi alınmasın. Kod: `routers/market_router.py` (canlı matris + 6 dilimli oransal güven skoru + semantik durum makinesi).
+
+### Bulgular ve düzeltmeler
+| # | Bulgu (senaryo ile kanıtlandı) | Düzeltme |
+|---|---|---|
+| F1 | Bayat/eksik veri (`DATA_BLOCKED`) varlık durum makinesinde VCP (tier 4) çıkıp skoru 0 iken podyumda 2.-3. sıraya geçiyordu (eski kodla test edildi) | `gate_tier`: veri kapısı kapalıysa tier = -1 (en sonda) |
+| F2 | Skor 5-95'e kırpılıyor; üstte eşitlik, lider histerezis/sıra şansına kalıyordu | Kırpılmamış `rank_key` ile sıralama |
+| F3 | Eksik RSI 50 varsayılıp İDEAL bölgenin tam puanını (20) alıyordu | Eksik RSI nötr (0.40) |
+| F4 | Yay-gerilmiş dip adayı RSI 40-46'da 0.40 alıyordu ("henüz yükselmemiş" en saf aday cezalı) | Spring kurulumunda 0.80 tabanı |
+| F5 | İlk 4 dolmayınca tier<2 (geç kalınmış/izlemede) varlıklar podyuma giriyor, Darwin podyum izleyicisi onları "seçim" sayıyordu | Yalnız `podium_eligible` adaylar izlenir |
+| F6 | Darwin bonusu FOMO tavanlarından SONRA ekleniyor (tavan delinirdi) ve sınırsızdı | Bonus [-8,+5] ile kırpılır ve tavan öncesi eklenir |
+| F7 | `is_coiled_spring` bayrağı hep False (tier==3 kontrolü, VCP=4); `is_late_fomo` hiç saklanmıyordu (gölge giriş filtresi boşta) | Bayraklar düzeltildi ve saklanıyor |
+| F8 | Toksik (meme/stable) filtre alt-string eşleşmesi: `BBBUSDT`(~BUSD), `REACTUSDT`(~ACT), NASDAQ `CAT` haksız eleniyordu | Taban varlık adı üzerinden, kısa anahtarlar birebir, yalnız kripto |
+| F9 | Arena/Turnuva router'ın `confidence_score/tier/runway_pct` alanlarını hiç görmüyordu (`confidence` arıyor, 50 sabit varsayıyordu) ve `change_pct` momentum terimiyle YÜKSELMİŞ varlığı ödüllendiriyordu → podyum ile arena seçimi ayrışıyordu | `rank_bridge`: router sıralaması tek kaynak; köprü varken arena yalnız `podium_eligible` seçer, momentum terimi kapalı, TP hedefi runway'den; köprü bayatsa (120 sn) eski yol |
+| F10 | Router gölge giriş bloğu: makro radar `block_new_entries`'i bilmiyordu; `continue` varlığın kalan alanlarını atlıyordu | Radar kontrolü + seans kontrolü `can_open` içine alındı |
+| F11 | `darwin_learned_weights.json` yalnız okunuyordu, hiçbir yerde yazılmıyordu (Darwin→canlı skor geri beslemesi hep 0) | Eklenti-1 (aşağıda) |
+
+Doğrulanıp **değiştirilmeyenler:** tier'ın sıralamada kapı olması (VCP > FÜZE > BİRİKİM; kullanıcı ilkesi gereği tasarım), 6 dilim ağırlıkları (20/25/20/10/15/10, toplam 100), asimetrik yumuşatma (matris 6 sn önbellekli: geçmiş istek sayısına değil zamana bağlı), histerezis (+2.5 yalnız tier 2). `services/ranking/top20_engine.py` (0.45 ceza) hiçbir yerden çağrılmıyor — ölü kod, canlı yarışı etkilemez.
+
+### +3 eklenti
+1. **Darwin → canlı skor geri beslemesi:** arena son 6 saatin kanıtlanmış sonuçlarından (≥3 örnek) sembol bazlı bonus (+2..+4) / ceza (-3..-6) yazar (`data/darwin_learned_weights.json`, süreli, 10 dk kısma).
+2. **Canlı adalet denetimi:** `GET /api/engine/rank-audit` — piyasa başına uygun/bloklu/geç kalınmış sayısı, 95 tavan eşitliği, tier dağılımı, router ilk-4 ile arena açık seçimi örtüşmesi.
+3. **Sıra oynaklığı (churn) ölçümü:** her yayında podyum-uygun ilk 4'ün değişim oranı (Jaccard) kaydedilir; denetim ucunda ortalama görünür (kararsızlığın sayısal kanıtı).
+
+### Testler
+`tests/test_fair_rank.py` (48 kontrol), `tests/test_router_live_matrix.py` (11 kontrol; gerçek `get_live_buy_sell_wait_matrix` uçtan uca, bağımlılıklar stub). Önceki paketler: core/order/arena(16)/radar(21) hepsi geçti.
+
+**Doğrulanamayanlar:** canlı VPS verisiyle çalıştırılmadı; alan adları (`rank_index`, `podium_eligible`) ön yüzde kullanılmıyor (yalnız eklendi, arayüz değişmedi). Entegrasyon testi router'ın dış bağımlılıklarını (broker, deneyim hafızası, saat doğrulayıcı) stub'lar; gerçek bağımlılıklarla ilk çalıştırmada `/api/engine/rank-audit` kontrol edilmeli.
+
+---
+## 6. TUR — Kutucuk Verisi, Ön Yüz ve Geri Test (adil yarış, SAHTE VERİ YOK)
+
+**Kural (admin):** asla fake/sahte veri olmayacak. Kutucukta gösterilen her sayı gerçek veriden gelir; yoksa `-` / `—` yazılır.
+
+### Ön yüz bulguları (`templates/dashboard.html`) ve düzeltmeler
+| # | Bulgu | Düzeltme |
+|---|---|---|
+| U1 | Madalya (🥇🥈🥉) sıraya göre veriliyordu; geç kalınmış/bloklu varlık da altın alabiliyordu | Madalya yalnız `podium_eligible` adaya; diğerleri gri `#N` |
+| U2 | Ön yüz kendi XR kurallarıyla backend'in tekil kararını eziyordu (farklı eşikler; "FOMO TUZAĞI"/"GERÇEK BALİNA" metni rozetle çelişiyordu) | Backend rozeti+tier varsa ön yüz anlamı değiştirmez |
+| U3 | "Ramak kala/füze" kuralı RSI 50-75 ve %0-5 değişimi seçiyordu: backend'in "geç kalındı" dediklerini füze ilan ediyor, VCP'yi dışlıyordu | Backend podyum kapısına (tier≥3, uygun, güven≥60) bağlandı; eski biçimde eski kural (geri uyum) |
+| U4 | **SAHTE VERİ:** hisselerde XR, CMF×Hacim'den uydurulup gerçek taker verisi gibi gösteriliyordu | Tamamen kaldırıldı: gerçek veri yoksa XR gösterilmez ve karar kurallarına girmez |
+| U5 | `-1.0` "yükleniyor/ban" sentinel'i satıcı baskısı sanılıp "ÖLÜMCÜL TUZAK" üretiyordu (ön yüzde ve backend `is_deadly_trap`'te) | Ön yüz + backend `sanitize_xray`: ≤0 → eksik veri |
+| U6 | **SAHTE VERİ:** eksik alanlar varsayılanla kutuya sızıyordu (RSI 50, ADX 25, ATR 1.5, high/low ±1.5%) ve ATR varsayılanından hedef fiyat uydurulabiliyordu | Backend eksik alanı `None` gönderir; kutu `-`; veri kapısı kapalı veya gerçek ATR/runway yoksa hedef `—` |
+| U7 | Anlamsal fazlar (VCP, BİRİKİM, GÖRECELİ GÜÇ, GEÇ KALINDI, TUZAK) için rozet yoktu; 1 numaralı aday etiketsizdi | Rozet haritası eklendi |
+| U8 | API hata verirse kutular sessizce eski veriyle "canlı" görünüyordu | Canlılık rozeti: >30 sn veya 2 ardışık hata → "BAYAT VERİ", kutular solar; toparlanınca otomatik döner |
+| U9 | İpucu (tooltip) 95'te kırpılmış skoru gösteriyordu | Kırpılmamış sıralama puanı, rütbe ve veri yaşı eklendi |
+| B1 | Tam eşitlikte sıra girdi/dict sırasına bağlıydı (geri testte 150'de 4 anlık görüntüde sıra, girdi karıştırılınca değişti) | Sembole göre deterministik ön sıra + eşitlikte runway |
+
+### Testler
+- `tests/test_frontend_dashboard.py` — **gerçek Chromium (Playwright)** ile şablonu yükler, API'yi sahte yanıtlarla besler: 33 kontrol (sıra, madalya, rozet, XR, hedef, sentinel, füze kuralı, bayat veri, yarış sırası değişimi, JS hatası yok).
+- `tests/test_router_live_matrix.py` — gerçek `get_live_buy_sell_wait_matrix` uçtan uca + **geri test**: 150 rastgele anlık görüntü × 40 varlık (yarısı "yükselmeye yakın" kurulum, %12 eksik alan, %6 bayat): uygunlar hep başta, veri-bloklu asla tier≥0 değil, podyumda yükselmiş/şişkin yok, girdi sırasından bağımsız sonuç. Özet: 102 anlık görüntüde podyum ort. değişim %+0.49 / RSI 47.0 (rütbe kapısız saf skor sıralamasında %+0.69 / RSI 49.1).
+- Önceki paketler (core, order, arena 16, radar 21, fair_rank 48) geçti.
+
+**Doğrulanamayanlar:** tarayıcı testi şablonu sahte API ile çalıştırır (gerçek VPS verisi/Chart.js CDN yok); canlıda ilk dakikalarda `/api/engine/rank-audit` ve kutuların canlılık rozeti gözle kontrol edilmeli. Podyum, uygun aday yoksa bilerek boş/kısa kalır (rastgele evrende yalnız ~%12 anlık görüntüde 4 uygun aday çıktı: kapı sıkı, zayıf varlıkla doldurulmaz).
+
+---
+## 7. TUR — X-Ray (XR) verisi: yalnız GERÇEK taker verisi
+
+**Kaynak (kripto):** Binance kline akışındaki taker-buy / toplam quote hacmi → `wss_xray_daemon.py` → `wss_xray_cache.json` → `services/data_ingestion/xray_feed.py` → canlı matris → kutucuk. Oran = son ~45 dk (3×15 dk kline) taker alış / taker satış.
+
+| # | Bulgu | Düzeltme |
+|---|---|---|
+| X1 | Daemon `sorted(...)[:100]` ile ALFABETİK ilk 100'ü dinliyordu: 'N'den sonraki varlıklar (SOL, SUI, XRP…) hiç X-Ray almıyordu | Evren sırası korunur, sınır 200 |
+| X2 | Veri yokken istemci **sahte nötr 1.0** yazıp "XR: 1.00 🟢" gösteriyordu; bayat önbellek süresiz sunuluyordu | Sahte 1.0 kaldırıldı; veri yoksa/120 sn'den eskiyse `None` (kutuda XR yok) |
+| X3 | XR yalnız hacim oranı ≥1.25 iken okunuyordu: sessiz birikim (VCP) adaylarında hiç görünmüyordu | Her sembol için okunur |
+| X4 | Cache dosyası her sembol için yeniden okunuyordu; yazım atomik değildi | 3 sn bellek önbelleği + atomik yazım |
+| X5 | Toplam hacim 0 iken veya satış 0 iken uydurma 9.99 | Hacimsiz yazılmaz; tek taraflı alım üst sınırlı ve `capped` işaretli |
+| X6 | Veri yaşı/penceresi kullanıcıya gösterilmiyordu | Kutu ipucu: "Gerçek Binance taker • son N dk • N sn önce" |
+
+**Hisse (NASDAQ/BIST):** gerçek taker verisi YOK (halka açık işlem akışı alıcı/satıcı yönünü taşımaz) → XR gösterilmez. Gerçek seçenekler: NASDAQ için Alpaca trades+quotes akışı ile Lee-Ready (quote-rule) sınıflaması = *tahmini* taker oranı (ücretsiz IEX akışı yalnız IEX hacmini kapsar; tam kapsama SIP aboneliği ister); BIST için ücretsiz tick+yön verisi yok (Matriks/Foreks/aracı kurum API'si ücretli). Hangisi seçilirse "XR" değil "tahmini" etiketiyle gösterilmeli.
+
+**Doğrulanamayan:** `wss_xray_daemon.py`'nin VPS'te ayrı bir süreç olarak (PM2) çalıştığı koddan görünmüyor (main.py başlatmıyor). Çalışmıyorsa XR artık hiç görünmez (eskiden sahte 1.0 görünürdü). Test: `tests/test_xray_feed.py` (18 kontrol).

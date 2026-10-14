@@ -680,6 +680,14 @@ class LiveTradeManager:
             macro_eval = advanced_analytics_engine.check_macro_correction_risk(self.market_prices)
             self.is_macro_standby = macro_eval.get("is_standby_required", False)
             self.macro_standby_reason = macro_eval.get("message", "")
+            try:                                            # Makro radar L2+: yeni GERÇEK girişler durur (haber/sürpriz/öncü gösterge)
+                from services.engine.macro_event_radar import macro_event_radar
+                _d = macro_event_radar.get_defense()
+                if _d["block_new_entries"]:
+                    self.is_macro_standby = True
+                    self.macro_standby_reason = f"MAKRO RADAR L{_d['level']}: {'; '.join(_d['reasons'][:2])}"
+            except Exception as _re:
+                logger.debug(f"[MACRO RADAR] standby kontrolü atlandı: {_re}")
 
         # 1. SHADOW POSITIONS EVALUATION (O(K) Hızlı Tek Geçiş - Sıfır Darboğaz)
         if fetch_new and self.shadow_positions:
@@ -1729,9 +1737,10 @@ class LiveTradeManager:
                     try:
                         from services.broker.factory import get_broker
                         b_broker = get_broker("BINANCE")
-                        if b_broker and getattr(b_broker, "client", None):
-                            tk = b_broker.client.get_symbol_ticker(pos.symbol)
-                            p_val = float(tk.get("price", 0.0)) if isinstance(tk, dict) else 0.0
+                        if b_broker and hasattr(b_broker, "get_realtime_prices"):
+                            rt_dict = b_broker.get_realtime_prices([pos.symbol])
+                            p_info = rt_dict.get(pos.symbol) or rt_dict.get(pos.symbol.upper())
+                            p_val = float(p_info.get("price", 0.0)) if isinstance(p_info, dict) else float(p_info or 0.0)
                             if p_val > 0:
                                 self.market_prices[pos.symbol] = {
                                     "price": p_val,

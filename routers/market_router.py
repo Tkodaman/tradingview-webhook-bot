@@ -115,22 +115,14 @@ def _hysteresis_sort(items, market_name: str):
     """
     prev_ranks = _last_rankings.get(market_name, {})
     
-    def sort_key(item):
-        tier = int(item.get("tier", 1))
-        score = float(item.get("confidence_score", 0.0) or 0.0)
-        sym = item.get("symbol", "")
-        prev_rank = prev_ranks.get(sym, 999)
-        pk_dd = float(item.get("peak_drawdown_pct", 0.0) or 0.0)
-        
-        # Histerezis Çapası: Üst sıralardaki (Podyum & Lig) varlıklar tek anlık tick'te sarsılmasın
-        # [KONSEY DÜZELTMESİ Ajan-6]: Tier=3 zaten +18-+16 state bonus alıyor;
-        # hysteresis bonus Tier=3 için kaldırıldı, yalnızca Tier=2 (BIRIKIM/GORECELI_GUC) uygulanalı
-        effective_score = score
-        if tier == 2 and prev_rank <= 4 and pk_dd <= 2.0:
-            effective_score += 2.5  # +2.5 histerezis koruma kalkanı — sadece Tier-2 için
-            
-        return (tier, effective_score)
+    from services.engine.fair_rank import sort_key as _fair_sort_key
 
+    def sort_key(item):
+        # [ADİL YARIŞ R5] (tier, KIRPILMAMIŞ rank_key + histerezis): 95 tavanında eşitlik olmaz.
+        return _fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999))
+
+    # [R6] Tam eşitlikte sonuç girdi sırasına (dict sırası) bağlı olmasın: sembole göre deterministik ön sıra.
+    items = sorted(items, key=lambda _i: str(_i.get("symbol", "")))
     sorted_items = sorted(items, key=sort_key, reverse=True)
     _last_rankings[market_name] = {it["symbol"]: idx + 1 for idx, it in enumerate(sorted_items)}
     return sorted_items
@@ -184,19 +176,19 @@ async def get_live_buy_sell_wait_matrix():
     
     for sym, data in live_data.items():
         # === TOXIC ASSET & MEME COIN & STABLECOIN GUARD ===
-        toxic_keywords = [
-            "PAXG", "USDTUSD", "USDC", "TUSD", "BUSD", "DAI", "FDUSD", "XAUT", "EURUSD", "GBPUSD",
-            "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "MEME", "BOME", "PEOPLE", "TURBO", 
-            "NEIRO", "BABYDOGE", "POPCAT", "BRETT", "MEW", "TRUMP", "MUBARAK", "1000SATS", "1000RATS", 
-            "MYRO", "ACT", "PNUT", "GOAT", "PONKE", "GIGA", "SPX", "CAT", "DOGS",
-            "RLUSD", "PYUSD", "USDE", "USD0", "USDD", "GUSD", "LUSD", "USDX", "FRAX", "EURA", "EURR", "UUSDT", "XUSD"
-        ]
-        if any(toxic in sym.upper() for toxic in toxic_keywords):
+        # [ADİL YARIŞ R5] Alt-string eşleşmesi meşru varlıkları eliyordu (BBBUSDT~BUSD, CAT hissesi~CAT);
+        # taban varlık adı üzerinden, yalnız kripto için ve kısa anahtarlarda birebir eşleşme.
+        from services.engine.fair_rank import is_toxic_crypto_symbol as _is_toxic
+        if _is_toxic(sym, str(data.get("market") or "")):
             continue
             
         base_price = float(data.get("price", 0.0))
         if base_price <= 0:
             continue
+        # [R6] -1.0 "yükleniyor/ban" sentinel'i satış baskısı sanılmasın (ölümcül tuzak yanlış alarmı)
+        from services.engine.fair_rank import sanitize_xray as _sx
+        data = dict(data)
+        data["xray_ratio"] = _sx(data.get("xray_ratio"))
         quality_fields = ("rsi", "macd", "volume_ratio", "atr_pct", "adx", "cmf")
         missing_fields = list(data.get("missing_fields") or [])
         available_quality_fields = [field for field in quality_fields if field not in missing_fields and data.get(field) is not None]
@@ -666,8 +658,8 @@ async def get_live_buy_sell_wait_matrix():
             else:
                 reason = "⚠️ Uyumsuz İndikatör (Teyit Bekleniyor)"
             
-        high = round(float(data.get("high", price * 1.015)), 4 if price < 1.0 else 2)
-        low = round(float(data.get("low", price * 0.985)), 4 if price < 1.0 else 2)
+        high = round(float(data["high"]), 4 if price < 1.0 else 2) if data.get("high") else None
+        low = round(float(data["low"]), 4 if price < 1.0 else 2) if data.get("low") else None
             
         matrix_results.append({
             "symbol": sym,
@@ -685,12 +677,16 @@ async def get_live_buy_sell_wait_matrix():
             "is_green_candle": (price >= candle_open) if candle_open > 0 else (chg >= 0),
             "peak_drawdown_pct": ((candle_high - price) / candle_high * 100.0) if candle_high > 0 else 0.0,
             "bb_width": float(data.get("bb_width") or 0.0),
-            "rsi": rsi,
-            "volume_ratio": vol_ratio,
+            # [R6] SAHTE VERİ YOK: eksik alan varsayılanla (RSI 50, ADX 25, ATR 1.5...) kutucuğa SIZMAZ -> None ('-'/'—')
+            "rsi": rsi if data.get("rsi") is not None else None,
+            "volume_ratio": vol_ratio if data.get("volume_ratio") is not None else None,
             "xray_ratio": data.get("xray_ratio"),
-            "adx": adx_value,
-            "cmf": cmf_value,                    # ← YENİ: Kurumsal para akışı
-            "atr_pct": atr_pct_value,             # ← YENİ: Dinamik TP için ATR
+            "xray_age_s": data.get("xray_age_s"),
+            "xray_window_min": data.get("xray_window_min"),
+            "xray_source": data.get("xray_source"),
+            "adx": adx_value if data.get("adx") is not None else None,
+            "cmf": cmf_value if data.get("cmf") is not None else None,                    # ← Kurumsal para akışı
+            "atr_pct": atr_pct_value if data.get("atr_pct") is not None else None,             # ← Dinamik TP için ATR
             "stoch_k": stoch_k_value,             # ← YENİ: Stochastic K
             "supertrend_bullish": supertrend_bullish_value,  # ← YENİ: Trend onayı
             "indicator_coverage": indicator_coverage,
@@ -758,12 +754,11 @@ async def get_live_buy_sell_wait_matrix():
         # İdeal Erken Kalkış Bölgesi (RSI 46-58): Varlık dipte tabanını yapmış, yönünü yukarı çevirmiş,
         # önünde %5-%10 temiz yükseliş alanı (runway) olan gerçek patlamaya hazır adaydır.
         # RSI 65 üstü ise çoktan primlenmiş, tepeden maliyetlenme ve kâr satışı riski taşıyan varlıktır.
-        if   rsi < 35:    rsi_raw = 0.05  # Aşırı zayıf / kanama
-        elif rsi < 46:    rsi_raw = 0.40  # Dipten toparlanma evresi
-        elif rsi <= 58:   rsi_raw = 1.00  # 🎯 İDEAL ÖN-KIRILIM PİSTİ (Yay Gerildi, Önü Açık!)
-        elif rsi <= 64:   rsi_raw = 0.70  # Trend başladı (Kabul edilebilir)
-        elif rsi <= 70:   rsi_raw = 0.25  # Zaten primlendi / Kâr realizasyonu riski yüksek
-        else:             rsi_raw = 0.00  # Aşırı şişkin / FOMO tuzağı (Trene sondan binme)
+        # [ADİL YARIŞ R5] Eksik RSI artık 50 varsayılıp İDEAL bölge puanı almaz (nötr 0.40);
+        # yay-gerilmiş dip adayı (RSI 40-46) 0.40 yerine 0.80 tabanı alır (aşağıda spring tespitinden sonra).
+        _has_rsi = bool(m.get("rsi"))
+        from services.engine import fair_rank as _fr
+        rsi_raw = _fr.rsi_raw_value(rsi, _has_rsi)
         slice_rsi = rsi_raw * 20.0
 
         # Sıkışma / Yay Gerilme Ön-Tespiti (Henüz yükselmemiş dip cevherlerini koru)
@@ -774,6 +769,10 @@ async def get_live_buy_sell_wait_matrix():
             and (40.0 <= rsi <= 64.0)
             and is_green_candle
         )
+
+        if rsi_raw != _fr.spring_floor(rsi_raw, rsi, is_spring_setup, _has_rsi):
+            rsi_raw = _fr.spring_floor(rsi_raw, rsi, is_spring_setup, _has_rsi)
+            slice_rsi = rsi_raw * 20.0
 
         # CMF Sürekli & Adil Normalizasyon (-0.25 ile +0.25 bandını 0.0 -> 1.0 arasına yumuşak haritalar)
         cmf_clamped = max(-0.25, min(0.25, cmf))
@@ -1130,6 +1129,12 @@ async def get_live_buy_sell_wait_matrix():
             state_bonus = 0.0
             decision = "WAIT"
 
+        # [ADİL YARIŞ R5-F1] Veri kapısı kapalı varlık, semantik rütbesi ne olursa olsun podyumda yer alamaz.
+        _tier_before_gate = tier
+        tier = _fr.gate_tier(tier, m.get("decision_gate", "ALLOW_ENTRY"))
+        if tier != _tier_before_gate:
+            decision = "WAIT"
+
         # ── SKOR VE HİSTEREZİS DÜZELTME (ANALİZ FELCİ VE UÇURUM CEZALARI KALDIRILDI) ──
         raw_score = base_raw_score + state_bonus
 
@@ -1166,32 +1171,31 @@ async def get_live_buy_sell_wait_matrix():
             if all(s >= 55.0 for s in prev_scores_for_bonus[-2:]):
                 smoothed_score += 3.0  # 🏆 Tutarlı Momentum Bonusu
 
-        # Zirveden Satış / İğne Düzeltmesi (Yumuşak %15)
-        if peak_drawdown_pct > 3.0:
-            smoothed_score *= 0.85
-
-        # Aşırı Prim / FOMO Koruması (RSR Kalkanı: Tepeden alımı engelle)
-        if chg_pct > 15.0:
-            smoothed_score = min(smoothed_score, 35.0)
-        elif chg_pct > 8.0:
-            smoothed_score = min(smoothed_score, 50.0)
-
-        # Sahte Kırılım riski varsa hafif törpü
-        if risk_block_reason and ("Sahte" in risk_block_reason or "Fake" in risk_block_reason):
-            smoothed_score *= 0.85
-
+        # [ADİL YARIŞ R5-F6] Darwin bonusu FOMO tavanlarından ÖNCE eklenir (tavan delinmez).
         # ── [DARWINİSTİK ÖĞRENME KAPALI DEVRE MUTASYONU] ──────────────────────
         # Her 2 saatte bir podyum adaylarının kâr/zarar performansına göre
         # 'data/darwin_learned_weights.json' dosyasından okunan aktif bonus/cezalar.
-        darwin_boost = _get_darwin_learned_boost(sym, market_name=market)
+        darwin_boost = _fr.clamp_darwin_boost(_get_darwin_learned_boost(sym, market_name=market))  # sınırlı [-8,+5]
         smoothed_score += darwin_boost
         if darwin_boost > 0:
             m["reason"] += f" | 🧬 DARWIN: 🏆+{darwin_boost:.1f}p"
         elif darwin_boost < 0:
             m["reason"] += f" | 🧬 DARWIN: ❌{darwin_boost:.1f}p"
 
+        # Zirveden Satış / İğne Düzeltmesi (Yumuşak %15)
+        if peak_drawdown_pct > 3.0:
+            smoothed_score *= 0.85
+
+        # Aşırı Prim / FOMO Koruması (RSR Kalkanı: Tepeden alımı engelle)
+        smoothed_score = _fr.apply_fomo_caps(smoothed_score, chg_pct)
+
+        # Sahte Kırılım riski varsa hafif törpü
+        if risk_block_reason and ("Sahte" in risk_block_reason or "Fake" in risk_block_reason):
+            smoothed_score *= 0.85
+
         ranking_score = round(max(5.0, min(95.0, smoothed_score)), 1)
         confidence_score = ranking_score
+        rank_key = smoothed_score      # [R5-F2] kırpılmamış: 95 tavanında eşit görünen adaylar ayrışır
 
         # [KONSEY v3 DÜZELTMESİ G4.8]: DEADLY_TRAP için sert skor tavanı
         # TUZAK tespitinde base_raw skoru yüksek olsa bile skor 30'u geçemez.
@@ -1199,11 +1203,13 @@ async def get_live_buy_sell_wait_matrix():
         if semantic_phase == "TRAP_DISTRIBUTION":
             ranking_score = min(ranking_score, 28.0)
             confidence_score = ranking_score
+            rank_key = min(rank_key, 28.0)
 
         # Sadece gerçek veri kesintisi durumunda skor bloke edilir
         if m.get("decision_gate") in ("DATA_BLOCKED", "BLOCKED"):
             ranking_score = 0.0
             confidence_score = 0.0
+            rank_key = 0.0
 
         # Nihai Otoriter Alanları Yaz (Tekil ve Sarsılmaz)
         m["badge"] = semantic_badge
@@ -1215,7 +1221,11 @@ async def get_live_buy_sell_wait_matrix():
         m["confidence_score"] = confidence_score
         m["is_green_candle"] = is_green_candle
         m["peak_drawdown_pct"] = peak_drawdown_pct
-        m["is_coiled_spring"] = bool(tier == 3 and semantic_phase == "COILED_SPRING")
+        m["rank_key"] = round(rank_key, 3)
+        # [R5] Ölü bayraklar düzeltildi: VCP rütbesi 4'tür (eskiden ==3 -> hep False); is_late_fomo hiç saklanmıyordu.
+        m["is_coiled_spring"] = bool(tier == 4 and semantic_phase == "COILED_SPRING")
+        m["is_late_fomo"] = bool(is_late_fomo and not is_coiled_spring)
+        m["podium_eligible"] = _fr.podium_eligible(m)
 
         # Dilim dağılımını sakla
         m["score_breakdown"] = {
@@ -1258,6 +1268,15 @@ async def get_live_buy_sell_wait_matrix():
                 )
 
                 # ASLA TEPEDEN / İĞNEDEN ALIM YOK: FOMO, Geç Kalınmışlık, Aşırı Tepeye Yakınlık veya Tuzak Filtresi
+                try:
+                    from services.engine.macro_event_radar import macro_event_radar as _mer
+                    _radar_block = bool(_mer.get_defense().get("block_new_entries"))   # haber şoku: yeni giriş yok
+                except Exception:
+                    _radar_block = False
+                try:
+                    _mh_open = bool(market_hours_validator.is_market_open(sym)[0])
+                except Exception:
+                    _mh_open = True
                 is_pure_candidate = (
                     tier >= 2 and
                     not m.get("is_late_fomo", False) and
@@ -1266,6 +1285,8 @@ async def get_live_buy_sell_wait_matrix():
                 )
                 
                 can_open = (
+                    not _radar_block and
+                    _mh_open and
                     not is_already_open and
                     total_open < 10 and
                     market_quota_available and
@@ -1275,17 +1296,14 @@ async def get_live_buy_sell_wait_matrix():
                 if can_open:
                     import uuid
                     from services.market_feed.live_stream import ActivePosition
-                    is_open, _, _ = market_hours_validator.is_market_open(sym)
-                    if not is_open:
-                        continue
-                    
+                    # [R5] eski `continue` bu varlığın kalan alanlarını (confidence_label vb.) atlıyordu; seans kontrolü can_open'a taşındı.
                     # Dinamik Güvenli SL & TP (Kripto için %1.8-%2.4 SL / %3.5-%5.5 TP; Hisse için %2.0-%2.8 SL / %4.5-%6.5 TP)
                     if market == "CRYPTO":
-                        calc_atr = max(1.2, min(2.4, m.get("atr_pct", 1.8)))
+                        calc_atr = max(1.2, min(2.4, m.get("atr_pct") or 1.8))
                         dyn_sl_pct = min(2.40, max(1.80, calc_atr * 1.1))
                         dyn_tp_pct = max(3.50, dyn_sl_pct * 1.60)
                     else:
-                        calc_atr = max(1.8, min(3.5, m.get("atr_pct", 2.2)))
+                        calc_atr = max(1.8, min(3.5, m.get("atr_pct") or 2.2))
                         dyn_sl_pct = min(2.80, max(2.00, calc_atr * 1.1))
                         dyn_tp_pct = max(4.50, dyn_sl_pct * 1.80)
 
@@ -1419,13 +1437,25 @@ async def get_live_buy_sell_wait_matrix():
         "NASDAQ": final_nasdaq[:22]
     }
     
+    # ── [R5] RANK KÖPRÜSÜ: router sıralaması -> Darwin Arena / Turnuva (tek kaynak) ──
+    try:
+        from services.engine import rank_bridge
+        for _lst in (final_crypto, final_bist, final_nasdaq):
+            for _i, _it in enumerate(_lst):
+                _it["rank_index"] = _i + 1
+        rank_bridge.publish(matrix_results)
+    except Exception as _e:
+        print("Rank köprüsü hatası:", _e)
+
     # ── DARWİNİAN PODYUM (İLK 4 YARIŞ ADAYI) BİRİKİM, ANALİZ VE EVRİM TAKİBİ ──
     # Kullanıcı Direktifi: "ilk 4 varlık kutucugunu biriktirerek dogrumu başarılı analiz etmişmiyim yarıştırmışmıyım darwinz yarıştırarak oluşan geçmiş bilgilerde esneterek yapılandırmalıyız"
     try:
         from services.engine.darwin_podium_tracker import darwin_podium_tracker
-        darwin_podium_tracker.record_podium_snapshot("CRYPTO", final_crypto[:4], live_data)
-        darwin_podium_tracker.record_podium_snapshot("BIST", final_bist[:4], live_data)
-        darwin_podium_tracker.record_podium_snapshot("NASDAQ", final_nasdaq[:4], live_data)
+        from services.engine import fair_rank as _fr2
+        # [R5-F5] Yalnızca podyum-uygun (tier>=2, kapı açık, geç kalınmamış) adaylar 'seçim' sayılır.
+        darwin_podium_tracker.record_podium_snapshot("CRYPTO", _fr2.podium(final_crypto, 4), live_data)
+        darwin_podium_tracker.record_podium_snapshot("BIST", _fr2.podium(final_bist, 4), live_data)
+        darwin_podium_tracker.record_podium_snapshot("NASDAQ", _fr2.podium(final_nasdaq, 4), live_data)
     except Exception:
         pass
 
@@ -1468,9 +1498,10 @@ async def get_live_buy_sell_wait_matrix():
         if now_ts - _macro_voice_state.get(m_name, {}).get("last_spoken", 0) < 1800:
             continue
             
-        high_vol_dumps = [a for a in assets[:20] if a.get("rsi", 50) < 35 and a.get("volume_ratio", 1) > 1.2]
-        high_vol_pumps = [a for a in assets[:20] if a.get("rsi", 50) > 65 and a.get("volume_ratio", 1) > 1.2]
-        low_vol_stagnant = [a for a in assets[:20] if a.get("volume_ratio", 1) < 0.75]
+        # [R6] eksik (None) alan varsayılanla doldurulmaz: o varlık ilgili istatistiğe katılmaz
+        high_vol_dumps = [a for a in assets[:20] if a.get("rsi") is not None and a.get("volume_ratio") is not None and a["rsi"] < 35 and a["volume_ratio"] > 1.2]
+        high_vol_pumps = [a for a in assets[:20] if a.get("rsi") is not None and a.get("volume_ratio") is not None and a["rsi"] > 65 and a["volume_ratio"] > 1.2]
+        low_vol_stagnant = [a for a in assets[:20] if a.get("volume_ratio") is not None and a["volume_ratio"] < 0.75]
         
         active_pos_count = len([p for p in live_trade_manager.positions.values() if p.status == "OPEN"])
         

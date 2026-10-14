@@ -265,6 +265,18 @@ def get_market_regime():
 # ---------------------------------------------------------------------------
 # DARWIN ARENA ROTASYONU (2s Canlı Podyum + 30dk ekstra dalga) — telemetri
 # ---------------------------------------------------------------------------
+@router.get("/engine/rank-audit")
+def rank_audit():
+    """Canlı adalet denetimi: podyum-uygun/bloklu/geç kalınmış sayıları, 95 tavan eşitliği, ilk-4 oynaklığı (churn),
+    router podyumu ile arena açık seçimlerinin örtüşmesi."""
+    from services.engine import rank_bridge
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    snap = rank_bridge.snapshot()
+    open_syms = {p["symbol"] for p in arena.open_picks}
+    snap["arena_open_overlap"] = {m: sorted(set(v) & open_syms) for m, v in snap.get("top4", {}).items()}
+    return snap
+
+
 @router.get("/engine/darwin-arena/status")
 def darwin_arena_status():
     """Doğruluk karnesi: grup / sıra kutusu / dalga türü / alfa; açık seçimler; aktif genler."""
@@ -292,3 +304,41 @@ def darwin_arena_force_cycle(kind: str = "EXTRA"):
     res = arena.run_cycle(dict(getattr(live_trade_manager, "market_ticks", {}) or {}), kind)
     return {"cycle_id": res["cycle_id"], "kind": kind, "count": len(res["picks"]),
             "symbols": [p["symbol"] for p in res["picks"]]}
+
+
+# ---------------------------------------------------------------------------
+# MAKRO OLAY RADARI + HABER NABZI — telemetri ve elle giriş
+# ---------------------------------------------------------------------------
+class MacroActualRequest(BaseModel):
+    event_id: str
+    actual: float
+
+
+class MacroEventRequest(BaseModel):
+    title: str
+    ts_utc: float = Field(..., description="Olay zamanı (unix, UTC)")
+    importance: int = Field(3, ge=1, le=3)
+    forecast: float | None = None
+    previous: float | None = None
+
+
+@router.get("/engine/macro-radar/status")
+def macro_radar_status():
+    """Savunma seviyesi, yaklaşan olaylar, son haber/sosyal akış, öncü göstergeler, kaynak sağlığı."""
+    from services.engine.news_pulse import news_pulse
+    return news_pulse.status()
+
+
+@router.post("/engine/macro-radar/actual")
+def macro_radar_actual(req: MacroActualRequest):
+    """Gerçekleşen değeri elle gir (ör. TÜFE açıklandı): sürpriz skoru ve savunma seviyesi anında hesaplanır."""
+    from services.engine.macro_event_radar import macro_event_radar
+    ev = macro_event_radar.set_actual(req.event_id, req.actual)
+    return {"ok": ev is not None, "event": ev, "defense": macro_event_radar.get_defense()}
+
+
+@router.post("/engine/macro-radar/event")
+def macro_radar_event(req: MacroEventRequest):
+    """Takvime elle olay ekle (ücretsiz takvim kaynağı çalışmazsa)."""
+    from services.engine.macro_event_radar import macro_event_radar
+    return macro_event_radar.add_event(req.title, req.ts_utc, req.importance, req.forecast, req.previous)

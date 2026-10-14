@@ -1,0 +1,10 @@
+{
+  "_not": "Bu dosyayı data/news_sources.json olarak kaydet. Handle/kanal adlarını SEN doldur; boş liste = yalnızca varsayılan haber/RSS kaynakları.",
+  "bluesky": [],
+  "bluesky_weight": 0.8,
+  "telegram": [],
+  "telegram_weight": 0.6,
+  "x_rss_template": "",
+  "x_handles": [],
+  "extra_rss": []
+}

@@ -666,6 +666,14 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     base_qty = float(signal.quantity) if signal.quantity else 1.0
     risk_scale = float(risk_assessment["adjusted_quantity"]) / base_qty if base_qty > 0 else 1.0
     risk_scale = max(0.1, min(risk_scale, 1.25))
+    try:                                                   # Makro radar: olay öncesi/sürpriz/flaş döneminde yeni giriş küçülür
+        from services.engine.macro_event_radar import macro_event_radar
+        _def = macro_event_radar.get_defense()
+        if _def["level"] >= 1:
+            risk_scale = max(0.05, risk_scale * _def["size_mult"])
+            logger.warning(f"🛡️ [MACRO RADAR] L{_def['level']} giriş büyüklüğü x{_def['size_mult']}: {'; '.join(_def['reasons'][:2])}")
+    except Exception as _me:
+        logger.debug(f"[MACRO RADAR] sizing atlandı: {_me}")
 
     confidence_score = 0.5
     if "skills_audit" in decision and "overall_skill_score" in decision["skills_audit"]:

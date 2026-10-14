@@ -7,38 +7,24 @@ class MacroFundamentalEngine:
         self.company_fundamentals = {}
         
     def fetch_macro_calendar(self):
-        """
-        Investing.com mantığıyla ekonomik takvimi (TÜFE, FED kararları, Tarım Dışı İstihdam) tarar.
-        Kritik veri saatlerinde piyasa volatilitesine karşı kalkanı hazırlar.
-        """
-        # Gelecekte gerçek API bağlandığında burası dolacak.
-        pass
+        """Ücretsiz haftalık takvimi çeker (MacroEventRadar). Hata olursa mevcut takvim korunur."""
+        try:
+            from services.engine.macro_event_radar import macro_event_radar
+            return macro_event_radar.refresh_calendar()
+        except Exception:
+            return 0
 
     def is_blackout_window_active(self) -> tuple[bool, str]:
         """
-        Ekonomik Olay Karartması (Macro Blackout / Freeze).
-        FED Faiz kararı (14:00 EST / 19:00 UTC) veya TÜFE (08:30 EST / 13:30 UTC) gibi saatlerde, 
-        veriden 15 dakika önce ve 10 dakika sonra botu kilitler (HFT kaosundan kaçış).
+        Ekonomik Olay Karartması. ESKİ HATA: FED penceresi (18:45-19:10 UTC) HER hafta içi gün kilitliyordu.
+        ŞİMDİ: yalnızca takvimdeki karar olayı (BLACKOUT_KINDS, varsayılan FOMC karar) penceresinde.
+        TÜFE/NFP için sabit karartma YOKTUR (kullanıcı kararı); onlar kademeli savunma merdiveniyle yönetilir.
         """
-        import datetime
-        now = datetime.datetime.now(datetime.timezone.utc)
-        
-        # Sadece Hafta İçi (Pazartesi-Cuma)
-        if now.weekday() >= 5:
+        try:
+            from services.engine.macro_event_radar import macro_event_radar
+            return macro_event_radar.is_blackout_window_active()
+        except Exception:
             return False, ""
-            
-        current_time_str = now.strftime("%H:%M")
-        
-        # 13:15 - 13:40 UTC arası (TÜFE / Tarım Dışı İstihdam Karartması)
-        # KALKAN DEVRE DIŞI BIRAKILDI (Kullanıcı talebi)
-        # if "13:15" <= current_time_str <= "13:40":
-        #    return True, "MAKRO ŞOK KALKANI: TÜFE/İstihdam veri saati. Algoritmik kaos bekleniyor."
-            
-        # 18:45 - 19:10 UTC arası (FED / FOMC Faiz Kararı Karartması)
-        if "18:45" <= current_time_str <= "19:10":
-            return True, "MAKRO ŞOK KALKANI: FED faiz kararı saati. Piyasa kilitlendi."
-            
-        return False, ""
 
     def evaluate_fundamentals(self, symbol: str) -> Dict[str, Any]:
         """
