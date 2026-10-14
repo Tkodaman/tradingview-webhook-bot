@@ -32,8 +32,8 @@ class FastSentimentRadar:
 
     async def analyze_sentiment_fast(self, text: str) -> dict:
         if not self._is_loaded or self._model is None:
-            # Model yuklenmediyse botu yavaslatma, hemen YES ver
-            return {"label": "positive", "score": 1.0, "note": "MODEL_LOADING_ASSUMED_POSITIVE"}
+            # Model yoksa duygu UYDURULMAZ (eski: her haber 'positive' sayilip lot x1.5 basiliyordu).
+            return {"label": "unavailable", "score": None, "note": "MODEL_NOT_LOADED"}
 
         def _run_model(t):
             return self._model(t[:2000])[0]
@@ -51,9 +51,9 @@ class FastSentimentRadar:
             }
         except asyncio.TimeoutError:
             logger.warning("⏱️ [FinBERT] Analiz 150ms'yi asti! Dar bogaz önlendi, varsayilan olarak işleme geciliyor (Cesur Mod).")
-            return {"label": "neutral", "score": 0.5, "note": "TIMEOUT_ASSUMED_NEUTRAL"}
+            return {"label": "unavailable", "score": None, "note": "TIMEOUT"}
         except Exception as e:
             logger.error(f"FinBERT Hatasi: {e}")
-            return {"label": "neutral", "score": 0.5, "note": "ERROR"}
+            return {"label": "unavailable", "score": None, "note": "ERROR"}
 
 ai_sentiment_radar = FastSentimentRadar()

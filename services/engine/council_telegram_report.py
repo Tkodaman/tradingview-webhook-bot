@@ -36,9 +36,13 @@ CHANGELOG: List[tuple] = [
     ("T7", "X-Ray yalnız GERÇEK Binance taker verisi (sahte 1.0 / -1.0 'ölümcül tuzak' hatası giderildi); daemon alfabetik ilk 100 yerine evren sırası"),
     ("T8", "Arena'da 'defier' (düşüş rejimi change>0) bonusu da kapatıldı: yükselmiş varlık router köprüsü varken ödüllenmiyor"),
     ("T8", "Stable/sentetik USD tabanlı varlıklar (ör. RWUSD) toksik filtreye alındı: sabit fiyatlı varlık 'yükselme adayı' olamaz"),
+    ("T8", "TradingView istemcisi: eksik RSI/CMF/ATR/hacim ortalaması artık 50/0/1.5/'hacmin kendisi' uydurmasıyla doldurulmuyor (None -> veri kapısı)"),
+    ("T8", "Sahte 'bid/ask' vekili (hacimden türetilmişti, 'derinlikte balina alımı' sanılıyordu) kaldırıldı; kripto çekimini çökerten tanımsız değişken (chg_pct) düzeltildi"),
+    ("T8", "KAP/Bloomberg/FinTwit/bilanço sabit sahte verisi, sahte yedek haber ve FinBERT'in 'hep pozitif' varsayımı (lot x1.5) kaldırıldı; yalnız gerçek RSS/Reddit/Fed/BLS akışı"),
+    ("T8", "X-Ray: kopuk eski mumlar toplanmaz, pencere gerçek (30-45 dk), simetrik dengesizlik alanı; +15 çifte sayım kaldırıldı; 'balina/spoofing' etiketleri dürüstleştirildi"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
-CHANGELOG_SHOW = 6
+CHANGELOG_SHOW = 7
 
 
 def _esc(x: Any) -> str:

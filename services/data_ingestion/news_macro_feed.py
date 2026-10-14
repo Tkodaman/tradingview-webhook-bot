@@ -74,9 +74,10 @@ class NewsMacroFeedService:
             except Exception as e:
                 logger.warning(f"Error fetching RSS from {feed_url}: {e}")
 
-        # Eğer RSS çekilemezse varsayılan piyasa/makro veri setini hazır tut
+        # RSS çekilemezse haber UYDURULMAZ (eski yedek: sabit yazılı sahte 'Gümrük/Merkez Bankası' haberleri skor üretiyordu).
+        # Boş liste -> makro risk yalnız etiket + radar seviyesinden gelir; 'news_available' bayrağı False olur.
         if not news_items:
-            news_items = self._get_fallback_macro_events()
+            logger.warning("[NEWS FEED] Hiçbir RSS kaynağından haber alınamadı; sahte yedek haber KULLANILMIYOR.")
 
         self.cached_news = news_items
         self.last_fetch_time = now
@@ -172,32 +173,13 @@ class NewsMacroFeedService:
             "macro_risk_score": round(macro_risk_score, 2), # 0 to 100
             "high_risk_alerts": high_risk_alerts[:3],
             "recent_news_count": len(all_news),
+            "news_available": bool(all_news),
             "defense_level": defense_level,
             "macro_state": "RISK_OFF" if macro_risk_score > 60 else ("RISK_ON" if avg_sentiment > 20 else "NEUTRAL")
         }
 
     def _get_fallback_macro_events(self) -> List[Dict[str, Any]]:
-        return [
-            {
-                "title": "Küresel Ticaret Anlaşmaları ve Gümrük Vergisi Güncellemeleri İnceleme Altında",
-                "summary": "Uluslararası ticaret görüşmeleri, gümrük kotaları ve tedarik zinciri güvenliği üzerine ikili müzakerelerle devam ediyor.",
-                "published": "Yakın Zaman",
-                "link": "#",
-                "sentiment_score": 15.0,
-                "macro_impact_score": 35.0,
-                "category": "GEOPOLITICAL_TRADE",
-                "keywords_matched": ["agreement", "tariff", "trade"]
-            },
-            {
-                "title": "Merkez Bankaları Enflasyon ve Likidite Görünümünü İzliyor",
-                "summary": "Para politikası kurulu üyeleri en son makroekonomik göstergeleri ve piyasa koşullarını değerlendiriyor.",
-                "published": "Yakın Zaman",
-                "link": "#",
-                "sentiment_score": -5.0,
-                "macro_impact_score": 50.0,
-                "category": "CENTRAL_BANK_MONETARY",
-                "keywords_matched": ["inflation", "rate"]
-            }
-        ]
+        """Kaldırıldı: sabit/sahte haber üretilmez."""
+        return []
 
 news_macro_feed = NewsMacroFeedService()

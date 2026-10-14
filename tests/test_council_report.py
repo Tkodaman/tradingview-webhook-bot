@@ -55,7 +55,7 @@ r2 = CouncilTelegramReporter(tempfile.mkdtemp()); r2.arena = FakeArena([], []); 
 RB.clear()
 t2 = r2.build(now)
 ok("veri yoksa dürüst mesaj", "kapanan seçim yok" in t2 and "taze değil" in t2)
-ok("Bloomberg/KAP/sosyal uydurma yok", not any(w in t2 for w in ("Bloomberg", "KAP", "FinTwit")))
+ok("uydurma haber/tweet/skor yok", not any(w in t2 for w in ("Faiz İndirim Döngüsü", "Blackwell", "ASELSAN", "Duygu Skoru")))
 
 # bölme
 long = "\n".join(["x" * 100] * 80)

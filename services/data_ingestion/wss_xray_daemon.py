@@ -78,7 +78,8 @@ async def binance_xray_stream():
                         if kline_start_time != xray_data[sym]["current_kline_t"]:
                             old_taker_buy = xray_data[sym].get("taker_buy", 0.0)
                             old_total = xray_data[sym].get("total", 0.0)
-                            xray_data[sym]["kline_history"].append({"taker_buy": old_taker_buy, "total": old_total})
+                            xray_data[sym]["kline_history"].append({"taker_buy": old_taker_buy, "total": old_total,
+                                                                    "t": xray_data[sym]["current_kline_t"]})
                             
                             # Sadece son 2 kapanmış mumu (30 Dk) havuzda tut. +1 Mevcut = 45D Kümülatif
                             if len(xray_data[sym]["kline_history"]) > 2:
@@ -104,11 +105,23 @@ def _dump_to_cache():
     # Cache dosyasına yaz, böylece tradingview_live_client.py buradan okuyabilsin.
     output = {}
     now = time.time()
+    now_ms = now * 1000.0
     for sym, stats in xray_data.items():
         if now - stats["last_update"] < 300: # Son 5 dk içinde güncellenmiş (istemci ayrıca 120 sn tazelik ister)
-            # 45 Dakikalık Gerçek Kümülatif Toplam (Geçmiş 30D + Canlı 15D)
-            hist_taker_buy = sum([h["taker_buy"] for h in stats["kline_history"]])
-            hist_total = sum([h["total"] for h in stats["kline_history"]])
+            cur_t = stats.get("current_kline_t", 0)
+            if cur_t <= 0 or now_ms - cur_t > 20 * 60 * 1000:
+                continue                      # canlı mum bayat: pencere güvenilmez
+            # Yalnız CANLI mumdan hemen önceki, BİTİŞİK 2 mum havuza girer (kopukluk/yeniden bağlanma sonrası eski mumlar
+            # yeni mumla 'bitişikmiş' gibi toplanıyordu).
+            valid = [h for h in stats["kline_history"] if cur_t - 2 * 900_000 <= h.get("t", 0) < cur_t]
+            # Pencere SABİT 45 dk DEĞİLDİR: 15 dk * bitişik mum + canlı mumun geçen süresi (30-45 dk; yeniden başlatmada daha az)
+            live_min = max(0.0, min(15.0, (now_ms - cur_t) / 60000.0))
+            window_min = 15.0 * len(valid) + live_min
+            if window_min < 5.0:
+                continue                      # çok az veri: oran güvenilmez, UYDURULMAZ (istemci None görür)
+            # Gerçek Kümülatif Toplam (bitişik geçmiş mumlar + canlı mum)
+            hist_taker_buy = sum([h["taker_buy"] for h in valid])
+            hist_total = sum([h["total"] for h in valid])
             
             final_taker_buy = hist_taker_buy + stats["taker_buy"]
             final_total = hist_total + stats["total"]
@@ -133,7 +146,8 @@ def _dump_to_cache():
                 "xray_ratio": smoothed_ratio,
                 "xray_raw": raw_ratio,
                 "capped": capped,
-                "window_min": 15 * (len(stats["kline_history"]) + 1),
+                "window_min": int(round(window_min)),
+                "xray_imbalance": round((final_taker_buy - final_taker_sell) / final_total, 4),   # (alış-satış)/toplam, -1..+1 simetrik
                 "taker_buy": final_taker_buy,
                 "taker_sell": final_taker_sell,
                 "ts": stats["last_update"]

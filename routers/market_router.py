@@ -214,6 +214,13 @@ async def get_live_buy_sell_wait_matrix():
             
         market_status = overview.get(market, {"is_open": False, "status_badge": "🔴 KAPALI", "session_text": ""})
         is_open = market_status.get("is_open", False)
+        # Seans kapalıyken canlı hacim oranı ÖLÇÜLEMEZ (istemci artık uydurma 1.0 yerine None gönderir): bu, 'eksik veri'
+        # engeli değil 'SEANS_DIŞI' durumudur; kutuda hacim oranı '-' görünür.
+        if not is_open and "volume_ratio" in critical_missing:
+            critical_missing = [f for f in critical_missing if f != "volume_ratio"]
+            data_gate_blocked = stale_snapshot or bool(critical_missing)
+            data_quality = "STALE" if stale_snapshot else ("INSUFFICIENT" if critical_missing else "FULL")
+            decision_gate = "DATA_BLOCKED" if data_gate_blocked else "ALLOW_ENTRY"
         
         # Gerçek fiyatı kullan (yapay dalgalanma kaldırıldı)
         price = base_price
@@ -387,12 +394,12 @@ async def get_live_buy_sell_wait_matrix():
         if xray_val is not None and xray_val != -1.0:
             if xray_val <= 0.8:
                 if cmf_value > 0.05 and chg > 0:
-                    score += 6 # ABSORPTION (Mal Toplama): Küçükler satıyor, Balina Emiyor (Çok Güçlü!)
+                    score += 6 # EMİLİM olabilir: taker satış baskın ama fiyat yükseliyor ve CMF pozitif (kesin değil)
                 else:
                     score -= 3 # Gerçek Satış Kanamsı
             elif xray_val >= 1.5:
                 if cmf_value < -0.05 and chg < 0:
-                    score -= 5 # SPOOFING (Sahte Duvar): Küçükler FOMO'da, Balina tepeden çakıyor!
+                    score -= 5 # AYRIŞMA: taker alım baskın ama fiyat düşüyor ve CMF negatif (pasif satış duvarı olabilir)
                 else:
                     score += 3 # Organik Güçlü Alış
             elif xray_val >= 1.0:
@@ -683,6 +690,7 @@ async def get_live_buy_sell_wait_matrix():
             "xray_ratio": data.get("xray_ratio"),
             "xray_age_s": data.get("xray_age_s"),
             "xray_window_min": data.get("xray_window_min"),
+            "xray_imbalance": data.get("xray_imbalance"),
             "xray_source": data.get("xray_source"),
             "adx": adx_value if data.get("adx") is not None else None,
             "cmf": cmf_value if data.get("cmf") is not None else None,                    # ← Kurumsal para akışı
@@ -1038,7 +1046,7 @@ async def get_live_buy_sell_wait_matrix():
         # ── TEKİL OTORİTER ATAMA (BİR VARLIK SADECE VE SADECE TEK ROZET VE DİREKTİF ALIR) ──
         if is_deadly_trap:
             semantic_badge = "🚨 TUZAK"
-            semantic_directive = f"🚨 Mal Dağıtımı: Fiyat yeşil ama Taker satıcılar baskın (XR: {xray_ratio:.2f})! Uzak dur."
+            semantic_directive = f"🚨 Dağıtım uyarısı: Fiyat yeşil ama taker satış baskın (XR: {xray_ratio:.2f}); teyit bekleniyor, giriş yok."
             semantic_phase = "TRAP_DISTRIBUTION"
             tier = 0
             state_bonus = -25.0

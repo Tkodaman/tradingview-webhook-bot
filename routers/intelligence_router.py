@@ -45,7 +45,7 @@ async def evaluate_advanced_symbol(symbol: str):
     """
     Tek Hisse İçin Birleşik XGBoost & Bayesyen Sharpe Oranı Analizi
     """
-    return advanced_analytics_engine.evaluate_symbol(symbol=symbol.upper(), price=100.0)
+    return advanced_analytics_engine.evaluate_symbol(symbol=symbol.upper())
 
 @router.get("/advanced/seasonal-evaluation")
 async def get_seasonal_evaluation():

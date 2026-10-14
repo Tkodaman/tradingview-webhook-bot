@@ -4,7 +4,7 @@ Bu modül, önceki dağınık makine öğrenimi ve kantitatif motorların (DevGo
 OmerFaruk Hybrid, ITB, Seasonal LLM) mantığını tek çatı altında birleştirir.
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from services.risk_engine.market_hours import market_hours_validator
 
@@ -15,64 +15,54 @@ class AdvancedAnalyticsEngine:
 
     def scan_active_universe(self) -> List[Dict[str, Any]]:
         """
-        Aktif piyasa evrenini tarar ve birleşik (hibrit) skorlarla değerlendirir.
+        Canli akisin GERCEK alanlari. Eski surum sabit yazili ornek fiyat/RSI/'llm_score' ile sahte 'onayli giris'
+        uretiyordu; gercek kazanma olasiligi modeli bu sistemde yok -> olasilik/onay UYDURULMAZ.
         """
-        universe_samples = [
-            {"symbol": "NVDA", "price": 218.76, "rsi": 62.4, "volatility": 2.1, "volume_ratio": 1.6, "llm_score": 92.5},
-            {"symbol": "TSLA", "price": 358.79, "rsi": 58.2, "volatility": 2.8, "volume_ratio": 1.4, "llm_score": 88.0},
-            {"symbol": "QQQ", "price": 482.50, "rsi": 54.0, "volatility": 1.2, "volume_ratio": 1.3, "llm_score": 85.0},
-            {"symbol": "AAPL", "price": 224.23, "rsi": 56.5, "volatility": 1.4, "volume_ratio": 1.2, "llm_score": 84.0},
-            {"symbol": "BTCUSDT", "price": 65420.0, "rsi": 55.0, "volatility": 1.5, "volume_ratio": 1.7, "llm_score": 91.0}
-        ]
-
+        try:
+            from services.market_feed.live_stream import live_trade_manager
+            ticks = dict(getattr(live_trade_manager, "market_ticks", {}) or {})
+        except Exception:
+            ticks = {}
         results = []
-        for item in universe_samples:
-            is_open, mkt_msg, _ = market_hours_validator.is_market_open(item["symbol"])
+        for key, t in ticks.items():
+            if not isinstance(t, dict) or not t.get("price"):
+                continue
+            sym = str(t.get("symbol") or key).upper()
+            is_open, _msg, _ = market_hours_validator.is_market_open(sym)
             if not is_open:
                 continue
-
-            # Birleşik Hesaplamalar
-            hybrid_score = (item["rsi"] * 0.3) + (item["llm_score"] * 0.7)
-            win_probability = min(99.0, hybrid_score)
-            is_approved = win_probability >= self.min_confidence_threshold
-            
             results.append({
-                "symbol": item["symbol"],
-                "price": item["price"],
-                "win_probability": round(win_probability, 1),
-                "is_approved": is_approved,
-                "verdict": "CONFIRMED_ENTRY" if is_approved else "BLOCKED_LOW_CONFIDENCE",
-                "indicators": {
-                    "rsi": item["rsi"],
-                    "volatility": item["volatility"],
-                    "volume_ratio": item["volume_ratio"],
-                }
+                "symbol": sym, "price": t.get("price"), "win_probability": None, "is_approved": None,
+                "verdict": "NO_MODEL",
+                "indicators": {"rsi": t.get("rsi"), "volatility": t.get("atr_pct"), "volume_ratio": t.get("volume_ratio")},
             })
-        return results
+        return results[:50]
 
     def get_seasonal_evaluation(self) -> Dict[str, Any]:
-        """
-        Dönemsel LLM Pazar Yorumlaması
-        """
-        return {
-            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "regime": "RISK-ON",
-            "narrative": "Yarı iletken ve AI sektörlerine güçlü para girişi gözlemleniyor. Makro veriler yumuşak inişi destekliyor."
-        }
+        """Rejim canli konsey durumundan gelir (yoksa None); sabit yazili anlati kaldirildi."""
+        regime = None
+        try:
+            from services.engine.autonomous_council import autonomous_council
+            regime = (getattr(autonomous_council, "current_state", {}) or {}).get("active_regime")
+        except Exception:
+            pass
+        return {"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                "regime": regime, "narrative": None}
 
-    def evaluate_symbol(self, symbol: str, price: float = 100.0) -> Dict[str, Any]:
-        """
-        Tekil varlık analizi
-        """
+    def evaluate_symbol(self, symbol: str, price: Optional[float] = None) -> Dict[str, Any]:
+        """Gercek fiyat (verilmediyse canli akistan) ve seans durumu. Skor/onay UYDURULMAZ
+        (eski surum her varlik icin sabit 'hybrid_score 85.5' ve 'ML ile onaylandi' donuyordu)."""
         is_open, mkt_msg, _ = market_hours_validator.is_market_open(symbol)
-        return {
-            "symbol": symbol.upper(),
-            "price": price,
-            "market_open": is_open,
-            "hybrid_score": 85.5,
-            "verdict": "HYBRID_CONFLUENCE_BUY" if is_open else "MARKET_CLOSED",
-            "message": "13 Teknik Gösterge & ML Hibrit Senteziyle İşlem Onaylandı." if is_open else mkt_msg
-        }
+        if price is None:
+            try:
+                from services.market_feed.live_stream import live_trade_manager
+                t = (getattr(live_trade_manager, "market_ticks", {}) or {}).get(symbol.upper())
+                price = float(t.get("price")) if isinstance(t, dict) and t.get("price") else None
+            except Exception:
+                price = None
+        return {"symbol": symbol.upper(), "price": price, "market_open": is_open, "hybrid_score": None,
+                "verdict": "NO_MODEL" if is_open else "MARKET_CLOSED",
+                "message": "Bagli bir ML/hibrit skor modeli yok; skor uretilmedi." if is_open else mkt_msg}
 
     def check_macro_correction_risk(self, market_data: Dict[str, Any]) -> Dict[str, Any]:
         """

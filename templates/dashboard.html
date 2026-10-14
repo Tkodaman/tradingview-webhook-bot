@@ -3760,15 +3760,15 @@
                 if (!isAuthoritative(item) && xrayVal !== null && !isNaN(xrayVal) && volVal !== null && volVal > 1.2) {
                     const chg = parseFloat(item.change_pct || 0);
                     if (xrayVal <= 0.85 && chg >= 0) {
-                        aiRec = "ÖLÜMCÜL TUZAK (MAL DAĞITIMI): Fiyat yeşil ama balinalar gizlice tepeden boşaltıyor! UZAK DUR!";
+                        aiRec = `DAĞITIM UYARISI: Fiyat yeşil ama taker satış baskın (XR: ${xrayVal.toFixed(2)}). Yükseliş pasif alıcılarla karşılanıyor olabilir; teyit bekleyin.`;
                         boxBorderColor = '#ef4444'; // Kan kırmızısı
                     } else if (xrayVal >= 1.5 && chg < 0) {
-                        aiRec = "FOMO TUZAĞI (SPOOFING): Fiyatı suni çakıp paniklettiriyor, balinalar dipten topluyor!";
+                        aiRec = `AYRIŞMA: Fiyat düşerken taker alım baskın (XR: ${xrayVal.toFixed(2)}). Pasif satıcı duvarı da dipten toplama da olabilir; yön belirsiz.`;
                         boxBorderColor = '#10b981'; // Balina yeşili
                     } else if (xrayVal >= 1.5 && chg >= 0) {
-                        aiRec = `GERÇEK BALİNA GİRİŞİ: Taker alımları devasa (XR: ${xrayVal.toFixed(2)}), kurumsal momentum onaylandı!`;
+                        aiRec = `TAKER ALIM BASKISI (XR: ${xrayVal.toFixed(2)}): piyasa emriyle alım satımın ${xrayVal.toFixed(2)} katı. İşlem boyutu bilinmediğinden iri/küçük alıcı ayrımı yapılamaz.`;
                     } else if (xrayVal <= 0.8 && chg < 0) {
-                        aiRec = `KAPİTÜLASYON (AĞIR SATIŞ): Acımasız market satışı (XR: ${xrayVal.toFixed(2)}), kanama derinleşiyor!`;
+                        aiRec = `AĞIR TAKER SATIŞI (XR: ${xrayVal.toFixed(2)}): piyasa emriyle satış baskın, fiyat düşüyor.`;
                     }
                 }
                 
@@ -3996,7 +3996,7 @@
                 } else if (aiRec.includes('Konsolidasyon') || aiRec.includes('Yatay')) {
                     dotColor = '#facc15';
                     reasonColor = '#facc15';
-                } else if (aiRec.includes('KIRILIM') || aiRec.includes('BALİNA') || aiRec.includes('TAZE') || item.decision === 'BUY') {
+                } else if (aiRec.includes('KIRILIM') || aiRec.includes('TAKER ALIM') || aiRec.includes('TAZE') || item.decision === 'BUY') {
                     dotColor = '#4ade80';
                     reasonColor = '#4ade80';
                 } else if (aiRec.includes('FOMO')) {
@@ -7307,7 +7307,7 @@ function toggleTradingMode() {
             if (absorptionTargets.length > 0) {
                 const t = absorptionTargets[0];
                 seenSymbols.add(t.symbol);
-                pools.smart_money.push(`> 🐋 <span style='color:#10b981; font-weight:700;'>[Balina Mal Toplama (Absorption)]</span> ${t.symbol}. Fiyat baskılanırken CMF +${parseFloat(t.cmf).toFixed(2)} ve XR ${parseFloat(t.xray_ratio).toFixed(2)}. Akıllı para perakende satışını sessizce absorbe ediyor.`);
+                pools.smart_money.push(`> 🐋 <span style='color:#10b981; font-weight:700;'>[Emilim (Absorption)]</span> ${t.symbol}. Taker satış baskın (XR ${parseFloat(t.xray_ratio).toFixed(2)}) ama fiyat düşmüyor ve CMF +${parseFloat(t.cmf).toFixed(2)}: satışlar pasif alıcılarca karşılanıyor olabilir (yorum, kesin değil).`);
             }
 
             // c) Hidden Distribution (Örtülü Mal Dağıtımı): Fiyat yeşil ama kurumsal çıkış var (Tuzak)
@@ -7320,7 +7320,7 @@ function toggleTradingMode() {
             if (trapDistribution.length > 0) {
                 const t = trapDistribution[0];
                 seenSymbols.add(t.symbol);
-                pools.smart_money.push(`> ⚠️ <span class='alert'>[Ölümcül Tuzak (Dağıtım)]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%). Fiyat yeşil görünse de XR: ${parseFloat(t.xray_ratio).toFixed(2)}. Akıllı para yükselişi fırsat bilip perakendeye mal boşaltıyor! YAKLAŞMAYIN.`);
+                pools.smart_money.push(`> ⚠️ <span class='alert'>[Dağıtım Uyarısı]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%). Fiyat yeşil ama taker satış baskın (XR: ${parseFloat(t.xray_ratio).toFixed(2)}). Yükseliş zayıf teyitli; kesin dağıtım değil, dikkat.`);
             }
 
             // d) Fakeout (Sahte Kırılım): Hacim patlamış ama CMF negatif
@@ -7345,7 +7345,7 @@ function toggleTradingMode() {
             if (whaleTargets.length > 0) {
                 const t = whaleTargets[0];
                 seenSymbols.add(t.symbol);
-                pools.smart_money.push(`> 🚀 <span class='highlight'>[Organik Kurumsal Rüzgar]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%, ${parseFloat(t.volume_ratio).toFixed(2)}x Hacim). Taker XR: ${parseFloat(t.xray_ratio).toFixed(2)}. Saf kurumsal talep ile momentum tam gaz.`);
+                pools.smart_money.push(`> 🚀 <span class='highlight'>[Taker Alım Baskısı]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%, ${parseFloat(t.volume_ratio).toFixed(2)}x Hacim). Taker XR: ${parseFloat(t.xray_ratio).toFixed(2)}. Agresif alım baskısı var (alıcı büyüklüğü bilinmez); fiyat zaten yükselmiş olabilir.`);
             }
 
             // f) Spring Setup (Yay Sıkışması): RSI 44-60, Hacim stabil, CMF >= 0
@@ -7516,7 +7516,7 @@ function toggleTradingMode() {
         let initialThoughts = [
             `> 📡 <span style='color:#38bdf8;'>[Otonom Engine]</span> Gerçek zamanlı websocket dinleyicileri ve borsa veri akışı uyandırıldı.`,
             `> 🧠 <span style='color:#c084fc;'>[Zihin Çekirdeği]</span> 24 kantitatif indikatör ve Doğal Dil motoru (NLP) hafıza senkronizasyonunu tamamladı.`,
-            `> 🐋 <span style='color:#10b981;'>[Balina Radarı]</span> Kripto ve küresel hisseler üzerinde milisaniyelik emir defteri ve CMF anomali taraması aktif.`,
+            `> 🐋 <span style='color:#10b981;'>[Balina Radarı]</span> Kripto için gerçek Binance taker akışı (XR) ve CMF taraması aktif; emir defteri derinliği bağlı değil.`,
             `> 🛡️ <span style='color:#f59e0b;'>[Risk Kalkanı]</span> Portföy savunma algoritmaları devrede. 3 pozisyon korelasyon tavanı kilitlendi.`
         ];
         // Reverse loop to keep visual order correct due to prepend

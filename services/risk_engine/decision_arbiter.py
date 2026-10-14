@@ -26,6 +26,8 @@ class DecisionArbiter:
         if sentiment_text:
             sentiment_result = await ai_sentiment_radar.analyze_sentiment_fast(sentiment_text)
             label = sentiment_result.get("label", "neutral")
+            if sentiment_result.get("note") != "AI_VERIFIED":
+                label = "neutral"            # model dogrulamadiysa duygu yok: carpan 1.0 (uydurma pozitif/negatif yok)
             
             # Cüretkar Karar: Eger negatifse ama guven skorlu bir sinyalse sadece pozisyonu azalt, iptal etme.
             if label == "negative":

@@ -386,7 +386,14 @@ class TradingViewAutoStrategyRunner:
             if stale_penalty:
                 logger.warning(f"[STALE-SOFT] {sym} veri yaşı {snapshot_age:.0f}s — devam, -2 skor")
 
-            # Temel göstergeler (None→varsayılan, hard block yok)
+            # [SAHTE VERİ YOK] Kritik gösterge ölçülemediyse (istemci artık None gönderir) uydurma varsayılanla
+            # (RSI 50, ATR 1.5, hacim 0.5, CMF 0) işlem skorlanmaz: varlık bu turda atlanır.
+            _missing_core = [f for f in ("rsi", "volume_ratio", "cmf", "atr_pct") if data.get(f) is None]
+            if _missing_core:
+                logger.debug(f"[VERİ EKSİK] {sym} atlandı (ölçülemeyen: {','.join(_missing_core)}) — uydurma varsayılan yok.")
+                continue
+
+            # Temel göstergeler
             rsi = float(data.get("rsi") or 50.0)
             macd = float(data.get("macd") or 0.0)
             ema_golden = bool(data.get("ema_golden_cross", False))
@@ -1206,7 +1213,13 @@ class TradingViewAutoStrategyRunner:
                     # 🔒 VEKTÖR TAVAN SINIRI (Clamping):
                     # Düşük likiditeli tahtalarda tek bir emrin XR'yi 6.72 yapıp +110 puan basması engellendi.
                     # Hiçbir indikatör tek başına +12 puandan fazla bonus üretemez!
-                    vector_impact = max(-15.0, min(12.0, vector_impact))
+                    # [ADİL YARIŞ] Yükselmiş varlık taker alımıyla ödüllendirilmez ("yükselmemiş, yükselmeye en yakın" ilkesi):
+                    # değişim %3'ü aşınca pozitif vektör doğrusal sönümlenir, %8'de sıfırlanır.
+                    if vector_impact > 0 and chg_pct > 3.0:
+                        vector_impact *= max(0.0, 1.0 - (chg_pct - 3.0) / 5.0)
+                    # Alıcı ve satıcı tarafı SİMETRİK sınır (eskiden -15/+12). Tek sinyal tek kez sayılır (aşağıdaki
+                    # ayrıca +15 'süpürme' bonusu kaldırıldı: aynı XR'den +27'ye kadar çifte sayım oluyordu).
+                    vector_impact = max(-15.0, min(15.0, vector_impact))
 
                     # Skora Dinamik Etkiyi Ekle
                     score += vector_impact
@@ -1224,11 +1237,11 @@ class TradingViewAutoStrategyRunner:
                     # 🧬 DARWİNİZM DERSİ 2: TAKER BASKISI (XR > 1.25) OLANLAR AFFETMİYOR!
                     # FLOW, BOME, EIGEN, CYBER zaferlerinin ortak genomiği: Tahtada gerçek taker süpürmesi vardı.
                     if is_crypto and xray_val >= 1.25:
-                        score += 15.0
-                        logger.info(f"🚀 [TAKER KURUMSAL SÜPÜRME] {sym} Tahtada gerçek Taker Alıcı (XR: {xray_val:.2f} >= 1.25) tespit edildi! +15 Puan!")
+                        # Puan YOK: etki zaten vektörde sayıldı (çifte sayım kaldırıldı). Yalnız bilgi/akış mesajı.
+                        logger.info(f"🚀 [TAKER ALIM BASKISI] {sym} Taker alıcı payı yüksek (XR: {xray_val:.2f} >= 1.25); vektör puanı {vector_impact:+.1f}.")
                         bot_thought_stream.add_throttled(
-                            "🚀 Taker Kurumsal Süpürme", sym,
-                            f"Komutanım, {sym} tahtasında kurumsal taker alıcılar (XR: {xray_val:.2f}) tahtayı süpürüyor! Kurumsal rüzgar arkamızda, roket onaylandı!",
+                            "🚀 Taker Alım Baskısı", sym,
+                            f"{sym}: taker (piyasa emri) alış hacmi satışın {xray_val:.2f} katı. Bu agresif alım baskısını gösterir; kimin (iri/küçük) aldığını göstermez.",
                             "SUCCESS", cooldown_sec=300
                         )
                     elif is_crypto and xray_val < 0.70 and not is_flash_crash:

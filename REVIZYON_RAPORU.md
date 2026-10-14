@@ -232,3 +232,23 @@ Doğrulanıp **değiştirilmeyenler:** tier'ın sıralamada kapı olması (VCP >
 **Hisse (NASDAQ/BIST):** gerçek taker verisi YOK (halka açık işlem akışı alıcı/satıcı yönünü taşımaz) → XR gösterilmez. Gerçek seçenekler: NASDAQ için Alpaca trades+quotes akışı ile Lee-Ready (quote-rule) sınıflaması = *tahmini* taker oranı (ücretsiz IEX akışı yalnız IEX hacmini kapsar; tam kapsama SIP aboneliği ister); BIST için ücretsiz tick+yön verisi yok (Matriks/Foreks/aracı kurum API'si ücretli). Hangisi seçilirse "XR" değil "tahmini" etiketiyle gösterilmeli.
 
 **Doğrulanamayan:** `wss_xray_daemon.py`'nin VPS'te ayrı bir süreç olarak (PM2) çalıştığı koddan görünmüyor (main.py başlatmıyor). Çalışmıyorsa XR artık hiç görünmez (eskiden sahte 1.0 görünürdü). Test: `tests/test_xray_feed.py` (18 kontrol).
+
+---
+## 8. TUR — Sahte veri temizliği (veri kaynakları, haber köprüleri, X-Ray, çifte sayım)
+
+| # | Bulgu | Düzeltme |
+|---|---|---|
+| S1 | `llm_market_intelligence.py` baştan sona SABİT YAZILI sahte veri: Bloomberg manşetleri, KAP bildirimleri, FinTwit tweetleri, bilanço tabloları, "GÜÇLÜ BOĞA" sentezi; API uçları ve (kripto) skor bonusu bunu sunuyordu | Gerçek `news_pulse` kayıtlarından beslenir; KAP/Bloomberg/bilanço "bağlı değil" (boş/NO_DATA); uydurma bileşik skor yok |
+| S2 | `news_macro_feed`: RSS çökünce sahte "Gümrük/Merkez Bankası" haberleri makro risk skoru üretiyordu | Boş liste + `news_available=False` |
+| S3 | FinBERT modeli yüklü değilken (requirements'ta yok) HER haber "positive" sayılıp karar hakeminde **lot x1.5** basıyordu | Model doğrulamadıysa duygu yok, çarpan 1.0 |
+| S4 | `advanced_analytics`: sabit örnek fiyat/RSI ile sahte "ONAYLI GİRİŞ", sabit `hybrid_score 85.5`, sabit "RISK-ON" anlatısı, `price=100.0` | Canlı veri veya None; olasılık/skor uydurulmaz |
+| S5 | TradingView istemcisi eksik alanı uyduruyordu: RSI 50, CMF 0, ATR 1.5, ortalama hacim yoksa hacmin kendisi (sahte oran), seans kapalıyken hacim oranı 1.0, pre/post 0.05 | Merkezi `_honest`: ham değer yoksa None + `missing_fields` (veri kapısı DATA_BLOCKED); seans kapalıyken hacim oranı "-" (SEANS_DIŞI) |
+| S6 | `bid_ask_ratio` gerçek emir defteri değil, `hacim_oranı/3` idi; "derinlikte balina alımı" sanılıp +puan veriyordu (hacmi ikinci kez sayıyordu) | None (gerçek derinlik verisi bağlı değil) |
+| S7 | **Hata:** kripto "muazzam fırsat" bloğunda tanımsız `chg_pct` -> koşullar tam sağlanınca NameError tüm kripto çekimini iptal ediyordu (tam fırsat anında veri donuyordu) | `chg` kullanıldı |
+| S8 | X-Ray: kopuk/eski mumlar yeni mumla toplanıyor, pencere sabit "45 dk" sanılıyor (gerçekte 15-45), çok kısa veride oran üretiliyor | Bitişik mum doğrulaması, gerçek `window_min`, <5 dk veya bayat mumda oran yok, simetrik `xray_imbalance` |
+| S9 | `auto_runner`: XR≥1.25 iken vektör (+12) ÜSTÜNE sabit +15 (aynı sinyal iki kez, +27); alıcı/satıcı sınırı asimetrik (-15/+12); yükselmiş varlık taker alımıyla ödüllenebiliyordu | +15 kaldırıldı, sınır ±15, değişim %3'ü aşınca pozitif vektör sönümlenir (%8'de 0); eksik çekirdek veriyle skorlama yok |
+| S10 | "Balina/kurumsal/spoofing" etiketleri taker oranından çıkarılamaz (işlem boyutu yok); belirsiz ayrışmalar kesin hüküm gibi ("UZAK DUR"), "milisaniyelik emir defteri" iddiası yalan | Etiketler dürüstleştirildi ("TAKER ALIM BASKISI", "AYRIŞMA", "DAĞITIM UYARISI"); emir defteri iddiası kaldırıldı |
+
+**Bilinçli bırakılan / karar sizde:** `tradingview_live_client` içindeki "otonom dizginleri ele alma" (XR<0.75 iken açık pozisyonu kapatma) bloğu, çağrıldığı koşul (XR≥1.20) ile çeliştiği için hiç çalışmaz (ölü kod); etkinleştirmek canlı pozisyon kapatır, bu yüzden dokunulmadı. Gerçek KAP verisi için resmi/ücretsiz kararlı API yok; Bloomberg lisanslı. Haber köprülerinden Bluesky/Telegram/X varsayılan olarak KAPALI (`data/news_sources.json` boş) — yalnız Fed/BLS/CoinDesk/Cointelegraph/Investing/Yahoo/Reddit RSS aktif.
+
+Testler: `test_data_honesty.py` (18), `test_real_sources.py` (15), `test_council_report.py` (18); mevcut paketler geçti.

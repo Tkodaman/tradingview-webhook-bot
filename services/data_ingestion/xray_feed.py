@@ -65,7 +65,8 @@ def get_xray(symbol: str, path: Optional[str] = None, now: Optional[float] = Non
         return None
     return {"ratio": ratio, "buy": buy, "sell": sell, "age_s": round(max(0.0, age), 1),
             "window_min": int(row.get("window_min", 45)), "source": SOURCE,
-            "capped": bool(row.get("capped", False))}
+            "capped": bool(row.get("capped", False)),
+            "imbalance": (None if row.get("xray_imbalance") is None else float(row["xray_imbalance"]))}
 
 
 def reset_memo() -> None:

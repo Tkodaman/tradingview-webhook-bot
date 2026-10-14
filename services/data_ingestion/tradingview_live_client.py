@@ -154,6 +154,31 @@ class TradingViewLiveClient:
         }
 
     @staticmethod
+    def _honest(row: Dict[str, Any], vals: List[Any], market: str) -> None:
+        """SAHTE VERİ YOK: ham TradingView değeri yoksa varsayılan (RSI 50, CMF 0, ATR 1.5, hacim oranı 1.0 ...)
+        kutuya SIZMAZ -> None ve missing_fields'a eklenir (karar kapısı DATA_BLOCKED der)."""
+        def raw(i):
+            return vals[i] if len(vals) > i and vals[i] is not None else None
+
+        weights = {6: 0.30, 27: 0.35, 48: 0.35} if market == "NASDAQ" else {6: 0.40, 27: 0.60}
+        avail = [(float(raw(i)), w) for i, w in weights.items() if raw(i) is not None]
+        row["rsi"] = round(sum(v * w for v, w in avail) / sum(w for _, w in avail), 2) if avail else None
+        if raw(7) is None:
+            row["macd"] = None
+        if raw(18) is None:
+            row["cmf"] = None
+        if not raw(12):
+            row["atr_pct"] = None
+        if not raw(17):
+            row["volume_ratio"] = None              # ortalama hacim yok: oran ÖLÇÜLEMEZ (eskiden hacmin kendisiyle bölünüp sahte oran çıkıyordu)
+        # 'bid_ask_ratio' gerçek emir defteri DEĞİLDİ: hacim oranından türetilmiş sahte vekildi (hacmi ikinci kez sayıyor,
+        # 'derinlikte balina alımı' sanılıyordu). Gerçek derinlik verisi bağlı değil -> None.
+        row["bid_ask_ratio"] = None
+        absent = [k for k, v in (("rsi", row.get("rsi")), ("macd", row.get("macd")), ("cmf", row.get("cmf")),
+                                  ("atr", row.get("atr_pct")), ("volume_average", row.get("volume_ratio"))) if v is None]
+        row["missing_fields"] = sorted(set(row.get("missing_fields") or []) | set(absent))
+
+    @staticmethod
     def _missing_indicator_fields(values: List[Any]) -> List[str]:
         field_indexes = {
             "rsi": 6,
@@ -310,11 +335,11 @@ class TradingViewLiveClient:
                                     elapsed_pre_mins = (now_utc.hour * 60 + now_utc.minute) - (8 * 60)
                                     elapsed_pre_mins = max(15, min(330, elapsed_pre_mins))
                                     expected_pre_cum_vol = (vol_avg * 0.015) * (elapsed_pre_mins / 330.0)
-                                    vol_ratio = round(vol / expected_pre_cum_vol, 2) if expected_pre_cum_vol > 0 else 1.0
-                                    vol_ratio = min(vol_ratio, 8.0)  # Aşırı pre-market şişmesini sınırla
+                                    vol_ratio = round(vol / expected_pre_cum_vol, 2) if expected_pre_cum_vol > 0 else None
+                                    vol_ratio = min(vol_ratio, 8.0) if vol_ratio is not None else None  # Aşırı pre-market şişmesini sınırla
                                 else:
                                     vol = 0.0
-                                    vol_ratio = 0.05  # Pre-market'te henüz işlem yok, dünkü hacmi alma!
+                                    vol_ratio = 0.0  # Pre-market'te işlem yok: gerçek oran 0 (uydurma 0.05 değil)
 
                             elif session_type == "POST_MARKET":
                                 if post_close is not None and post_close > 0:
@@ -328,19 +353,19 @@ class TradingViewLiveClient:
                                     if mins_from_20 < 0: mins_from_20 += 1440
                                     elapsed_post_mins = max(15, min(240, mins_from_20))
                                     expected_post_cum_vol = (vol_avg * 0.010) * (elapsed_post_mins / 240.0)
-                                    vol_ratio = round(vol / expected_post_cum_vol, 2) if expected_post_cum_vol > 0 else 1.0
-                                    vol_ratio = min(vol_ratio, 8.0)
+                                    vol_ratio = round(vol / expected_post_cum_vol, 2) if expected_post_cum_vol > 0 else None
+                                    vol_ratio = min(vol_ratio, 8.0) if vol_ratio is not None else None
                                 else:
                                     vol = 0.0
-                                    vol_ratio = 0.05
+                                    vol_ratio = 0.0
 
                             elif is_open and session_type == "RTH":
                                 elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
                                 elapsed_minutes = max(15, min(390, elapsed_minutes))
                                 expected_cumulative_vol = vol_avg * (elapsed_minutes / 390.0)
-                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else 1.0
+                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else None
                                 
-                                if vol_ratio >= 2.5:
+                                if vol_ratio is not None and vol_ratio >= 2.5:
                                     try:
                                         from services.engine.bot_thought_stream import bot_thought_stream
                                         def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
@@ -355,7 +380,7 @@ class TradingViewLiveClient:
                                     except Exception:
                                         pass
                             else:
-                                vol_ratio = 1.0
+                                vol_ratio = None   # seans kapalı: canlı hacim oranı ÖLÇÜLEMEZ (uydurma 1.0 yok)
                                 
                             # Harmanlanmış (Blended) RSI (%30 15d + %35 60d + %35 120d)
                             rsi = round((rsi_15 * 0.30) + (rsi_60 * 0.35) + (rsi_120 * 0.35), 2)
@@ -405,6 +430,7 @@ class TradingViewLiveClient:
                                 "source_timestamp": now,
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
+                            self._honest(results[clean_sym], vals, "NASDAQ")
 
                     # =======================================================
                     # KAZAN-KAZAN: ALPACA HİBRİT GERÇEK ZAMANLI (IEX) OVERRIDE
@@ -512,9 +538,9 @@ class TradingViewLiveClient:
                                 
                                 # Günlük beklenen hacim (O ana kadar ki)
                                 expected_cumulative_vol = vol_avg * (elapsed_minutes / 480.0)
-                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else 1.0
+                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else None
                                 
-                                if vol_ratio >= 2.5:
+                                if vol_ratio is not None and vol_ratio >= 2.5:
                                     try:
                                         from services.engine.bot_thought_stream import bot_thought_stream
                                         def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
@@ -529,7 +555,7 @@ class TradingViewLiveClient:
                                     except Exception:
                                         pass
                             else:
-                                vol_ratio = 1.0
+                                vol_ratio = None   # seans kapalı: canlı hacim oranı ÖLÇÜLEMEZ (uydurma 1.0 yok)
                                 
                             rsi = round((rsi_15 * 0.30) + (rsi_60 * 0.35) + (rsi_120 * 0.35), 2)
                             
@@ -577,6 +603,7 @@ class TradingViewLiveClient:
                                 "source_timestamp": now,
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
+                            self._honest(results[clean_sym], vals, "BIST")
                     self.cached_tr_data = {k: v for k, v in results.items() if v["market"] == "BIST"}
                 elif res_tr.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (BIST).")
@@ -650,7 +677,7 @@ class TradingViewLiveClient:
                             
                             # Günlük beklenen hacim (O ana kadar ki kümülatif)
                             expected_cumulative_vol = vol_avg * (elapsed_minutes / 1440.0)
-                            vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else 1.0
+                            vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else None
                             
                             # [R7] GERÇEK Binance taker (X-Ray) verisi — sahte nötr 1.0 YOK, bayat (>120 sn) veri gizlenir,
                             # her sembol için (eski: yalnız vol_ratio>=1.25 iken). Kaynak/yaş arayüze taşınır.
@@ -678,12 +705,12 @@ class TradingViewLiveClient:
                             # 5. Fiyat pozitif olmalı (chg_pct > 0.0, düşen varlık patlama olamaz)
                             min_vol_threshold = 250000.0 if "USDT" in clean_sym else 500000.0
                             is_massive_opportunity = (
-                                vol_ratio >= 3.0 and
+                                vol_ratio is not None and vol_ratio >= 3.0 and
                                 vol >= min_vol_threshold and
                                 expected_cumulative_vol >= 50000.0 and
                                 xray_ratio is not None and
                                 xray_ratio >= 1.20 and
-                                chg_pct > 0.0
+                                chg > 0.0
                             )
 
                             if is_massive_opportunity:
@@ -702,8 +729,8 @@ class TradingViewLiveClient:
 
                                     xray_badge = f"<b>[X-Ray Ratio: {xray_ratio}]</b>\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
                                         
-                                    html_msg = f"⚡ MUAZZAM FIRSAT: {clean_sym} için {_fvol(vol)} hacim var ({vol_ratio:.1f}x Patlama, Değişim: +%{chg_pct:.2f})!\n{xray_badge}\n\n{ai_thought}"
-                                    tel_msg = f"🚀 🔥 <b>MUAZZAM FIRSAT ({vol_ratio:.1f}x) | {clean_sym}</b>\n\n<b>Fiyat Değişimi:</b> +%{chg_pct:.2f}\n<b>Şu anki Hacim:</b> {_fvol(vol)}\n<b>Normal Hacim:</b> {_fvol(expected_cumulative_vol)}\n\n{tel_badge}\n\n{ai_thought}"
+                                    html_msg = f"⚡ MUAZZAM FIRSAT: {clean_sym} için {_fvol(vol)} hacim var ({vol_ratio:.1f}x Patlama, Değişim: +%{chg:.2f})!\n{xray_badge}\n\n{ai_thought}"
+                                    tel_msg = f"🚀 🔥 <b>MUAZZAM FIRSAT ({vol_ratio:.1f}x) | {clean_sym}</b>\n\n<b>Fiyat Değişimi:</b> +%{chg:.2f}\n<b>Şu anki Hacim:</b> {_fvol(vol)}\n<b>Normal Hacim:</b> {_fvol(expected_cumulative_vol)}\n\n{tel_badge}\n\n{ai_thought}"
                                     
                                     # Dashboard için HTML bildirim
                                     bot_thought_stream.add_throttled(
@@ -789,6 +816,7 @@ class TradingViewLiveClient:
                                 "xray_ratio": xray_ratio,
                                 "xray_age_s": (xray_meta or {}).get("age_s"),
                                 "xray_window_min": (xray_meta or {}).get("window_min"),
+                                "xray_imbalance": (xray_meta or {}).get("imbalance"),
                                 "xray_source": (xray_meta or {}).get("source"),
                                 "atr_pct": round((atr / price) * 100.0, 2) if price > 0 else 1.5,
                                 "cmf": cmf,
@@ -806,6 +834,7 @@ class TradingViewLiveClient:
                                 "source_timestamp": now,
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
+                            self._honest(results[clean_sym], vals, "CRYPTO")
                     self.cached_crypto_data = {k: v for k, v in results.items() if v["market"] == "CRYPTO"}
                 elif res_crypto.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (CRYPTO).")
