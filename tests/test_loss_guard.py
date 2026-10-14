@@ -35,14 +35,14 @@ ok("sıfır getiri kazanç DEĞİL (eskiden çıkış>=giriş 'kazanç' sayılı
 rows = [row(f"S{i}USDT", -0.8, "PANIC_CRASH", age_min=10 + i) for i in range(20)] + \
        [row(f"T{i}USDT", 0.9, "TRENDING_BULL", age_min=10 + i) for i in range(20)]
 st_p, st_b = LG.regime_stats(rows, "PANIC_CRASH", now), LG.regime_stats(rows, "TRENDING_BULL", now)
-ok("kriz rejimi beklentisi negatif -> DEFANSİF", LG.admission_policy("PANIC_CRASH", st_p)["mode"] == "DEFENSIVE" and st_p["avg_net"] < 0)
+ok("kriz rejimi beklentisi negatif -> PROBE (keşif sürer, düşük maruziyet)", LG.admission_policy("PANIC_CRASH", st_p)["mode"] == "PROBE" and st_p["avg_net"] < 0)
 ok("boğa rejimi pozitif -> NORMAL", LG.admission_policy("TRENDING_BULL", st_b)["mode"] == "NORMAL")
-ok("örnek azken kriz rejimi ihtiyatlı önsel", LG.admission_policy("PANIC_CRASH", {"n": 3, "avg_net": None})["mode"] == "DEFENSIVE")
+ok("örnek azken kriz rejimi: PROBE", LG.admission_policy("PANIC_CRASH", {"n": 3, "avg_net": None})["mode"] == "PROBE")
 ok("örnek azken normal rejim normal", LG.admission_policy("STABLE_TREND", {"n": 3, "avg_net": None})["mode"] == "NORMAL")
 d = LG.admission_policy("PANIC_CRASH", st_p)
-ok("defansif kapı: zayıf adayı almaz", not LG.may_enter(d, 2, 90.0, 0) and not LG.may_enter(d, 3, 75.0, 0))
-ok("defansif kapı: VCP/füze + yüksek skor girer (keşif kapanmaz)", LG.may_enter(d, 4, 85.0, 0))
-ok("defansif kapı: piyasa başına en fazla 2", not LG.may_enter(d, 4, 90.0, 2))
+ok("PROBE: laboratuvar kapanmaz — tier>=2 ve skor>=75 aday keşif için girer", LG.may_enter(d, 2, 80.0, 0) and LG.may_enter(d, 4, 85.0, 0))
+ok("PROBE: zayıf skor / tier<2 girmez", not LG.may_enter(d, 1, 90.0, 0) and not LG.may_enter(d, 3, 70.0, 0))
+ok("PROBE: piyasa başına en fazla 1 açık (düşük maruziyet)", not LG.may_enter(d, 4, 90.0, 1))
 ok("7 günden eski sonuç rejim beklentisine girmez", LG.regime_stats([row("X", -5, age_min=60 * 24 * 10)], "PANIC_CRASH", now)["n"] == 0)
 
 # ── art arda kayıp karantinası

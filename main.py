@@ -411,6 +411,13 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- PİYASA KOKLAMA LABORATUVARI (seans/tehdit/olay-tepki, bağlam bazlı öğrenme) ---
+    try:
+        from services.engine.market_sniffer import market_sniffer
+        asyncio.create_task(market_sniffer.run_loop(lambda: dict(getattr(live_trade_manager, 'market_ticks', {}) or {})))
+    except Exception as e:
+        logger.error(f"[STARTUP] Piyasa Koklama başlatılamadı: {e}")
+
     # --- SEMBOL BAZLI GERÇEK HABER KÖPRÜSÜ (Yahoo / Google Haber / KAP haberleri) ---
     try:
         from services.engine.symbol_news import symbol_news

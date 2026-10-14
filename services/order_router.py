@@ -675,6 +675,16 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     except Exception as _me:
         logger.debug(f"[MACRO RADAR] sizing atlandı: {_me}")
 
+    try:                                                   # Piyasa koklama: ÖLÇÜLMÜŞ bağlam beklentisi (n>=30) giriş büyüklüğünü [0.6,1.15] ölçekler
+        from services.engine.market_sniffer import market_sniffer
+        from core.markets import classify_market as _cmk
+        _adv = market_sniffer.advice(_cmk(signal.symbol))
+        if _adv["size_mult"] != 1.0:
+            risk_scale = max(0.05, risk_scale * _adv["size_mult"])
+            logger.warning(f"👃 [KOKLAMA] {signal.symbol} bağlam beklentisine göre giriş büyüklüğü x{_adv['size_mult']}: {'; '.join(_adv['notes'][:1])}")
+    except Exception as _se:
+        logger.debug(f"[KOKLAMA] sizing atlandı: {_se}")
+
     confidence_score = 0.5
     if "skills_audit" in decision and "overall_skill_score" in decision["skills_audit"]:
         confidence_score = float(decision["skills_audit"]["overall_skill_score"]) / 100.0

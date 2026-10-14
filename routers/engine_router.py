@@ -277,6 +277,20 @@ def rank_audit():
     return snap
 
 
+@router.get("/engine/market-sniffer")
+def market_sniffer_snapshot():
+    """Piyasa Koklama Laboratuvarı: seans/saat döngüleri (ölçülmüş), tehdit radarı, olay-tepki profilleri, bağlam bazlı beklenti."""
+    from services.engine.market_sniffer import market_sniffer
+    return market_sniffer.snapshot()
+
+
+@router.get("/engine/threat-radar")
+def threat_radar_state():
+    """Küresel tehdit radarı (savaş/salgın/terör/yaptırım/afet/siber/bankacılık) — gerçek haber kanıtlarıyla."""
+    from services.engine.threat_radar import current
+    return current()
+
+
 @router.get("/engine/news/{symbol}")
 def symbol_news_get(symbol: str, refresh: bool = False):
     """Etkileşimli haber paneli: bir varlığın GERÇEK haberleri (kaynak, bağlantı, yaş, yön) ve skora payı.

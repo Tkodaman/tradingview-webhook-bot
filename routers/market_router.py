@@ -53,6 +53,15 @@ NON_TRADABLE_BENCHMARKS = {
     "VIX", "SPY", "QQQ", "DIA", "IWM", "DXY", "USDOLLAR", "XU100", "BIST100", "BTC.D", "ETH.D", "USDT.D"
 }
 
+def _ctx_tag() -> dict:
+    """Gölge işleme eklenen piyasa bağlamı (seans/faz/rejim/tehdit/makro): sonradan 'hangi bağlamda ne oldu' için."""
+    try:
+        from services.engine.market_sniffer import market_sniffer
+        return market_sniffer.entry_tag()
+    except Exception:
+        return {}
+
+
 def _get_darwin_learned_boost(symbol: str, market_name: str = "") -> float:
     """
     2 saatlik Darwin Arena periyodunda test edilmiş ampirik sonuçlara göre
@@ -1335,13 +1344,22 @@ async def get_live_buy_sell_wait_matrix():
                     _rows = _sa.archive_history
                     _pol = _lg.policy_now(_rows)
                     _open_here = crypto_open if market == "CRYPTO" else (nasdaq_open if market in ("NASDAQ", "US_STOCK", "STOCK") else bist_open)
-                    _lg_ok = _lg.may_enter(_pol, int(tier), float(ranking_score), _open_here)
+                    try:
+                        from services.engine.market_sniffer import market_sniffer as _ms
+                        _adv = _ms.advice(market)
+                    except Exception:
+                        _adv = {"probe_only": False, "edge": {}, "context": {}}
+                    # Rejim VEYA seans/rejim bağlamı kanıtlı biçimde zararlıysa PROBE (düşük maruziyetle keşif sürer)
+                    _probe = (_pol.get("mode") == "PROBE") or bool(_adv.get("probe_only"))
+                    _eff = _lg.PROBE if _probe else _lg.NORMAL
+                    _lg_ok = _lg.may_enter(_eff, int(tier), float(ranking_score), _open_here)
                     _lg_cool = _lg.loss_streak_cooldown(sym, _rows)
                     _edge_ok = float(m.get("runway_pct") or 0.0) >= 3.0 * _lg.round_trip_cost_pct(market)
                 except Exception as _lge:
                     logger.debug(f"[LOSS GUARD] atlandı: {_lge}")
-                    _lg_ok, _lg_cool, _edge_ok, _pol = True, 0.0, True, {}
-                m["loss_guard"] = {"mode": _pol.get("mode"), "why": _pol.get("why"), "cooldown_s": round(_lg_cool), "edge_ok": _edge_ok}
+                    _lg_ok, _lg_cool, _edge_ok, _pol, _probe, _adv = True, 0.0, True, {}, False, {}
+                m["loss_guard"] = {"mode": "PROBE" if _probe else _pol.get("mode"), "why": _pol.get("why"), "cooldown_s": round(_lg_cool),
+                                   "edge_ok": _edge_ok, "context_edge": (_adv.get("edge") or {}).get("avg_net")}
 
                 can_open = (
                     not _radar_block and
@@ -1386,7 +1404,7 @@ async def get_live_buy_sell_wait_matrix():
                         opened_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                         status="SHADOW_OPEN",
                         confidence_score=ranking_score,
-                        entry_indicators={"score": ranking_score, "market_regime": "DİNAMİK YARIŞ SÜZGECİ", "badge": m.get("badge", ""), "max_holding_hours": 2.5, "max_holding_minutes": 150, "tier": tier, "phase": m.get("momentum_phase")}
+                        entry_indicators={"ctx": _ctx_tag(), "score": ranking_score, "market_regime": "DİNAMİK YARIŞ SÜZGECİ", "badge": m.get("badge", ""), "max_holding_hours": 2.5, "max_holding_minutes": 150, "tier": tier, "phase": m.get("momentum_phase")}
                     )
                     live_trade_manager.shadow_positions[pos_id] = new_shadow_pos
                     

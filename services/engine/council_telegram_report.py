@@ -46,6 +46,9 @@ CHANGELOG: List[tuple] = [
     ("T10", "Zarar araştırması: maliyet düşülünce gölge arena isabeti %40->%21, net -%52.8 (aşırı alım-satım + kriz rejimi girişi); Darwinist giriş kapısı, art arda kayıp karantinası, kazananı koştur"),
     ("T10", "Defter hataları: NEAR için sabit 249.40 sahte giriş, 38 hayalet kopya, çifte kapanış kaydı, TRY zararı USD'ye çıplak ekleniyordu -> düzeltildi"),
     ("T10", "Rastgele (simülasyon) 'Hata Sınıflandırması' grafiği kaldırıldı: gerçek kayıp-neden analizi"),
+    ("T11", "Piyasa Koklama Laboratuvarı: seans takvimi (Tokyo/HK/Londra/BIST/NYSE, yaz saati), ölçülmüş saatlik davranış, küresel tehdit radarı, olay-tepki defteri"),
+    ("T11", "Gölge işlemler bağlam (seans/rejim/tehdit) etiketli; bağlam bazlı maliyet-düşülmüş beklenti öğrenilir; kötü bağlamda PROBE (laboratuvar durmaz)"),
+    ("T11", "Folklor 'Kanlı Pazartesi/Salı trend günü' puanları kaldırıldı: yalnız ölçülmüş bağlam beklentisi (n>=8 puan, n>=30 lot [0.6,1.15])"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
 CHANGELOG_SHOW = 6
@@ -214,6 +217,17 @@ class CouncilTelegramReporter:
         except Exception:
             d["loss"] = None
 
+        try:
+            from services.engine.market_sniffer import market_sniffer
+            sn = market_sniffer.snapshot(now)
+            d["sniff"] = {"ctx": sn["context"], "next": sn["next_session_open"], "threat": sn["threat"]["level"],
+                          "threat_cats": {k: v["level"] for k, v in (sn["threat"].get("categories") or {}).items() if v["level"] >= 1},
+                          "crypto_clock": sn["clock"]["CRYPTO"], "worst": sn["edge_worst"][:1], "best": sn["edge_best"][:1],
+                          "reactions": {t: v.get("1h", {}).get("CRYPTO") for t, v in sn["event_reactions"].items() if t.startswith("SESSION_OPEN")},
+                          "learning": sn["learning"], "advice": {m: (a["size_mult"], a["probe_only"]) for m, a in sn["advice"].items()}}
+        except Exception:
+            d["sniff"] = None
+
         w = _read_json(os.path.join(self.data_dir, "darwin_learned_weights.json"), {})
         act = lambda m: [s for s, v in (m or {}).items() if _f((v or {}).get("expires_at")) > now]
         d["darwin"] = {"winners": act(w.get("proven_winners")), "penalized": act(w.get("penalized_symbols"))}
@@ -328,8 +342,33 @@ class CouncilTelegramReporter:
         else:
             L.append("• Arşivde yeterli kapanmış gölge işlem yok.")
 
+        sf = d.get("sniff")
         L.append("")
-        L.append("<b>6) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
+        L.append("<b>6) Piyasa koklama (seans / tehdit / olay-tepki)</b>")
+        if sf:
+            c = sf["ctx"]
+            nx = sf["next"] or {}
+            L.append(f"• Şimdi: <b>{_esc(c['session'])}</b> ({_esc(c['phase'])}) • rejim {_esc(c['regime'])} • tehdit seviyesi {sf['threat']}"
+                     + (f" ({_esc(', '.join(sf['threat_cats']))})" if sf["threat_cats"] else ""))
+            if nx:
+                L.append(f"• Sonraki seans açılışı: {_esc(nx.get('session'))} ~{nx.get('in_min')} dk sonra")
+            ck = sf["crypto_clock"]["slot"]
+            if ck["n"]:
+                L.append(f"• Bu saat dilimi (kripto, ölçülmüş n={ck['n']}): ort 5dk getiri %{ck['mean_pct']:+.3f}, oynaklık %{ck['vol_pct']:.3f}, yükselen %{ck['up_pct']:.0f}")
+            else:
+                L.append("• Bu saat dilimi için henüz ölçüm yok (örnek birikiyor).")
+            for t, v in sf["reactions"].items():
+                if v:
+                    L.append(f"• {_esc(t)} sonrası +1sa kripto: ort %{v['mean_pct']:+.2f} (n={v['n']}, yükselen %{v['up_pct']:.0f})")
+            for tag, lst in (("⚠ En kötü bağlam", sf["worst"]), ("✅ En iyi bağlam", sf["best"])):
+                for e in lst:
+                    L.append(f"• {tag}: {_esc(' / '.join(map(str, e['key'])))} — n={e['n']}, net ort %{e['avg_net']:+.2f}, isabet %{e['hit']:.0f}")
+            L.append(f"• Öğrenme: {sf['learning']['rows_used']} işlem, {sf['learning']['contexts']} bağlam, {sf['learning']['clock_samples']} saat örneği")
+        else:
+            L.append("• Koklama verisi yok.")
+
+        L.append("")
+        L.append("<b>7) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
         for tur, txt in CHANGELOG[-CHANGELOG_SHOW:]:
             L.append(f"• [{tur}] {_esc(txt)}")
         L.append("")

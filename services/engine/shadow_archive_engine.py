@@ -182,6 +182,7 @@ class ShadowArchiveEngine:
             "duration_minutes": duration_mins,
             "opened_at": getattr(pos, "opened_at", now_str),
             "closed_at": now_str,
+            "context": (getattr(pos, "entry_indicators", None) or {}).get("ctx") or {},
             "market_conditions": {
                 "regime": current_regime,
                 "stance": active_stance,

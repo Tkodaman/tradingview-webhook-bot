@@ -308,3 +308,20 @@ Testler: `test_symbol_news` (23), `test_router_live_matrix` (30, haber payı dah
 
 Testler: `test_loss_guard` (41), `test_router_live_matrix` (33; kapı entegrasyonu dahil). **Hata yakalandı:** `market_router.py` `logger` import etmiyordu (orijinal kodda da `logger.error` NameError verirdi) — düzeltildi.
 **Sınırlar:** 2 günlük, tek rejimli örnek; "kazananı koştur" kuralının etkisi yeni MFE/MAE verisiyle (birkaç gün sonra) ölçülmeli; veri onarımı (dedupe apply) üretim DB'sini değiştirir.
+
+---
+## 11. TUR — Gölge arena = Piyasa Koklama Laboratuvarı (amaca uygun yeniden tasarım)
+
+**Amaç (admin):** gölge arena gerçek işlem gibi otonom al-sat yaparak kendisiyle yarışır, hatalarını süzer; piyasa rejimini, saatlik/dönemsel döngüleri (Asya, Avrupa, ABD, açılış-kapanış öncesi/sonrası tepkiler) ve küresel haber akışının (savaş, salgın, tehdit...) etkisini ölçüp piyasayı **koklar**. Önceki turdaki "defansif kapı" bu amaca ters (kötü bağlamda örnek toplamayı kısıyordu) -> **PROBE**'a çevrildi (laboratuvar durmaz, düşük maruziyetle keşif sürer); gerçek para ayrı katmanda korunur.
+
+| Parça | Ne yapar | Veri |
+|---|---|---|
+| `market_clock.py` | Tokyo/HK/Londra/BIST/NYSE gerçek saatleri (yaz saati), birincil seans etiketi (ASIA / EUROPE / EU_US_OVERLAP / US / OFF_HOURS), ABD açılış-öğle-kapanış fazı; her 5 dk evrenin getirisi/yaygınlığı/oynaklığı örneklenir; hafta-günü×saat ve seans bazında istatistik; endeks zinciri | canlı tick (gerçek) |
+| `threat_radar.py` | Savaş, salgın, terör, yaptırım, afet, siber, bankacılık şokları + yatıştırıcı (ateşkes/aşı); "trade war" gibi yanlış alarmlar dışlanır; seviye 2 için ≥2, seviye 3 için ≥3 bağımsız kaynak; zaman sönümü; seviye≥2 mevcut makro savunmaya flaş verir | news_pulse gerçek RSS/sosyal |
+| `event_reaction.py` | Olay çalışması: seans açılışları, tehdit olayları, makro olaylar sonrası +15dk/+1sa/+4sa gerçek endeks tepkisi; seri aralığı kapsamıyorsa ölçüm YOK | market_clock serisi |
+| `market_sniffer.py` | Gölge işlemlere bağlam etiketi (seans/faz/rejim/tehdit/makro); arşivden (opened_at ile geriye dönük de) bağlam×piyasa maliyet-düşülmüş beklenti, küçük örnekte büzülme; `advice()`: n≥30 ise lot çarpanı [0.6,1.15], kötü bağlamda PROBE | arşiv + yukarıdakiler |
+| Entegrasyon | router: bağlam etiketi + bağlam bazlı PROBE; `order_router`: ölçülmüş bağlam lot çarpanı (sınırlı); `temporal_cyclical_engine`: folklor ("Kanlı Pazartesi", "Salı trend günü", "pre-market front-running" puanları) kaldırıldı, yalnız ölçülmüş beklenti; Telegram raporuna "Piyasa koklama" bölümü; `/api/engine/market-sniffer`, `/api/engine/threat-radar` | |
+
+**İlk koklama (VPS arşivi, 131 işlem, geriye dönük etiketlenmiş):** kripto + AB-ABD örtüşme seansı + PANIC_CRASH: n=13, net ort -%1.32, isabet %8 (en kötü bağlam); kripto OFF_HOURS ≈ nötr; NASDAQ ABD seansı +%0.42 (n=7, küçük örnek). Saatlik/seans takvimi ve olay-tepki profilleri canlı örnekle birkaç günde oluşacak.
+Testler: `test_market_lab` (48; DST, örnekleme matematiği, yanlış alarmlar, olay-tepki, bağlam öğrenme, sınırlar).
+**Sınırlar:** seans takvimi resmi tatilleri bilmez; tehdit sınıflaması anahtar-kelime tahminidir; bağlam beklentisi az örnekte sıfıra büzülür (n<8 nötr); olay-tepki profili için olayların birikmesi gerekir.

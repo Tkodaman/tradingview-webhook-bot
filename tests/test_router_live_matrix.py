@@ -231,9 +231,10 @@ mk("WEAKUSDT", "CRYPTO", change_pct=0.1, rsi=50.0, volume_ratio=1.2, cmf=0.05, x
 res3 = run()
 by3 = {r["symbol"]: r for r in (res3.get("CRYPTO") or res3["grouped"]["CRYPTO"])}
 lgs = [r["loss_guard"] for r in by3.values() if r.get("loss_guard")]
-ok("kriz rejiminde matris loss_guard bilgisi taşır (DEFENSIVE)", bool(lgs) and all(x["mode"] == "DEFENSIVE" for x in lgs), str(lgs[:1]))
+ok("kriz rejiminde matris loss_guard bilgisi taşır (PROBE)", bool(lgs) and all(x["mode"] == "PROBE" for x in lgs), str(lgs[:1]))
 opened = {p.symbol for p in ltm.shadow_positions.values()}
-ok("defansif kapıda tier<3 aday gölgeye alınmaz", not any(by3[s]["tier"] < 3 for s in opened if s in by3), str([(s, by3[s]["tier"]) for s in opened if s in by3]))
+_per_mkt = len([s for s in opened if s in by3])
+ok("PROBE: laboratuvar kapanmaz ama piyasa başına en fazla 1 gölge açılır", _per_mkt <= 1, str(opened))
 LGd.current_regime = lambda: "TRENDING_BULL"; LGd._cache["k"] = None
 _arch.archive_history = []
 ltm.shadow_positions.clear()

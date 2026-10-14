@@ -22,7 +22,10 @@ WINDOW_S = 7 * 86400
 MIN_SAMPLES = 15
 BAD_EXPECTANCY = -0.05        # % (maliyet düşülmüş ort. net getiri) altı: defansif
 GOOD_EXPECTANCY = 0.10
-DEFENSIVE = {"min_tier": 3, "min_score": 80.0, "max_open_per_market": 2}
+# Gölge arena bir LABORATUVAR: kötü rejimde/bağlamda tamamen durmaz (öğrenme için örnek gerekir), "PROBE" = düşük maruziyetle
+# keşif (piyasa başına en fazla 1 açık, skor>=75). Gerçek para korunması ayrı katmanda (market_sniffer.size_mult, makro radar).
+DEFENSIVE = {"min_tier": 2, "min_score": 75.0, "max_open_per_market": 1}
+PROBE = DEFENSIVE
 NORMAL = {"min_tier": 2, "min_score": 70.0, "max_open_per_market": 4}
 COOLDOWN_BASE_S = 1800        # ilk kayıptan sonra 30 dk
 COOLDOWN_MAX_S = 4 * 3600
@@ -79,10 +82,10 @@ def admission_policy(regime: str, stats: Dict[str, Any]) -> Dict[str, Any]:
     """Rejim beklentisine göre giriş kapısı. Veri azsa kriz rejimlerinde ihtiyatlı önsel, diğerlerinde normal."""
     if stats["n"] >= MIN_SAMPLES:
         if stats["avg_net"] < BAD_EXPECTANCY:
-            return dict(DEFENSIVE, mode="DEFENSIVE", why=f"{regime}: n={stats['n']} ort net {stats['avg_net']:+.2f}% < {BAD_EXPECTANCY}%")
+            return dict(DEFENSIVE, mode="PROBE", why=f"{regime}: n={stats['n']} ort net {stats['avg_net']:+.2f}% < {BAD_EXPECTANCY}% -> düşük maruziyetle keşif")
         return dict(NORMAL, mode="NORMAL", why=f"{regime}: n={stats['n']} ort net {stats['avg_net']:+.2f}%")
     if regime in CRASH_REGIMES:
-        return dict(DEFENSIVE, mode="DEFENSIVE", why=f"{regime}: örnek az (n={stats['n']}), kriz rejimi için ihtiyatlı önsel")
+        return dict(DEFENSIVE, mode="PROBE", why=f"{regime}: örnek az (n={stats['n']}), kriz rejimi: düşük maruziyetle keşif")
     return dict(NORMAL, mode="NORMAL", why=f"{regime}: örnek az (n={stats['n']}), normal")
 
 
