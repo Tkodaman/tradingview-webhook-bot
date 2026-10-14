@@ -29,6 +29,8 @@ class DarwinTournamentEngine:
         self.genetics_file = os.path.join(self.data_dir, "darwin_genetics.json")
         
         self.last_snapshot_hour = -1
+        # Tek evrimci kuralı: genleri DarwinArenaRotation (kanıta dayalı) evriltir; bu motor yalnızca hakemlik/arşiv yapar.
+        self.mutation_enabled = False
         self.last_evaluation_time = 0
         
         # Varsayılan Genetik Sıralama Çarpanları
@@ -112,9 +114,19 @@ class DarwinTournamentEngine:
         ]
         massive_candidates.sort(key=lambda x: float(x.get("volume_ratio", 0) or 0), reverse=True)
 
-        def extract_top4(lst: list) -> list:
+        # Sıralama: ham sözlük sırası yerine ortak (gen + rejim + dış sinyal) skoru ve 4/4/2 kotası
+        try:
+            from services.engine.darwin_arena_rotation import darwin_arena_rotation
+            ranked = darwin_arena_rotation.rank_assets(market_ticks)
+            crypto_list = [r["tick"] for r in ranked["CRYPTO"]]
+            nasdaq_list = [r["tick"] for r in ranked["NASDAQ"]]
+            bist_list = [r["tick"] for r in ranked["BIST"]]
+        except Exception as e:
+            logger.warning(f"[DARWIN ARENA] ortak sıralama kullanılamadı, ham liste: {e}")
+
+        def extract_top4(lst: list, limit: int = 4) -> list:
             top4 = []
-            for rank, it in enumerate(lst[:4], 1):
+            for rank, it in enumerate(lst[:limit], 1):
                 p = float(it.get("price", 0) or 0)
                 h = float(it.get("hedef_price", 0) or p * 1.05)
                 h_pct = float(it.get("hedef_pct", 5.0) or 5.0)
@@ -137,8 +149,8 @@ class DarwinTournamentEngine:
             return top4
 
         crypto_gladiators = extract_top4(crypto_list)
-        nasdaq_gladiators = extract_top4(nasdaq_list)
-        bist_gladiators = extract_top4(bist_list)
+        nasdaq_gladiators = extract_top4(nasdaq_list, 4)
+        bist_gladiators = extract_top4(bist_list, 2)
         massive_gladiators = extract_top4(massive_candidates)
 
         if not crypto_gladiators and not nasdaq_gladiators:
@@ -315,7 +327,10 @@ class DarwinTournamentEngine:
     def _apply_darwinian_mutation(self, evaluation: Dict[str, Any]):
         """
         Maç sonuçlarındaki başarı faktörlerini analiz edip dinamik sıralama ağırlıklarını mutasyona uğratır.
+        (Varsayılan KAPALI: tek şampiyon gürültülüdür; evrimi DarwinArenaRotation yürütür.)
         """
+        if not getattr(self, "mutation_enabled", False):
+            return
         try:
             genes = self._load_json(self.genetics_file, default=dict(self.default_ranking_genes))
             

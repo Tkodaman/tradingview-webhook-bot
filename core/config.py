@@ -1,6 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
-from typing import List
+from pydantic import Field, field_validator
+from typing import List, ClassVar, Dict, Tuple
 import json
 import os
 
@@ -9,7 +9,17 @@ RISK_MODE_STATE_FILE = "risk_mode_state.json"
 
 class Settings(BaseSettings):
     passphrase: str
-    trading_mode: str = "LIVE" # PAPER or LIVE (Alpaca Sandbox vs Real)
+    # GÜVENLİ VARSAYILAN: PAPER. (Eski varsayılan LIVE idi: .env'de TRADING_MODE unutulursa
+    # ve trading_mode_state.json yoksa bot gerçek parayla başlıyordu.)
+    trading_mode: str = "PAPER" # PAPER | LIVE | SIMULATION
+    @field_validator("trading_mode", mode="before")
+    @classmethod
+    def _norm_trading_mode(cls, v):
+        """'live', ' Live ' vb. -> 'LIVE'. Tanınmayan değer GÜVENLİ varsayılana (PAPER) düşer
+        (eskiden küçük harfli 'live' is_paper=False yapıp router'da 'Unknown TRADING_MODE' ile pozisyonu yetim bırakıyordu)."""
+        m = str(v or "PAPER").strip().upper()
+        return m if m in ("PAPER", "LIVE", "SIMULATION") else "PAPER"
+
     active_broker: str = "ALPACA" # ALPACA, INTERACTIVE_BROKERS, MIDAS
     allowed_ips: str = "127.0.0.1,localhost,testclient,52.89.214.238,34.212.75.30,54.218.53.128,52.32.178.7,192.168.49.1"
     crypto_paper_budget: float = 2000.0
@@ -25,7 +35,35 @@ class Settings(BaseSettings):
     # Binance API Credentials
     binance_api_key: str = ""
     binance_secret_key: str = ""
+    binance_is_tr: bool = True
+    binance_tr_base_url: str = "https://www.binance.tr"
+    binance_tr_max_positions: int = 4 # Binance TR maksimum eşzamanlı aktif pozisyon kotası
     outbound_proxy: str | None = None
+
+    # --- Yönlendirme politikası (TEK YERDEN, açık) ---------------------------------------
+    # HYBRID MOD (kullanıcı kararı): Binance TR kriptoları TRADING_MODE=PAPER iken de GERÇEK
+    # emirle işlenir (Binance TR'de testnet yok). Bu davranış artık gizli değil, bayrakla açık:
+    # False yaparsanız PAPER modda kripto emirleri de simülasyonda kalır.
+    crypto_live_override: bool = True
+    # True: hisse (Alpaca) emirleri LIVE modda bile paper hesaba gider. Varsayılan False:
+    # hisse, TRADING_MODE'u izler (alım, satım, bakiye ve senkron hep aynı hesabı kullanır).
+    alpaca_force_paper: bool = False
+    # IP beyaz listesi uygulansın mı? (Render/ngrok gibi proxy arkasında kapalı tutun.)
+    enforce_ip_allowlist: bool = False
+
+    # --- Piyasa bazlı maliyet / spread / R:R / kota (her piyasa AYRI değerlendirilir) -----
+    crypto_round_trip_cost_pct: float = 0.40   # 2 x ~%0.15 komisyon + ~%0.10 kayma
+    stock_round_trip_cost_pct: float = 0.10    # komisyonsuz hisse; SEC/FINRA + kayma
+    crypto_max_spread_pct: float = 0.30
+    stock_max_spread_pct: float = 0.15
+    crypto_min_rr: float = 1.5                 # NET (maliyet sonrası) minimum ödül/risk
+    stock_min_rr: float = 1.2
+    quota_crypto: int = 4                      # Darwin disiplini: eşzamanlı gerçek pozisyon
+    quota_nasdaq: int = 4
+    quota_bist: int = 2
+    quota_total: int = 10
+    stock_budget_usd: float = 8000.0           # Alpaca (hisse) yalıtılmış bütçesi
+    webhook_max_latency_ms: int = 3000         # Giriş sinyali için azami gecikme (çıkışlarda uygulanmaz)
     
     # Risk Parameters (Esnetilmiş Aktif İşlem Modu)
     max_risk_score_allowed: float = 88.0 # Tavan risk skoru esnetildi
@@ -54,34 +92,68 @@ class Settings(BaseSettings):
     # Dynamic Risk Mode
     current_risk_mode: str = Field("NORMAL", alias="CURRENT_RISK_MODE")
 
+    # Risk modu tablosu: (max_risk_score, high_risk_threshold, volume_ratio_min, max_capital_per_trade_pct)
+    # TUTARLILIK KURALI: mod ne kadar temkinliyse max_risk ve high_risk_threshold o kadar DÜŞÜK
+    # (pozisyon daha erken küçülür / tavan daha erken kapanır), hacim eşiği o kadar YÜKSEK, kasa payı o kadar KÜÇÜK.
+    # (Eski tabloda CONSERVATIVE için high_risk_threshold(85) > max_risk(80) idi: küçültme basamağı
+    #  hiçbir zaman çalışmıyordu; TIGHT max_risk(90) NORMAL(88)'den daha gevşekti.)
+    RISK_MODE_TABLE: ClassVar[Dict[str, Tuple[float, float, float, float]]] = {
+        "AGGRESSIVE":   (100.0, 75.0, 1.2, 30.0),
+        "NORMAL":       (88.0,  65.0, 1.2, 10.0),
+        "SNIPER":       (85.0,  60.0, 1.5, 10.0),
+        "TIGHT":        (80.0,  55.0, 1.5, 8.0),
+        "CONSERVATIVE": (70.0,  50.0, 2.0, 5.0),
+    }
+
+    def _apply_risk_table(self, mode: str):
+        key = mode.upper()
+        if key not in self.RISK_MODE_TABLE:
+            key = "NORMAL"
+        (self.max_risk_score_allowed, self.high_risk_threshold,
+         self.volume_anomaly_ratio_threshold, self.max_capital_per_trade_pct) = self.RISK_MODE_TABLE[key]
+        self.current_risk_mode = key
+
     def apply_risk_mode(self, mode: str):
-        self.current_risk_mode = mode.upper()
-        if self.current_risk_mode == "SNIPER":
-            self.max_risk_score_allowed = 92.0
-            self.high_risk_threshold = 82.0
-            self.volume_anomaly_ratio_threshold = 1.5
-            self.max_capital_per_trade_pct = 10.0
-        elif self.current_risk_mode == "AGGRESSIVE":
-            self.max_risk_score_allowed = 100.0  # Çok yüksek tolerans (cüretkar saldırı)
-            self.high_risk_threshold = 50.0
-            self.volume_anomaly_ratio_threshold = 1.2 # Hacim kilidi (Volume Anomaly Guard) eski haline 1.2 olarak ayarlandı
-            self.max_capital_per_trade_pct = 30.0 # Bütçenin 1/3'ünü tek işleme basabilir
-        elif self.current_risk_mode == "TIGHT":
-            self.max_risk_score_allowed = 90.0
-            self.high_risk_threshold = 75.0
-            self.volume_anomaly_ratio_threshold = 1.5
-            self.max_capital_per_trade_pct = 8.0
-        elif self.current_risk_mode == "CONSERVATIVE":
-            self.max_risk_score_allowed = 80.0
-            self.high_risk_threshold = 85.0
-            self.volume_anomaly_ratio_threshold = 2.0
-            self.max_capital_per_trade_pct = 5.0
-        else: # NORMAL
-            self.max_risk_score_allowed = 88.0
-            self.high_risk_threshold = 65.0
-            self.volume_anomaly_ratio_threshold = 1.2
-            self.max_capital_per_trade_pct = 10.0
+        self._apply_risk_table(mode)
         self._persist_risk_mode()
+
+    def set_risk_mode(self, mode: str):
+        """Geriye dönük uyumluluk: consecutive_loss_breaker eskiden bu adı çağırıyordu (metot yoktu)."""
+        self.apply_risk_mode(mode)
+
+    @property
+    def is_paper(self) -> bool:
+        """Tek tanım: LIVE dışındaki her mod (PAPER/SIMULATION) paper sayılır.
+        (Kodun bir kısmı `== "PAPER"`, bir kısmı `!= "LIVE"` kullanıyordu; SIMULATION modunda
+        `== "PAPER"` yanlışlıkla CANLI broker seçiyordu.)"""
+        return str(self.trading_mode).upper() != "LIVE"
+
+    @property
+    def alpaca_paper(self) -> bool:
+        """Alpaca (hisse) için TEK paper/live kararı: alım, satım, bakiye, senkron hep aynı hesabı kullanır."""
+        return self.is_paper or bool(self.alpaca_force_paper)
+
+    @property
+    def binance_paper(self) -> bool:
+        """Binance (kripto) için TEK paper/live kararı.
+        Binance TR'de testnet yoktur; crypto_live_override=True iken TR emirleri PAPER modda bile gerçektir."""
+        if self.binance_is_tr and self.crypto_live_override:
+            return False
+        return self.is_paper
+
+    def max_positions_for(self, market: str) -> int:
+        """Piyasa başına eşzamanlı gerçek pozisyon kotası (TEK TANIM).
+        Eskiden: order_router 4/4/2 (ölü kod), live_stream hisse için 12, RISK_PARAMS 8/4/4, config 6/4 diyordu."""
+        m = str(market).upper()
+        if m == "CRYPTO":
+            venue = self.binance_tr_max_positions if self.binance_is_tr else self.crypto_max_positions
+            return max(1, min(int(venue), int(self.quota_crypto)))
+        if m == "BIST":
+            return int(self.quota_bist)
+        return int(self.quota_nasdaq)
+
+    def paper_for(self, market: str) -> bool:
+        return self.binance_paper if str(market).upper() == "CRYPTO" else self.alpaca_paper
 
     def _persist_risk_mode(self):
         # Sunucu yeniden baslasa (reload=True) veya sayfa yenilense bile secili
@@ -92,8 +164,13 @@ class Settings(BaseSettings):
         except Exception:
             pass
 
+    VALID_TRADING_MODES: ClassVar[Tuple[str, ...]] = ("PAPER", "LIVE", "SIMULATION")
+
     def apply_trading_mode(self, mode: str):
-        self.trading_mode = mode.upper()
+        m = str(mode).upper().strip()
+        if m not in self.VALID_TRADING_MODES:
+            raise ValueError(f"Geçersiz trading modu: {mode!r}. Geçerli: {self.VALID_TRADING_MODES}")
+        self.trading_mode = m
         self._persist_trading_mode()
 
     def _persist_trading_mode(self):
@@ -110,7 +187,7 @@ class Settings(BaseSettings):
             with open(TRADING_MODE_STATE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             saved_mode = data.get("trading_mode")
-            if saved_mode:
+            if saved_mode and saved_mode.upper() in self.VALID_TRADING_MODES:
                 self.trading_mode = saved_mode.upper()
         except Exception:
             pass
@@ -136,5 +213,7 @@ class Settings(BaseSettings):
         return [ip.strip() for ip in self.trusted_proxy_ips.split(",") if ip.strip()]
 
 settings = Settings()
+# Başlangıçta mod tablosunu uygula (aksi halde varsayılan alan değerleri ile NORMAL tablosu çelişiyordu)
+settings._apply_risk_table(settings.current_risk_mode)
 settings.load_persisted_risk_mode()
 settings.load_persisted_trading_mode()

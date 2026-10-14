@@ -206,7 +206,34 @@ class ShadowArchiveEngine:
             }
         }
 
-        # 1. Ana arşive ekle
+        
+        # [DARWIN FIX-3] SQLite trade_history tablosuna da kayit at (ML beslenmesi icin)
+        try:
+            import sqlite3, time as _time
+            db_path = "bot_database.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute("""
+                INSERT OR IGNORE INTO trade_history
+                (pos_id, symbol, side, entry_price, exit_price, quantity, net_pnl, reason, opened_at, closed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                record.get("archive_id", f"ARC-{int(_time.time())}"),
+                record["symbol"],
+                record["side"],
+                record["entry_price"],
+                record["exit_price"],
+                1.0,
+                record["pnl_pct"],
+                record["execution_scenario"]["exit_reason"],
+                record.get("opened_at", ""),
+                record["closed_at"],
+            ))
+            conn.commit()
+            conn.close()
+        except Exception as _db_err:
+            pass  # DB hatasi kritik degil, devam et
+
+# 1. Ana arşive ekle
         self.archive_history.append(record)
         self._save_archive()
 

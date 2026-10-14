@@ -32,41 +32,42 @@ class OpportunityRotationEngine:
             # Kasa dolmamış, rotasyona gerek yok, direkt alınabilir
             return {"rotate": False, "reason": "Kasa henüz dolmamış, doğrudan alım yapılabilir."}
             
-        # 2. Aşama: İçerideki En Zayıf Halkayı Bul (Quant & Risk Guard)
-        # İçerideki pozisyonları değerlendir
+        # 2. Aşama: SIFIR ZARAR TOLERANSI (ASLA ZARAR ETMİYORUZ)
+        # Rotasyon için sadece kârda olan (veya başa-baş) pozisyonlar kâr kilidi ile hasat edilebilir!
+        profitable_positions = [pos for pos in active_positions if getattr(pos, 'unrealized_pnl_pct', 0.0) >= 0.0]
+        if not profitable_positions:
+            return {"rotate": False, "reason": "SIFIR ZARAR KURALI: Mevcut pozisyonlar henüz kâra geçmedi. Zararla rotasyon yapılması yasaktır."}
+            
         weakest_position = None
         weakest_score = 999
         
-        for pos in active_positions:
-            # Puanlamayı simüle et (Burada pos'un canlı verisine göre gerçek bir puan hesaplanabilir,
-            # ancak biz basitleştirmek için PnL durumuna bakıyoruz)
+        for pos in profitable_positions:
             pnl_pct = getattr(pos, 'unrealized_pnl_pct', 0.0)
-            
-            # Eğer varlık çok kârda ise (+%5 üzeri) doygunluğa ulaşmış olabilir, rotasyona uygundur (Take Profit)
-            # Eğer varlık ekside ise ve uzun süredir hareket etmiyorsa (Ölü Toprak), kesilmeye uygundur
-            
-            pos_score = 10 # Temel puan
-            if pnl_pct > 5.0:
-                pos_score -= 5 # Kâr doygunluğu (Kesilmesi kolay)
-            elif pnl_pct < 0.0:
-                pos_score -= 2 # Zararda olan (Kanayan)
+            # En çok kâr etmiş veya doygunluğa ulaşmış varlığı seç (Kâr cebe atılarak rotasyon yapılır)
+            pos_score = 10
+            if pnl_pct >= 4.0:
+                pos_score = 2  # Kâr doygunluğu yüksek, güvenle hasat edilir
+            elif pnl_pct >= 1.5:
+                pos_score = 5  # Kârda, yer açılabilir
+            else:
+                pos_score = 8  # Henüz koşunun başında
                 
             if pos_score < weakest_score:
                 weakest_score = pos_score
                 weakest_position = pos
                 
         if not weakest_position:
-            return {"rotate": False, "reason": "Değerlendirilecek aktif pozisyon bulunamadı."}
+            return {"rotate": False, "reason": "Rotasyona uygun kârlı pozisyon bulunamadı."}
             
         # 3. Aşama: Olasılık Matrisini Çarpıştır (Cross-Probability)
         if (new_score - weakest_score) >= self.MIN_SCORE_GAP_FOR_ROTATION:
-            # Rotasyon Kararı ONAYLANDI (Çok nadir bir durum)
             weak_sym = getattr(weakest_position, 'symbol', "Bilinmiyor")
+            weak_pnl = getattr(weakest_position, 'unrealized_pnl_pct', 0.0)
             return {
                 "rotate": True,
                 "target_to_close": weak_sym,
                 "target_to_open": new_symbol,
-                "reason": f"[ACIMASIZ ROTASYON]: Dışarıda {new_symbol} (Skor: {new_score}, Hacim: {new_vol}x) adında MUAZZAM bir fırsat belirdi! İçerideki uyuyan/zayıf {weak_sym} varlığı %0.5 zararla bile olsa acımasızca KESİLİP sermaye bu rokete aktarılmalıdır."
+                "reason": f"[SIFIR ZARARLI OTONOM ROTASYON]: Dışarıda {new_symbol} (Skor: {new_score}, Hacim: {new_vol}x) adında MUAZZAM bir fırsat belirdi! İçerideki kârlı {weak_sym} (+%{weak_pnl:.2f}) kârı kilitlenerek sermaye bu yeni rokete aktarılıyor."
             }
             
         return {"rotate": False, "reason": f"Puan farkı ({new_score} vs {weakest_score}) rotasyon riskini göze alacak kadar yüksek değil."}

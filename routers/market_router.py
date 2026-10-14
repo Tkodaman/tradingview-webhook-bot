@@ -13,6 +13,9 @@ rsi_history = {}
 _macro_voice_state = {"CRYPTO": {"last_spoken": 0}, "NASDAQ": {"last_spoken": 0}, "BIST": {"last_spoken": 0}}
 
 def speak_turkish(text):
+    import platform
+    if platform.system() != "Windows":
+        return
     import requests, urllib.parse, subprocess, time, os
     try:
         url = f'https://translate.google.com/translate_tts?ie=UTF-8&q={urllib.parse.quote(text)}&tl=tr&client=tw-ob'
@@ -41,6 +44,66 @@ _CACHE_TTL = 6  # saniye (hızlı akış + sıfır CPU yığılması)
 _matrix_lock = asyncio.Lock()
 _score_history = {}  # { "AAPL": [(timestamp, score), ...], ... }
 _last_rankings = {}   # market -> {symbol: rank}
+
+# ── DARWINİSTİK KAPALI DEVRE ÖĞRENME AĞIRLIKLARI (2 SAATLİK EVRİM ÖNBELLEĞİ) ──
+_darwin_weights_cache = {"data": {}, "ts": 0}
+_DARWIN_WEIGHTS_FILE = "data/darwin_learned_weights.json"
+NON_TRADABLE_BENCHMARKS = {
+    "VIX", "SPY", "QQQ", "DIA", "IWM", "DXY", "USDOLLAR", "XU100", "BIST100", "BTC.D", "ETH.D", "USDT.D"
+}
+
+def _get_darwin_learned_boost(symbol: str, market_name: str = "") -> float:
+    """
+    2 saatlik Darwin Arena periyodunda test edilmiş ampirik sonuçlara göre
+    varlığa canlı skorlama desteği (+3.5 - +4.0) veya sahte kırılım cezası (-7.0) verir.
+    Ayrıca Varlık Grubu x Piyasa Rejimi çıkarımlarını da hesaba katar.
+    Dosyayı her 30 saniyede bir yeniden okuyarak CPU dostu önbellekleme yapar.
+    """
+    global _darwin_weights_cache
+    now = time.time()
+    if (now - _darwin_weights_cache["ts"]) > 30:
+        try:
+            import json, os
+            if os.path.exists(_DARWIN_WEIGHTS_FILE):
+                with open(_DARWIN_WEIGHTS_FILE, "r", encoding="utf-8") as f:
+                    _darwin_weights_cache["data"] = json.load(f)
+            else:
+                _darwin_weights_cache["data"] = {}
+        except Exception:
+            pass
+        _darwin_weights_cache["ts"] = now
+
+    weights = _darwin_weights_cache.get("data", {})
+    if not weights:
+        return 0.0
+
+    clean_sym = symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+    base_boost = 0.0
+
+    # 1. Kanıtlanmış Kazananlar (Proven Winners) Bonusu
+    proven_winners = weights.get("proven_winners", {})
+    if clean_sym in proven_winners or symbol.upper() in proven_winners:
+        boost_info = proven_winners.get(clean_sym) or proven_winners.get(symbol.upper(), {})
+        expires_at = boost_info.get("expires_at", 0)
+        if expires_at == 0 or now < expires_at:
+            base_boost += float(boost_info.get("score_bonus", 3.5))
+
+    # 2. Sahte Kırılım / Zarar Cezası (Penalized / Toxic Breakouts)
+    penalized = weights.get("penalized_symbols", {})
+    if clean_sym in penalized or symbol.upper() in penalized:
+        pen_info = penalized.get(clean_sym) or penalized.get(symbol.upper(), {})
+        expires_at = pen_info.get("expires_at", 0)
+        if expires_at == 0 or now < expires_at:
+            base_boost += float(pen_info.get("score_penalty", -7.0))
+
+    # 3. Varlık Grubu x Rejim Uyumluluk Çıkarımı
+    regime_adaptations = weights.get("regime_group_adaptations", {})
+    if market_name and market_name in regime_adaptations:
+        m_adapt = regime_adaptations.get(market_name, {})
+        base_boost += float(m_adapt.get("group_score_boost", 0.0))
+
+    return base_boost
+
 
 def _hysteresis_sort(items, market_name: str):
     """
@@ -184,8 +247,9 @@ async def get_live_buy_sell_wait_matrix():
             except Exception:
                 duration_mins = 0
 
-            # 6 SAAT KURALI: En fazla 6 saat (360 dakika) pozisyonda tutulur!
-            is_timeout = (duration_mins >= 360)
+            # 1 SAAT KURALI: En fazla 1 saat (60 dakika) yarışta tutulur!
+            # Kullanıcı Direktifi: 1 saat sonra yeni podyum adayları eklenerek sistem kendiyle yarışır.
+            is_timeout = (duration_mins >= 60)
             is_tp = price >= shadow_p.target_profit_price
             is_sl = price <= shadow_p.stop_loss_price
             
@@ -193,8 +257,8 @@ async def get_live_buy_sell_wait_matrix():
                 from services.engine.experience_memory_engine import experience_memory_engine, TradePostMortem
                 is_win = price >= shadow_p.entry_price
                 if is_timeout and not is_tp and not is_sl:
-                    exit_reason = f"Zaman Stopu (6 Saat Doldu - {duration_mins} dk)"
-                    lesson = f"Gölge Arena: 6 saatlik maksimum tutma süresi doldu. Piyasa fiyatından kapatıldı ({'Kâr: %' if is_win else 'Zarar: %'}{shadow_p.unrealized_pnl_pct:.2f})."
+                    exit_reason = f"Zaman Stopu & 1 Saatlik Podyum Rotasyonu ({duration_mins} dk)"
+                    lesson = f"Gölge Arena: 1 saatlik yarış süresi doldu. Pozisyon kapatıldı, podyumdaki yeni aday yarışa alınıyor ({'Kâr: %' if is_win else 'Zarar: %'}{shadow_p.unrealized_pnl_pct:.2f})."
                 elif is_tp:
                     exit_reason = "Otonom TP (Kâr Alındı)"
                     lesson = f"Gölge Arena: Hedef kâr seviyesine ulaşıldı (+%{shadow_p.unrealized_pnl_pct:.2f})."
@@ -223,10 +287,53 @@ async def get_live_buy_sell_wait_matrix():
                 experience_memory_engine.save_memory()
                 shadow_p.status = "CLOSED_TEST"
                 
+                # Kalıcı arşive ve Darwin evrim motoruna mühürle
+                try:
+                    from services.engine.shadow_archive_engine import shadow_archive_engine
+                    from services.engine.darwin_evolution_engine import darwin_evolution_engine
+                    
+                    shadow_archive_engine.record_shadow_closed(
+                        pos=shadow_p,
+                        exit_price=price,
+                        exit_reason=exit_reason,
+                        is_success=is_win,
+                        duration_mins=duration_mins
+                    )
+                    
+                    darwin_evolution_engine.record_trade_experience({
+                        "trade_id": shadow_p.id,
+                        "symbol": shadow_p.symbol,
+                        "market": shadow_p.market,
+                        "side": shadow_p.side,
+                        "entry_price": shadow_p.entry_price,
+                        "exit_price": price,
+                        "pnl_amount": shadow_p.unrealized_pnl,
+                        "pnl_pct": shadow_p.unrealized_pnl_pct,
+                        "is_win": is_win,
+                        "exit_reason": exit_reason,
+                        "duration_minutes": duration_mins,
+                        "market_regime": shadow_p.entry_indicators.get("market_regime", "DİNAMİK YARIŞ SÜZGECİ"),
+                        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    })
+                except Exception as ex_arch:
+                    logger.error(f"[SHADOW CLOSE HOOK] Arşiv ve Darwin kaydetme hatası: {ex_arch}")
+
+                # Kapanan varlığa 120 dakika dinlenme karantinası koy (Sürekli alıp satma döngüsünü engelle)
+                clean_sym_key = sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+                if hasattr(live_trade_manager, "shadow_cooldown"):
+                    live_trade_manager.shadow_cooldown[clean_sym_key] = time.time() + 7200
+
                 # Kapalı pozisyonu bellekten sil ve slotu aç
                 keys_to_del = [k for k, p in live_trade_manager.shadow_positions.items() if p.id == shadow_p.id or k == sym]
                 for k in keys_to_del:
                     live_trade_manager.shadow_positions.pop(k, None)
+
+                # Kalan aktif pozisyonları diske atomik yedekle
+                try:
+                    from services.engine.shadow_archive_engine import shadow_archive_engine
+                    shadow_archive_engine.save_active_positions(live_trade_manager.shadow_positions)
+                except Exception:
+                    pass
 
                 try:
                     from services.engine.bot_thought_stream import bot_thought_stream
@@ -394,18 +501,19 @@ async def get_live_buy_sell_wait_matrix():
             if momentum_phase not in ("PANIC_DUMP", "BLEEDING"):
                 momentum_phase = "DEAD_VOLUME"
             risk_block_reason = f"💀 Ölü Tahta (Hacim Yok: {vol_ratio}x)"
-        elif fakeout_res.is_fakeout:
-            score -= 10
+        elif fakeout_res.is_fakeout and fakeout_res.confidence >= 0.90:
+            score -= 8
             if momentum_phase not in ("PANIC_DUMP", "BLEEDING"):
                 momentum_phase = "FAKEOUT_RISK"
             short_reason = fakeout_res.reason.split(":")[-1].strip() if ":" in fakeout_res.reason else fakeout_res.reason
             risk_block_reason = f"🚨 Sahte Kırılım ({short_reason})"
+        elif fakeout_res.is_fakeout:
+            score -= 3  # Soft fakeout: Hard block yok, sadece puan indirimi
         elif vol_ratio < 0.85 and not is_spring_setup:
-            # Yay gerilmiş cevherlerde sakin hacim akümülasyondur (Jesse Livermore kuralı), ceza verilmez!
-            score -= 3
+            # Yay gerilmiş cevherlerde ve seans başlarında sakin hacim akümülasyondur, hard block kaldırıldı!
+            score -= 1.5
             if momentum_phase not in ("PANIC_DUMP", "BLEEDING"):
-                momentum_phase = "VOLUME_RISK"
-            risk_block_reason = f"💤 Hacimsiz (Vol: {vol_ratio}x)"
+                momentum_phase = "LOW_VOLUME_ACCUMULATION"
         elif adx < 20.0 and chg > 0.5 and not ema_golden and vol_ratio < 1.2 and not is_spring_setup:
             score -= 2
             if momentum_phase not in ("PANIC_DUMP", "BLEEDING"):
@@ -519,22 +627,21 @@ async def get_live_buy_sell_wait_matrix():
                 reason = f"🔥 Aşırı Şişkinlik (RSI={rsi:.1f})"
             else:
                 reason = "📉 Negatif MACD (Satıcı Baskısı)"
-        elif score >= 6 and vol_ratio >= 2.5:
+        elif score >= 5 and vol_ratio >= 1.8:
             decision = "BUY"
             badge = "🟢 EXPLOSIVE_BREAKOUT"
             reason = f"Hacim Patlaması (Vol: {vol_ratio:.1f}x) ve Yüksek Skor ({score})"
             
-            # Detaylı Neden Ekleme (Opsiyonel)
-            adx_val = _number(data.get("adx"), 0.0)
+            # Detaylı Neden Ekleme
             if data.get("vwap_bullish", False):
                 reason += " | VWAP Üstü Kurumsal Destek"
             elif data.get("ema_golden_cross", False):
                 reason += " | EMA Golden Cross (20>50>200)"
                 
-        elif rsi_climbed_from_40 and vol_ratio >= 1.6 and score >= 4:
+        elif (42.0 <= rsi <= 68.0) and vol_ratio >= 1.2 and score >= 3:
             decision = "BUY"
             badge = "🟢 MOMENTUM_BUY"
-            reason = f"Hacimli RSI İvmesi (Vol: {vol_ratio:.1f}x, Skor: {score})"
+            reason = f"Hacimli RSI İvmesi (RSI: {rsi:.1f}, Vol: {vol_ratio:.1f}x, Skor: {score})"
 
         elif is_spring_setup and score >= 2:
             # 💎 KULLANICI KURALI: Henüz gitmemiş, değeri altında, patlamaya hazır dip cevheri!
@@ -546,6 +653,11 @@ async def get_live_buy_sell_wait_matrix():
             decision = "BUY"
             badge = "🌟 AKÜMÜLASYON"
             reason = f"🌟 GÜVENLİ GİRİŞ: EMA Golden Cross + CMF {cmf:.2f} Para Girişi | Erken Bölge (%{chg:+.1f})"
+
+        elif score >= 3 and is_candle_green and 0.2 <= chg <= 3.0 and vol_ratio >= 1.0:
+            decision = "BUY"
+            badge = "🟢 POZİTİF_AKIM"
+            reason = f"Sağlıklı Fırsat Akışı (Skor: {score}, Vol: {vol_ratio:.1f}x, İvme: %{chg:+.1f})"
         else:
             decision = "WAIT"
             badge = "🟡 WAIT_PATIENT"
@@ -641,17 +753,17 @@ async def get_live_buy_sell_wait_matrix():
         is_green_candle = (price >= candle_open) if candle_open > 0 else True
         peak_drawdown_pct = ((candle_high - price) / candle_high * 100.0) if candle_high > 0 else 0.0
 
-        # ── DİLİM 1: RSI MOMENTUM (%20) ──────────────────────────────────────
-        # [KONSEY v3 DÜZELTMESİ G1.1/G1.10]: Band sınırları <= kullanılarak
-        # RSI=72 artık tam 'ideal ivme' (rsi_raw=1.0) alıyor.
-        # Önceki '< 72' koşulu RSI=72'yi 0.4'e düşürüyordu (YANLIŞ).
-        if   rsi < 35:    rsi_raw = 0.0  # Serbest düşüş
-        elif rsi < 45:    rsi_raw = 0.3  # Aşırı satım
-        elif rsi < 55:    rsi_raw = 0.5  # Nötr birikim
-        elif rsi < 65:    rsi_raw = 0.8  # Trend başladı
-        elif rsi <= 72:   rsi_raw = 1.0  # İdeal ivme (65-72 arası tam max) ← DÜZELTİLDİ
-        elif rsi < 78:    rsi_raw = 0.4  # Aşırı alım yaklaşıyor
-        else:             rsi_raw = 0.0  # Düzeltme riski
+        # ── DİLİM 1: RSI MOMENTUM & ÖN-KIRILIM PİSTİ (%20) ───────────────────
+        # KULLANICI İLKESİ: 'Yükselmiş olanlar değil, yükselmeye en yakın adaylar yarışmalı!'
+        # İdeal Erken Kalkış Bölgesi (RSI 46-58): Varlık dipte tabanını yapmış, yönünü yukarı çevirmiş,
+        # önünde %5-%10 temiz yükseliş alanı (runway) olan gerçek patlamaya hazır adaydır.
+        # RSI 65 üstü ise çoktan primlenmiş, tepeden maliyetlenme ve kâr satışı riski taşıyan varlıktır.
+        if   rsi < 35:    rsi_raw = 0.05  # Aşırı zayıf / kanama
+        elif rsi < 46:    rsi_raw = 0.40  # Dipten toparlanma evresi
+        elif rsi <= 58:   rsi_raw = 1.00  # 🎯 İDEAL ÖN-KIRILIM PİSTİ (Yay Gerildi, Önü Açık!)
+        elif rsi <= 64:   rsi_raw = 0.70  # Trend başladı (Kabul edilebilir)
+        elif rsi <= 70:   rsi_raw = 0.25  # Zaten primlendi / Kâr realizasyonu riski yüksek
+        else:             rsi_raw = 0.00  # Aşırı şişkin / FOMO tuzağı (Trene sondan binme)
         slice_rsi = rsi_raw * 20.0
 
         # Sıkışma / Yay Gerilme Ön-Tespiti (Henüz yükselmemiş dip cevherlerini koru)
@@ -783,16 +895,13 @@ async def get_live_buy_sell_wait_matrix():
         slice_technical = tech_score * 20.0
 
         # ── DİLİM 4: GÜNLÜK FİYAT DEĞİŞİMİ (%10) ────────────────────────────
-        # 0.5%-2.5%: Uyanış sinyali (ideal erken giriş)
-        # >7%: Trene sondan binme (FOMO riski)
-        # <0%: Düşüşte (olumsuz)
-        if   0.5 <= chg_pct <= 2.5:  chg_raw = 1.0   # Taze erken uyanış (ideal)
-        elif 2.5 < chg_pct <= 5.0:   chg_raw = 0.80  # Momentum var
-        elif 5.0 < chg_pct <= 7.0:   chg_raw = 0.40  # Zaten ısındı / dikkat
-        elif chg_pct > 7.0:          chg_raw = 0.05  # Geç kalındı / FOMO riski (RSR vb.)
-        elif 0.0 <= chg_pct < 0.5:   chg_raw = 0.60  # Taban / konsolidasyon
-        elif -2.0 <= chg_pct < 0.0:  chg_raw = 0.15  # Düşüşte (ceza)
-        else:                        chg_raw = 0.0   # Sert düşüş / kanama
+        # KULLANICI İLKESİ: Fiyatı çoktan fırlamış varlıklar değil, sıkışmış adaylar ödüllendirilir.
+        if   -0.5 <= chg_pct <= 1.5:  chg_raw = 1.00  # 🎯 YAY GERİLDİ: Henüz primlenmedi, patlamaya en yakın!
+        elif 1.5 < chg_pct <= 3.0:    chg_raw = 0.70  # Taze kırılım başladı (kabul edilebilir)
+        elif 3.0 < chg_pct <= 5.0:    chg_raw = 0.25  # Zaten ısındı / Kâr satışı riski
+        elif chg_pct > 5.0:           chg_raw = 0.05  # Geç kalındı / FOMO kalkanı (Trene sondan binme)
+        elif -2.0 <= chg_pct < -0.5:  chg_raw = 0.35  # Taban arayışı / konsolidasyon
+        else:                         chg_raw = 0.00  # Sert düşüş / kanama
         slice_change = chg_raw * 10.0
 
         # ── DİLİM 5: ML GEÇMİŞİ / DENEYİM HAFIZASI (%15) ────────────────────
@@ -861,40 +970,57 @@ async def get_live_buy_sell_wait_matrix():
 
         # ══════════════════════════════════════════════════════════════════════
         # YÜKSEK KONSEY: TEKİL OTORİTER SEMANTİK DURUM MAKİNESİ
-        # (ÇELİŞKİSİZ, SIFIR BİNDİRME, KORKU/ANALİZ FELCİ ZİNCİRLERİ KIRILMIŞTIR)
+        # KULLANICI DİREKTİFİ: "asla bir varlık iğne öncesi veya yüksekten alınmayacak . 
+        # erken yükselmeye en yakın aday podyumda listelenecek!"
         # ══════════════════════════════════════════════════════════════════════
 
-        # Durum Şartları (Hiyerarşik ve Birbiriyle Çakışmayan Mantık)
-        is_early_missile = (
-            vol_ratio >= 1.4
-            and (xray_ratio >= 1.08 or cmf >= 0.04)
-            and (48.0 <= rsi <= 72.0)
-            and (0.0 <= chg_pct <= 4.5)
-            and is_green_candle
-            and peak_drawdown_pct <= 2.2
+        # ⏸️ GEÇ KALINMIŞ MOMENTUM / TEPEDEN ALMA / İĞNE TUZAĞI TESPİTİ
+        # Fiyat çoktan primlenmişse (>%1.8), RSI şişmişse (>56), zirveden iğne atmışsa (>%1.2)
+        # veya gün içi aralığın tavanındaysa (>%68) KESİNLİKLE PODYUMUN TEPESİNE GEÇEMEZ!
+        pos_in_candle = ((price - low) / (high - low)) if (high > low and price > 0) else 0.5
+        is_late_fomo = (
+            chg_pct > 1.8 
+            or rsi > 56.0 
+            or peak_drawdown_pct > 1.2
+            or pos_in_candle > 0.68
+        )
+
+        # 💎 1. VCP SIKIŞMASI (YAY GERİLDİ - EN ÖNCELİKLİ PODYUM #1 ADAYI)
+        # Fiyat henüz primlenmemiş (-0.8 ile +1.5 arası), CMF veya XR para girişini onaylıyor,
+        # RSI 36-54 bandında (şişmemiş), üst fitil/iğne yok (<=%1.2) ve önünde en az %4 temiz runway var!
+        is_coiled_spring = (
+            (-0.8 <= chg_pct <= 1.5)
+            and (cmf >= 0.01 or xray_ratio >= 1.04)
+            and (36.0 <= rsi <= 54.0)
+            and peak_drawdown_pct <= 1.2
+            and pos_in_candle <= 0.65
             and runway_pct >= 4.0
             and not is_deadly_trap
         )
 
-        is_coiled_spring = (
-            (-0.5 <= chg_pct <= 2.2)
-            and (cmf >= 0.01 or xray_ratio >= 1.02)
-            and (38.0 <= rsi <= 64.0)
-            and peak_drawdown_pct <= 2.0
+        # 🚀 2. TAZE ERKEN KIRILIM (Sadece taze dip kırılımında, RSI<=55 ve Chg<=1.6 iken geçerli!)
+        is_early_missile = (
+            vol_ratio >= 1.5
+            and (xray_ratio >= 1.10 or cmf >= 0.04)
+            and (45.0 <= rsi <= 55.0)
+            and (0.2 <= chg_pct <= 1.6)
+            and is_green_candle
+            and peak_drawdown_pct <= 1.2
+            and pos_in_candle <= 0.65
             and runway_pct >= 4.0
-            and not is_early_missile
             and not is_deadly_trap
+            and not is_coiled_spring
         )
 
         is_accumulating = (
-            (cmf >= 0.04 and vol_ratio >= 1.2 and chg_pct >= 0.0 and 42.0 <= rsi <= 68.0 and is_green_candle)
+            (cmf >= 0.04 and vol_ratio >= 1.1 and chg_pct >= -0.5 and chg_pct <= 1.6 and 40.0 <= rsi <= 55.0 and is_green_candle)
             and not is_early_missile
             and not is_coiled_spring
             and not is_deadly_trap
         )
 
         is_relative_strength = (
-            (chg_pct >= 0.5 and is_green_candle and cmf >= -0.02 and peak_drawdown_pct <= 2.5)
+            (chg_pct >= 0.2 and chg_pct <= 1.8 and is_green_candle and cmf >= -0.02 and peak_drawdown_pct <= 1.5)
             and not is_early_missile
             and not is_coiled_spring
             and not is_accumulating
@@ -902,8 +1028,6 @@ async def get_live_buy_sell_wait_matrix():
         )
 
         is_healthy_pullback = (
-            # [KONSEY DÜZELTMESİ Ajan-5]: CMF >= -0.03 zorunlu kapısı eklendi.
-            # CMF negatifse bu 'sağlıklı nefeslenme' değil, sessiz dağıtım (distribution) olabilir!
             (chg_pct >= -1.5 and cmf >= -0.03 and (supertrend_b or data.get("ema_golden_cross", False) or cmf > 0.02))
             and not is_early_missile
             and not is_coiled_spring
@@ -930,35 +1054,45 @@ async def get_live_buy_sell_wait_matrix():
             state_bonus = -20.0
             decision = "WAIT"
 
-        elif is_early_missile:
-            semantic_badge = "🚀 ERKEN FÜZE"
-            semantic_directive = f"🚀 Taze Kırılım: Hacim {vol_ratio:.1f}x | Taker XR {xray_ratio:.2f} | RSI {rsi:.1f} (Önü Açık +%{runway_pct:.1f})"
-            semantic_phase = "EARLY_EXPLOSION"
-            tier = 3
-            state_bonus = +18.0
+        elif is_late_fomo and not is_coiled_spring:
+            # ⏸️ TEPEDEN ALMA & İĞNE TUZAĞI ENGELİ: Podyuma ASLA giremez!
+            semantic_badge = "⏸️ GEÇ KALINDI / DÜZELTME"
+            semantic_directive = f"⏸️ Düzeltme Bekleniyor (%{chg_pct:+.1f} | RSI {rsi:.1f} | İğne: %{peak_drawdown_pct:.1f}): Varlık primlendi veya tepeye yakın, tepeden alım kesinlikle kilitli."
+            semantic_phase = "LATE_MOMENTUM"
+            tier = 1
+            state_bonus = -15.0
+            decision = "WAIT"
+
+        elif is_coiled_spring:
+            # 💎 1 NUMARALI ŞAMPİYON ADAYI: FİYAT HENÜZ GİTMEDİ, YAY GERİLDİ!
+            semantic_badge = "💎 VCP SIKIŞMASI"
+            semantic_directive = f"💎 Yay Gerildi: CMF {cmf:.2f} Para Girişi | XR {xray_ratio:.2f} | Henüz Gitmedi (%{chg_pct:+.1f}) | Patlamaya En Yakın Aday!"
+            semantic_phase = "COILED_SPRING"
+            tier = 4  # En üst rütbe! Podyumun mutlak 1 numarası
+            state_bonus = +25.0
             decision = "BUY"
             try:
                 from services.engine.bot_thought_stream import bot_thought_stream
                 bot_thought_stream.add_throttled(
-                    "🚀 MUAZZAM FIRSAT", sym,
-                    f"Komutanım, {sym} taze momentumla podyuma fırladı! Hacim {vol_ratio:.1f}x, Taker Alış XR: {xray_ratio:.2f}. Önü açık (+%{runway_pct:.1f})!",
+                    "💎 SIKIŞMA PATLAMASI", sym,
+                    f"Komutanım, {sym} tahtasında yay sonuna kadar gerildi! Henüz yükselmedi (Chg: %{chg_pct:+.1f}), CMF ({cmf:.2f}) ve XR ({xray_ratio:.2f}) ile patlamaya en yakın 1. aday!",
                     "SUCCESS", cooldown_sec=600, category_cooldown_sec=120
                 )
             except Exception:
                 pass
 
-        elif is_coiled_spring:
-            semantic_badge = "💎 VCP SIKIŞMASI"
-            semantic_directive = f"💎 Yay Gerildi: CMF {cmf:.2f} Para Girişi | XR {xray_ratio:.2f} | Önü Açık (+%{runway_pct:.1f}) | Patlamaya Hazır"
-            semantic_phase = "COILED_SPRING"
+        elif is_early_missile:
+            semantic_badge = "🚀 ERKEN FÜZE"
+            semantic_directive = f"🚀 Taze Kırılım: Hacim {vol_ratio:.1f}x | Taker XR {xray_ratio:.2f} | RSI {rsi:.1f} (Önü Açık +%{runway_pct:.1f})"
+            semantic_phase = "EARLY_EXPLOSION"
             tier = 3
             state_bonus = +16.0
             decision = "BUY"
             try:
                 from services.engine.bot_thought_stream import bot_thought_stream
                 bot_thought_stream.add_throttled(
-                    "💎 SIKIŞMA PATLAMASI", sym,
-                    f"Komutanım, {sym} tahtasında yay gerildi! CMF ({cmf:.2f}) ve Taker XR ({xray_ratio:.2f}) alıcıları onaylıyor. Önü açık (+%{runway_pct:.1f})!",
+                    "🚀 TAZE KIRILIM", sym,
+                    f"Komutanım, {sym} taze kırılımla kalkışta! Hacim {vol_ratio:.1f}x, Taker Alış XR: {xray_ratio:.2f}. Önü açık (+%{runway_pct:.1f})!",
                     "SUCCESS", cooldown_sec=600, category_cooldown_sec=120
                 )
             except Exception:
@@ -977,7 +1111,7 @@ async def get_live_buy_sell_wait_matrix():
             semantic_directive = f"🛡️ Güçlü Duruş: Piyasa satıcılıyken yeşil kalan öncü aday (+%{chg_pct:.1f})"
             semantic_phase = "RELATIVE_STRENGTH"
             tier = 2
-            state_bonus = +10.0
+            state_bonus = +8.0
             decision = "BUY"
 
         elif is_healthy_pullback:
@@ -1046,6 +1180,16 @@ async def get_live_buy_sell_wait_matrix():
         if risk_block_reason and ("Sahte" in risk_block_reason or "Fake" in risk_block_reason):
             smoothed_score *= 0.85
 
+        # ── [DARWINİSTİK ÖĞRENME KAPALI DEVRE MUTASYONU] ──────────────────────
+        # Her 2 saatte bir podyum adaylarının kâr/zarar performansına göre
+        # 'data/darwin_learned_weights.json' dosyasından okunan aktif bonus/cezalar.
+        darwin_boost = _get_darwin_learned_boost(sym, market_name=market)
+        smoothed_score += darwin_boost
+        if darwin_boost > 0:
+            m["reason"] += f" | 🧬 DARWIN: 🏆+{darwin_boost:.1f}p"
+        elif darwin_boost < 0:
+            m["reason"] += f" | 🧬 DARWIN: ❌{darwin_boost:.1f}p"
+
         ranking_score = round(max(5.0, min(95.0, smoothed_score)), 1)
         confidence_score = ranking_score
 
@@ -1086,52 +1230,106 @@ async def get_live_buy_sell_wait_matrix():
         # ── OTONOM GÖLGE ARENA ENJEKSİYONU (Canlı Paper Trading - Gerçek Para Disiplini) ──
         # Eğer liyakat süzgecinden başarıyla geçmiş ve yüksek skor almışsa, Gölge Arena'ya otonom test için at!
         if ranking_score >= 70.0 and m.get("is_market_open") and m.get("decision_gate") == "ALLOW_ENTRY":
-            is_already_open = any(p.symbol.upper() == sym.upper() and "CLOSED" not in p.status for p in live_trade_manager.shadow_positions.values()) or any(p.symbol.upper() == sym.upper() and p.status == "OPEN" for p in live_trade_manager.positions.values())
-            crypto_open = sum(1 for p in live_trade_manager.shadow_positions.values() if p.market == "CRYPTO" and "CLOSED" not in p.status)
-            
-            if not is_already_open and crypto_open < 6:
-                import uuid
+            clean_sym_upper = sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+            # 1. Endeks ve Göstergeleri Engelle (VIX, QQQ, SPY, DXY vb. asla hisse gibi alınamaz!)
+            if clean_sym_upper in NON_TRADABLE_BENCHMARKS:
+                pass
+            # 2. 120 Dakikalık Dinlenme Karantinası Kontrolü
+            elif hasattr(live_trade_manager, "shadow_cooldown") and live_trade_manager.shadow_cooldown.get(clean_sym_upper, 0) > time.time():
+                pass
+            else:
+                is_already_open = any(p.symbol.upper() == sym.upper() and "CLOSED" not in p.status for p in live_trade_manager.shadow_positions.values()) or any(p.symbol.upper() == sym.upper() and p.status == "OPEN" for p in live_trade_manager.positions.values())
+                crypto_open = sum(1 for p in live_trade_manager.shadow_positions.values() if p.market == "CRYPTO" and "CLOSED" not in p.status)
+                nasdaq_open = sum(1 for p in live_trade_manager.shadow_positions.values() if p.market in ("NASDAQ", "US_STOCK", "STOCK") and "CLOSED" not in p.status)
+                bist_open = sum(1 for p in live_trade_manager.shadow_positions.values() if p.market == "BIST" and "CLOSED" not in p.status)
+                total_open = crypto_open + nasdaq_open + bist_open
+                
+                # TSİ 02:00 - 05:00 Gece Kilidi (Asya Açılışı Altcoin Likidasyon Şoku Kalkanı)
                 from datetime import datetime, timezone
-                from services.market_feed.live_stream import ActivePosition
-                is_open, _, _ = market_hours_validator.is_market_open(sym)
-                if not is_open:
-                    continue
-                
-                # Dinamik güvenli SL (%2.2 - %2.8) ve TP (%4.0 - %6.0)
-                calc_atr = max(1.8, min(4.0, m.get("atr_pct", 2.2)))
-                tp_price = round(price * (1 + ((calc_atr * 2.0) / 100.0)), 8)
-                sl_price = round(price * (1 - ((calc_atr * 1.2) / 100.0)), 8)
-                pos_id = f"SHADOW_{sym}_{uuid.uuid4().hex[:4].upper()}"
-                
-                new_shadow_pos = ActivePosition(
-                    id=pos_id,
-                    symbol=sym,
-                    market=market,
-                    side="BUY",
-                    entry_price=price,
-                    current_price=price,
-                    quantity=round(100.0 / price, 6) if price > 0 else 0,
-                    nominal_value=100.0,
-                    target_profit_price=tp_price,
-                    stop_loss_price=sl_price,
-                    break_even_trigger_price=round(price * (1 + (calc_atr / 100.0)), 8),
-                    opened_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-                    status="SHADOW_OPEN",
-                    confidence_score=ranking_score,
-                    entry_indicators={"score": ranking_score, "market_regime": "DİNAMİK YARIŞ SÜZGECİ", "badge": m.get("badge", ""), "max_holding_hours": 6}
+                now_trt_hour = (datetime.now(timezone.utc).hour + 3) % 24
+                now_trt_min = datetime.now(timezone.utc).minute
+                is_crypto_night_locked = (market == "CRYPTO" and (2 <= now_trt_hour < 5) and clean_sym_upper not in ("BTCUSDT", "ETHUSDT", "BTC", "ETH"))
+
+                # KOTA DİSİPLİNİ: Max 4 Kripto, Max 4 NASDAQ, Max 2 BIST (Toplam Max 10 Elit Varlık)
+                market_quota_available = (
+                    (market == "CRYPTO" and crypto_open < 4 and not is_crypto_night_locked) or
+                    (market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open < 4) or
+                    (market == "BIST" and bist_open < 2)
                 )
-                live_trade_manager.shadow_positions[pos_id] = new_shadow_pos
-                try:
-                    from services.engine.bot_thought_stream import bot_thought_stream
-                    bot_thought_stream.add_throttled(
-                        category="⚔️ GÖLGE ARENA", 
-                        symbol=sym, 
-                        message=f"Skor %{ranking_score:.1f} ({m.get('badge', 'LİYAKAT')}) ile Gerçek Para Disipliniyle Gölge İşlem Açıldı! [Hedef: ${tp_price:.4f} | Stop: ${sl_price:.4f} | Max 6 Saat]", 
-                        level="SUCCESS", 
-                        cooldown_sec=300
+
+                # ASLA TEPEDEN / İĞNEDEN ALIM YOK: FOMO, Geç Kalınmışlık, Aşırı Tepeye Yakınlık veya Tuzak Filtresi
+                is_pure_candidate = (
+                    tier >= 2 and
+                    not m.get("is_late_fomo", False) and
+                    m.get("peak_drawdown_pct", 0.0) <= 1.2 and
+                    m.get("momentum_phase") in ("COILED_SPRING", "EARLY_EXPLOSION", "ACCUMULATION", "RELATIVE_STRENGTH")
+                )
+                
+                can_open = (
+                    not is_already_open and
+                    total_open < 10 and
+                    market_quota_available and
+                    is_pure_candidate
+                )
+                
+                if can_open:
+                    import uuid
+                    from services.market_feed.live_stream import ActivePosition
+                    is_open, _, _ = market_hours_validator.is_market_open(sym)
+                    if not is_open:
+                        continue
+                    
+                    # Dinamik Güvenli SL & TP (Kripto için %1.8-%2.4 SL / %3.5-%5.5 TP; Hisse için %2.0-%2.8 SL / %4.5-%6.5 TP)
+                    if market == "CRYPTO":
+                        calc_atr = max(1.2, min(2.4, m.get("atr_pct", 1.8)))
+                        dyn_sl_pct = min(2.40, max(1.80, calc_atr * 1.1))
+                        dyn_tp_pct = max(3.50, dyn_sl_pct * 1.60)
+                    else:
+                        calc_atr = max(1.8, min(3.5, m.get("atr_pct", 2.2)))
+                        dyn_sl_pct = min(2.80, max(2.00, calc_atr * 1.1))
+                        dyn_tp_pct = max(4.50, dyn_sl_pct * 1.80)
+
+                    tp_price = round(price * (1 + (dyn_tp_pct / 100.0)), 8)
+                    sl_price = round(price * (1 - (dyn_sl_pct / 100.0)), 8)
+                    pos_id = f"SHADOW_{sym}_{uuid.uuid4().hex[:4].upper()}"
+                    
+                    new_shadow_pos = ActivePosition(
+                        id=pos_id,
+                        symbol=sym,
+                        market=market,
+                        side="BUY",
+                        entry_price=price,
+                        current_price=price,
+                        quantity=round(100.0 / price, 6) if price > 0 else 0,
+                        nominal_value=100.0,
+                        target_profit_price=tp_price,
+                        stop_loss_price=sl_price,
+                        break_even_trigger_price=round(price * (1 + ((dyn_sl_pct * 0.75) / 100.0)), 8),
+                        opened_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                        status="SHADOW_OPEN",
+                        confidence_score=ranking_score,
+                        entry_indicators={"score": ranking_score, "market_regime": "DİNAMİK YARIŞ SÜZGECİ", "badge": m.get("badge", ""), "max_holding_hours": 2.5, "max_holding_minutes": 150, "tier": tier, "phase": m.get("momentum_phase")}
                     )
-                except Exception:
-                    pass
+                    live_trade_manager.shadow_positions[pos_id] = new_shadow_pos
+                    
+                    # Aktif pozisyonları anında diske yedekle
+                    try:
+                        from services.engine.shadow_archive_engine import shadow_archive_engine
+                        shadow_archive_engine.save_active_positions(live_trade_manager.shadow_positions)
+                    except Exception:
+                        pass
+
+                    try:
+                        from services.engine.bot_thought_stream import bot_thought_stream
+                        bot_thought_stream.add_throttled(
+                            category="⚔️ GÖLGE ARENA", 
+                            symbol=sym, 
+                            message=f"Skor %{ranking_score:.1f} ({m.get('badge', 'LİYAKAT')}) ile Gölge İşlem Açıldı! [Hedef: ${tp_price:.4f} (+%{dyn_tp_pct:.1f}) | Stop: ${sl_price:.4f} (-%{dyn_sl_pct:.1f}) | 2.5 Saatlik (150 Dk) Dinamik Rotasyon]", 
+                            level="SUCCESS", 
+                            cooldown_sec=300
+                        )
+                    except Exception:
+                        pass
 
         m["confidence_label"] = (
             "DATA_BLOCKED" if m.get("decision_gate") != "ALLOW_ENTRY" else

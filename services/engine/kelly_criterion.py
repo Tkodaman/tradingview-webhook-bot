@@ -14,12 +14,19 @@ class KellyCriterionEngine:
         self.max_kelly_fraction = 0.5  # Asla kasanın yarısından fazlasını riske etme (Half-Kelly)
         self.min_kelly_fraction = 0.05 # Kayıp serisinde hayatta kalma (Survival) modu
         
-    def calculate_multiplier(self, trade_history: List[Dict[str, Any]]) -> float:
-        if not trade_history or len(trade_history) < 5:
+    def calculate_multiplier(self, trade_history: List[Dict[str, Any]], market: str = None) -> float:
+        # trade_history EN YENİ BAŞTA tutulur (LiveTradeManager.trade_history.insert(0, ...)).
+        # Eski kod [-3:] / [-30:] ile EN ESKİ işlemleri "son işlemler" sanıyordu.
+        # Yalnızca GERÇEK işlemler (gölge değil), istenirse tek piyasa için hesaplanır.
+        trade_history = [
+            t for t in (trade_history or [])
+            if not t.get("is_shadow") and (market is None or str(t.get("market", "")).upper() == market.upper())
+        ]
+        if len(trade_history) < 5:
             return 1.0  # Yeterli veri yoksa nötr çarpan
-            
+
         # ADL (Auto-Deleveraging) Intraday Drawdown Soğutması
-        recent_3 = trade_history[-3:]
+        recent_3 = trade_history[:3]
         if len(recent_3) == 3 and all(float(t.get("net_pnl", 0.0)) < 0 for t in recent_3):
             logger.error("[ADL DEVRE KESİCİ] Üst üste 3 zarar! Sistem Soğutma Modunda (Cooldown). İntikam işlemi kalkanı devrede. Lot Çarpanı: 0.25x")
             return 0.25
@@ -29,7 +36,7 @@ class KellyCriterionEngine:
         total_win_pnl = 0.0
         total_loss_pnl = 0.0
         
-        for trade in trade_history[-30:]:  # Sadece son 30 işlemi baz al (Rejim değişimi)
+        for trade in trade_history[:30]:  # Sadece son 30 işlemi baz al (Rejim değişimi)
             pnl = float(trade.get("net_pnl", 0.0))
             if pnl > 0:
                 wins += 1

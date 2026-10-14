@@ -1,9 +1,24 @@
 from typing import Dict, Any, List
 import time
 import math
+from decimal import Decimal, ROUND_DOWN
+
+
+def _floor_step(qty: float, step: float, precision: int) -> float:
+    """qty'yi step'in tam katına AŞAĞI yuvarla (Decimal: float modulo 0.0025 -> 0.00249 gibi adım kaybı yapıyordu)."""
+    try:
+        q, st = Decimal(str(qty)), Decimal(str(step))
+        return float((q / st).to_integral_value(rounding=ROUND_DOWN) * st)
+    except Exception:
+        return round(qty - (qty % step), precision)
 from core.logger import logger
 from core.config import settings
 from services.broker.base import BaseBroker
+
+import requests
+import hmac
+import hashlib
+from urllib.parse import urlencode
 
 try:
     from binance.client import Client
@@ -12,52 +27,226 @@ except ImportError:
     Client = None
     BinanceAPIException = Exception
 
+
+class BinanceTRClient:
+    """
+    Binance TR (https://www.binance.tr) REST API İstemcisi.
+    HMAC-SHA256 imzalı uç noktalar ile alım-satım, bakiye ve tahta derinliği yönetir.
+    """
+    SIDE_BUY = "BUY"
+    SIDE_SELL = "SELL"
+    ORDER_TYPE_MARKET = "MARKET"
+    ORDER_TYPE_LIMIT = "LIMIT"
+    ORDER_TYPE_STOP_LOSS_LIMIT = "STOP_LOSS_LIMIT"
+    ORDER_TYPE_TAKE_PROFIT_LIMIT = "TAKE_PROFIT_LIMIT"
+
+    def __init__(self, api_key: str, secret_key: str, base_url: str = "https://www.binance.tr"):
+        self.api_key = api_key
+        self.secret_key = secret_key
+        self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+        self.session.headers.update({
+            "X-MBX-APIKEY": self.api_key,
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TradingBot/2.0"
+        })
+        self._symbols_cache = {}
+        self._symbols_cache_time = 0.0
+
+    def _sign_and_request(self, method: str, path: str, params: dict = None) -> dict:
+        if params is None:
+            params = {}
+        params["timestamp"] = int(time.time() * 1000)
+        query_str = urlencode(sorted([(k, str(v)) for k, v in params.items()]))
+        sig = hmac.new(self.secret_key.encode("utf-8"), query_str.encode("utf-8"), hashlib.sha256).hexdigest()
+        url = f"{self.base_url}{path}?{query_str}&signature={sig}"
+        try:
+            if method.upper() == "GET":
+                resp = self.session.get(url, timeout=10)
+            else:
+                resp = self.session.post(url, timeout=10)
+            
+            data = resp.json()
+            if resp.status_code != 200 or data.get("code", 0) != 0:
+                logger.error(f"[BINANCE TR API ERROR] {path} HTTP {resp.status_code}: {data}")
+            return data
+        except Exception as e:
+            logger.error(f"[BINANCE TR API REQ EXCEPTION] {path}: {e}")
+            return {"code": -1, "msg": str(e), "data": {}}
+
+    def get_account(self) -> dict:
+        data = self._sign_and_request("GET", "/open/v1/account/spot")
+        balances = data.get("data", {}).get("accountAssets", []) or data.get("data", {}).get("balances", [])
+        return {"balances": balances}
+
+    def get_asset_balance(self, asset: str) -> dict:
+        acc = self.get_account()
+        for b in acc.get("balances", []):
+            if b.get("asset", "").upper() == asset.upper():
+                return b
+        return {"asset": asset, "free": "0", "locked": "0"}
+
+    def get_symbol_info(self, symbol: str) -> dict:
+        now = time.time()
+        if not self._symbols_cache or (now - self._symbols_cache_time > 600):
+            try:
+                r = requests.get(f"{self.base_url}/open/v1/common/symbols", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                if r.status_code == 200:
+                    d = r.json()
+                    for item in d.get("data", {}).get("list", []):
+                        sym_name = item.get("symbol", "").upper()
+                        self._symbols_cache[sym_name] = item
+                        self._symbols_cache[sym_name.replace("_", "")] = item
+                    self._symbols_cache_time = now
+            except Exception as e:
+                logger.error(f"[BINANCE TR SYMBOLS CACHE] {e}")
+
+        clean = symbol.upper()
+        if clean in self._symbols_cache:
+            return self._symbols_cache[clean]
+        clean_no_score = clean.replace("_", "")
+        if clean_no_score in self._symbols_cache:
+            return self._symbols_cache[clean_no_score]
+        return {}
+
+    def get_symbol_ticker(self, symbol: str) -> dict:
+        clean_sym = symbol.upper()
+        if "_" not in clean_sym:
+            if clean_sym.endswith("TRY"):
+                clean_sym = clean_sym[:-3] + "_TRY"
+            elif clean_sym.endswith("USDT"):
+                clean_sym = clean_sym[:-4] + "_USDT"
+            else:
+                clean_sym = clean_sym + "_TRY"
+        try:
+            r = requests.get(f"{self.base_url}/open/v1/market/depth?symbol={clean_sym}&limit=5", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+            if r.status_code == 200:
+                d = r.json()
+                bids = d.get("data", {}).get("bids", [])
+                asks = d.get("data", {}).get("asks", [])
+                if bids and asks:
+                    best_bid = float(bids[0][0])
+                    best_ask = float(asks[0][0])
+                    mid_price = (best_bid + best_ask) / 2.0
+                    return {"symbol": clean_sym, "price": str(mid_price)}
+                elif bids:
+                    return {"symbol": clean_sym, "price": str(bids[0][0])}
+        except Exception as e:
+            logger.error(f"[BINANCE TR TICKER ERROR] {clean_sym}: {e}")
+        return {"symbol": clean_sym, "price": "0.0"}
+
+    def get_all_tickers(self) -> list:
+        try:
+            r = requests.get(f"{self.base_url}/open/v1/market/ticker/price", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+            if r.status_code == 200:
+                d = r.json()
+                return d.get("data", {}).get("list", [])
+        except Exception:
+            pass
+        return []
+
+    def get_open_orders(self, symbol: str) -> list:
+        clean_sym = symbol.upper()
+        if "_" not in clean_sym:
+            if clean_sym.endswith("TRY"): clean_sym = clean_sym[:-3] + "_TRY"
+            elif clean_sym.endswith("USDT"): clean_sym = clean_sym[:-4] + "_USDT"
+            else: clean_sym = clean_sym + "_TRY"
+        data = self._sign_and_request("GET", "/open/v1/orders", {"symbol": clean_sym})
+        return data.get("data", {}).get("list", [])
+
+    def cancel_order(self, symbol: str, orderId: int) -> dict:
+        clean_sym = symbol.upper()
+        if "_" not in clean_sym:
+            if clean_sym.endswith("TRY"): clean_sym = clean_sym[:-3] + "_TRY"
+            elif clean_sym.endswith("USDT"): clean_sym = clean_sym[:-4] + "_USDT"
+            else: clean_sym = clean_sym + "_TRY"
+        return self._sign_and_request("POST", "/open/v1/orders/cancel", {"symbol": clean_sym, "orderId": orderId})
+
+    def create_order(self, symbol: str, side: str, type: str, quantity: str, price: str = None, timeInForce: str = "GTC") -> dict:
+        clean_sym = symbol.upper()
+        if "_" not in clean_sym:
+            if clean_sym.endswith("TRY"): clean_sym = clean_sym[:-3] + "_TRY"
+            elif clean_sym.endswith("USDT"): clean_sym = clean_sym[:-4] + "_USDT"
+            else: clean_sym = clean_sym + "_TRY"
+        params = {
+            "symbol": clean_sym,
+            "side": side.upper(),
+            "type": type.upper(),
+            "quantity": str(quantity),
+            "recvWindow": 60000
+        }
+        if type.upper() == "LIMIT":
+            params["price"] = str(price)
+            params["timeInForce"] = timeInForce
+        data = self._sign_and_request("POST", "/open/v1/orders", params)
+        order_data = data.get("data", {})
+        order_data["orderId"] = order_data.get("orderId") or order_data.get("id") or int(time.time() * 1000)
+        return order_data
+
+
 class BinanceBroker(BaseBroker):
     def __init__(self, paper: bool = False):
         super().__init__()
         self.api_key = settings.binance_api_key
         self.secret_key = settings.binance_secret_key
+        self.is_tr = getattr(settings, "binance_is_tr", False)
         
-        if not Client:
-            logger.error("[BINANCE] python-binance kutuphanesi yuklu degil! Testnet simülasyonu devrede.")
-            self.client = None
-
-        if not self.api_key or not self.secret_key:
-            logger.warning("[BINANCE] API anahtarlari eksik, testnet simülasyonu devrede.")
-            self.client = None
-
-        if self.api_key and self.secret_key:
-            try:
-                # Proxy ayarlarını yeniden dahil ediyoruz çünkü VPS'in IP'si Binance tarafından engelleniyor olabilir (SSL EOF sebebi)
-                req_params = {"verify": False}
-                import urllib3
-                urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                if getattr(settings, "outbound_proxy", None):
-                    proxy_url = settings.outbound_proxy
-                    req_params["proxies"] = {"http": proxy_url, "https": proxy_url}
-                    logger.info(f"[BINANCE] Proxy kullaniliyor: {proxy_url}")
-                # Paper mode for Binance is Testnet
-                self.client = Client(self.api_key, self.secret_key, testnet=paper, requests_params=req_params)
-                self.public_client = Client(testnet=paper, requests_params=req_params, tld='me')
-                logger.info(f"[BINANCE] Baglanti saglandi. Mod: {'PAPER (Testnet)' if paper else 'LIVE'}")
-            except Exception as e:
-                logger.error(f"[BINANCE] Baglanti hatasi: {e}")
+        if self.is_tr:
+            if self.api_key and self.secret_key:
+                tr_url = getattr(settings, "binance_tr_base_url", "https://www.binance.tr")
+                self.client = BinanceTRClient(self.api_key, self.secret_key, base_url=tr_url)
+                self.public_client = self.client
+                logger.info(f"🇹🇷 [BINANCE TR] Baglanti saglandi. URL: {tr_url} | Mod: {'PAPER' if paper else 'LIVE'}")
+            else:
+                logger.warning("[BINANCE TR] API anahtarlari eksik!")
                 self.client = None
                 self.public_client = None
+        else:
+            if not Client:
+                logger.error("[BINANCE] python-binance kutuphanesi yuklu degil! Testnet simülasyonu devrede.")
+                self.client = None
+
+            if not self.api_key or not self.secret_key:
+                logger.warning("[BINANCE] API anahtarlari eksik, testnet simülasyonu devrede.")
+                self.client = None
+
+            if self.api_key and self.secret_key:
+                try:
+                    req_params = {"verify": False}
+                    import urllib3
+                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    if getattr(settings, "outbound_proxy", None):
+                        proxy_url = settings.outbound_proxy
+                        req_params["proxies"] = {"http": proxy_url, "https": proxy_url}
+                        logger.info(f"[BINANCE] Proxy kullaniliyor: {proxy_url}")
+                    self.client = Client(self.api_key, self.secret_key, testnet=paper, requests_params=req_params)
+                    self.public_client = Client(testnet=paper, requests_params=req_params, tld='me')
+                    logger.info(f"[BINANCE] Baglanti saglandi. Mod: {'PAPER (Testnet)' if paper else 'LIVE'}")
+                except Exception as e:
+                    logger.error(f"[BINANCE] Baglanti hatasi: {e}")
+                    self.client = None
+                    self.public_client = None
         
         self.is_paper = paper
         if not self.client and self.is_paper:
-            logger.info("[BINANCE] Testnet baglantisi basarisiz oldugu icin KUSURSUZ SIMULASYON moduna gecildi.")
-
+            logger.info("[BINANCE] Baglanti olmadigi icin KUSURSUZ SIMULASYON moduna gecildi.")
 
     def _format_symbol(self, symbol: str) -> str:
-        # Format "WLDUSDT" from things like "BINANCE:WLDUSDT"
         sym = symbol.split(":")[-1]
-        sym = sym.replace("/", "").replace("-", "")
-        # Ensure it ends with USDT for typical crypto
-        if not sym.endswith("USDT") and not sym.endswith("BUSD") and not sym.endswith("BTC"):
-            sym = sym + "USDT"
-        return sym.upper()
+        sym = sym.replace("/", "").replace("-", "").upper()
+        if getattr(settings, "binance_is_tr", False):
+            if "_" in sym:
+                return sym
+            if sym.endswith("TRY"):
+                return f"{sym[:-3]}_TRY"
+            if sym.endswith("USDT"):
+                # Binance TR'de kullanıcının TRY bakiyesi üzerinden işlem yapılır
+                return f"{sym[:-4]}_TRY"
+            # Varsayılan Binance TR çifti: _TRY
+            return f"{sym}_TRY"
+        else:
+            if not sym.endswith("USDT") and not sym.endswith("BUSD") and not sym.endswith("BTC"):
+                sym = sym + "USDT"
+            return sym.upper()
         
     def get_account_balance(self) -> float:
         if not self.client:
@@ -66,11 +255,19 @@ class BinanceBroker(BaseBroker):
             return 0.0
         try:
             acc = self.client.get_account()
+            try_cash = 0.0
+            usdt_cash = 0.0
             for bal in acc.get('balances', []):
-                if bal['asset'] == 'USDT':
-                    return float(bal['free'])
-            return 0.0
-        except:
+                asset = bal.get('asset', '').upper()
+                if asset == 'TRY':
+                    try_cash = float(bal.get('free', 0.0))
+                elif asset in ['USDT', 'USDC']:
+                    usdt_cash += float(bal.get('free', 0.0))
+            if getattr(settings, "binance_is_tr", False):
+                return try_cash if try_cash > 0 else usdt_cash
+            return usdt_cash
+        except Exception as e:
+            logger.error(f"[BINANCE BALANCE] {e}")
             return 0.0
             
     def get_cash_balance(self) -> float:
@@ -81,6 +278,7 @@ class BinanceBroker(BaseBroker):
             return []
         try:
             acc = self.client.get_account()
+            is_tr = getattr(settings, "binance_is_tr", False)
             
             # Tüm sembollerin fiyatlarını tek seferde çek (Notional Dust Filter için)
             prices = {}
@@ -88,37 +286,51 @@ class BinanceBroker(BaseBroker):
                 client_to_use = getattr(self, 'public_client', self.client)
                 tickers = client_to_use.get_all_tickers()
                 for t in tickers:
-                    prices[t['symbol']] = float(t['price'])
+                    sym = t.get('symbol')
+                    p = t.get('price')
+                    if sym and p:
+                        prices[sym] = float(p)
             except Exception as e:
-                logger.warning(f"[BINANCE DUST FILTER] Ticker alınamadı, sadece QTY kullanılacak. Hata: {e}")
+                logger.warning(f"[BINANCE DUST FILTER] Ticker alınamadı: {e}")
                 
             positions = []
             for bal in acc.get('balances', []):
-                asset = bal['asset']
-                if asset in ['USDT', 'BUSD', 'USDC']: continue
+                asset = bal.get('asset', '')
+                if asset in ['USDT', 'BUSD', 'USDC', 'TRY', 'TRYOLD', 'TUSD']:
+                    continue
                 
-                qty = float(bal['free']) + float(bal['locked'])
+                free_qty = float(bal.get('free', 0.0))
+                locked_qty = float(bal.get('locked', 0.0))
+                qty = free_qty + locked_qty
+                if qty <= 0:
+                    continue   # toz filtresi aşağıda nominal değere göre yapılır (0.0001 BTC ≈ $10 atlanmasın)
                 
-                # Dolarsal (Notional) Toz Filtresi
-                usd_value = 0.0
-                symbol = f"{asset}USDT"
-                if prices and symbol in prices:
-                    usd_value = qty * prices[symbol]
+                symbol = f"{asset}_TRY" if is_tr else f"{asset}USDT"
                 
-                # Sadece hem mikari > 0 olan HEM DE dolarsal degeri 2.5$ ustunde olanlari gecerli say
-                # (Eger fiyat bulunamazsa ve qty > 0.0001 ise yine de gecerli say)
-                is_valid = False
-                if usd_value > 2.50:
-                    is_valid = True
-                elif not prices and qty > 0.00001:
-                    is_valid = True
+                # Fiyat tespiti
+                current_price = 0.0
+                if symbol in prices:
+                    current_price = prices[symbol]
+                else:
+                    ticker = self.client.get_symbol_ticker(symbol=symbol)
+                    current_price = float(ticker.get('price', 0.0)) if isinstance(ticker, dict) else 0.0
+                
+                # Toz Filtresi: fiyatı bilinmeyen/0 varlık atlanır (eski 100.0 varsayılanı toz tokenları pozisyon sanıyordu)
+                if current_price <= 0:
+                    continue
+                nominal_val = qty * current_price
+                if nominal_val < 10.0:
+                    continue
                     
-                if is_valid:
-                    positions.append({
-                        "symbol": symbol,
-                        "qty": qty,
-                        "asset_class": "crypto"
-                    })
+                positions.append({
+                    "symbol": symbol,
+                    "qty": qty,
+                    "free_qty": free_qty,
+                    "locked_qty": locked_qty,
+                    "current_price": current_price,
+                    "asset_class": "crypto",
+                    "broker": "BinanceTR" if is_tr else "BINANCE"
+                })
             return positions
         except Exception as e:
             logger.error(f"[BINANCE SYNC] Failed to fetch open positions: {e}")
@@ -132,13 +344,18 @@ class BinanceBroker(BaseBroker):
             return {"status": "error", "message": "Client not initialized"}
         try:
             sym = self._format_symbol(symbol)
-            base_asset = sym.replace("USDT", "").replace("BTC", "").replace("USD", "")
+            # Taban varlık: formatlı sembolün ilk parçası ("BTC_TRY" -> "BTC"). Eski zincir .replace("BTC","")
+            # BTC'yi boş string yapıp bakiyesiz sanıyordu (BTC stop/SELL'i borsada hiç kapanmıyordu).
+            base_asset = sym.split("_")[0] if "_" in sym else (
+                sym[:-4] if sym.endswith("USDT") else (sym[:-3] if sym.endswith(("TRY", "USD")) else sym))
             
-            # Önce bu coine ait tüm açık emirleri (Örn: OCO Stop Loss emrini) iptal et ki kilitli bakiye 'free' (boş) hale gelsin.
+            # Önce bu coine ait tüm açık emirleri iptal et ki kilitli bakiye 'free' (boş) hale gelsin.
             try:
                 open_orders = self.client.get_open_orders(symbol=sym)
                 for order in open_orders:
-                    self.client.cancel_order(symbol=sym, orderId=order['orderId'])
+                    order_id = order.get('orderId') or order.get('id')
+                    if order_id:
+                        self.client.cancel_order(symbol=sym, orderId=order_id)
                 if open_orders:
                     logger.info(f"[BINANCE CLEANUP] {sym} için {len(open_orders)} adet açık emir iptal edildi (Bakiye serbest bırakıldı).")
             except Exception as cancel_e:
@@ -146,31 +363,32 @@ class BinanceBroker(BaseBroker):
                 
             # Binance'da bakiye kontrolü
             balance = self.client.get_asset_balance(asset=base_asset)
-            if balance and float(balance['free']) > 0:
+            if balance and float(balance.get('free', 0.0)) > 0:
                 free_qty = float(balance['free'])
                 
                 # Minimum satılabilir miktar (LOT_SIZE) ve ondalık hassasiyet (stepSize) bul
                 info = self.client.get_symbol_info(sym)
                 step_size = 1.0
-                for f in info['filters']:
-                    if f['filterType'] == 'LOT_SIZE':
-                        step_size = float(f['stepSize'])
+                for f in info.get('filters', []):
+                    if f.get('filterType') == 'LOT_SIZE':
+                        step_size = float(f.get('stepSize', 1.0))
                         break
                 
                 # Hassasiyete göre yuvarlama
-                precision = int(round(-math.log(step_size, 10), 0))
-                sell_qty = round(free_qty - (free_qty % step_size), precision)
+                precision = int(round(-math.log(step_size, 10), 0)) if step_size < 1.0 else 0
+                sell_qty = _floor_step(free_qty, step_size, precision) if step_size > 0 else free_qty
                 
                 if sell_qty > 0:
                     logger.info(f"[BINANCE] Kapatiliyor: {sym} | Miktar: {sell_qty}")
                     fmt_qty = f"{sell_qty:.{precision}f}" if precision > 0 else f"{int(sell_qty)}"
                     order = self.client.create_order(
                         symbol=sym,
-                        side=Client.SIDE_SELL,
-                        type=Client.ORDER_TYPE_MARKET,
+                        side="SELL",
+                        type="MARKET",
                         quantity=fmt_qty
                     )
-                    return {"status": "success", "order_id": order.get('orderId'), "details": order}
+                    order_id = order.get('orderId') or order.get('id')
+                    return {"status": "success", "order_id": order_id, "details": order}
                 else:
                     return {"status": "ignored", "message": "Bakiye lot size altinda."}
             else:
@@ -187,7 +405,7 @@ class BinanceBroker(BaseBroker):
             return {"status": "error", "message": "Client not initialized"}
             
         sym = self._format_symbol(symbol)
-        bside = Client.SIDE_BUY if side.upper() in ["BUY", "LONG"] else Client.SIDE_SELL
+        bside = "BUY" if side.upper() in ["BUY", "LONG"] else "SELL"
         
         try:
             logger.info(f"[BINANCE] Emir Gonderiliyor: {bside} {qty} {sym}")
@@ -195,12 +413,12 @@ class BinanceBroker(BaseBroker):
             # Miktarı LOT_SIZE'a göre yuvarla
             info = self.client.get_symbol_info(sym)
             step_size = 1.0
-            for f in info['filters']:
-                if f['filterType'] == 'LOT_SIZE':
-                    step_size = float(f['stepSize'])
+            for f in info.get('filters', []):
+                if f.get('filterType') == 'LOT_SIZE':
+                    step_size = float(f.get('stepSize', 1.0))
                     break
-            precision = int(round(-math.log(step_size, 10), 0))
-            formatted_qty = round(qty - (qty % step_size), precision)
+            precision = int(round(-math.log(step_size, 10), 0)) if step_size < 1.0 else 0
+            formatted_qty = _floor_step(qty, step_size, precision) if step_size > 0 else qty
             
             if formatted_qty <= 0:
                 logger.error(f"[BINANCE] Gecersiz miktar: {qty} -> {formatted_qty}")
@@ -212,18 +430,12 @@ class BinanceBroker(BaseBroker):
             order = self.client.create_order(
                 symbol=sym,
                 side=bside,
-                type=Client.ORDER_TYPE_MARKET,
+                type="MARKET",
                 quantity=fmt_qty
             )
-            
-            # Senaryo 3: Parçalı Dolum (Partial Fill) Koruması
-            if order.get("status") == "PARTIALLY_FILLED":
-                executed_qty = float(order.get("executedQty", 0))
-                logger.warning(f"🚨 [PARTIAL FILL - MARKET] {sym} emri kısmen doldu. İşleme sadece {executed_qty} ile devam ediliyor.")
-                return {"status": "success", "order_id": order.get('orderId'), "details": order, "filled_qty": executed_qty}
-
-            logger.info(f"[BINANCE] Emir Basarili: {order.get('orderId')}")
-            return {"status": "success", "order_id": order.get('orderId'), "details": order}
+            order_id = order.get('orderId') or order.get('id')
+            logger.info(f"[BINANCE] Emir Basarili: {order_id}")
+            return {"status": "success", "order_id": order_id, "details": order}
         except Exception as e:
             logger.error(f"[BINANCE] Emir basarisiz {sym}: {e}")
             return {"status": "error", "message": str(e)}
@@ -250,7 +462,7 @@ class BinanceBroker(BaseBroker):
                     step_size = float(f['stepSize'])
                     break
             precision = int(round(-math.log(step_size, 10), 0))
-            formatted_qty = round(qty - (qty % step_size), precision)
+            formatted_qty = _floor_step(qty, step_size, precision)
             
             if formatted_qty <= 0:
                 logger.error(f"[BINANCE BRACKET] Gecersiz miktar: {qty} -> {formatted_qty}")
@@ -278,6 +490,7 @@ class BinanceBroker(BaseBroker):
                     return {"status": "error", "message": "Partial fill resulted in zero quantity."}
             
             # Borsalardaki ani kopmalara karşı "Donanımsal Stop" (Hardware OCO)
+            oco_ok = False
             try:
                 tick_size = 0.01
                 for f in info['filters']:
@@ -289,6 +502,27 @@ class BinanceBroker(BaseBroker):
                 if tick_size < 1.0:
                     price_precision = int(round(-math.log(tick_size, 10), 0))
                 
+                # PARİTE ÖLÇEĞİ: Sinyal/TP/SL fiyatları TradingView'in USDT ölçeğinde gelir; emir ise
+                # *_TRY çiftine gider. Dönüştürülmezse TP/SL yüzlerce kat yanlış olur (OCO ya reddedilir
+                # ya da anında tetiklenir). Güvenilir oran bulunamazsa donanımsal OCO KURULMAZ.
+                tp_use, sl_use = float(take_profit_price), float(stop_loss_price)
+                if sym.endswith("_TRY") and limit_price and float(limit_price) > 0:
+                    live_try = 0.0
+                    try:
+                        live_try = float(self.client.get_symbol_ticker(symbol=sym).get("price", 0) or 0)
+                    except Exception:
+                        live_try = 0.0
+                    if live_try <= 0:
+                        raise RuntimeError("TRY parite fiyatı alınamadı; OCO atlandı (lokal stop devrede).")
+                    ratio = live_try / float(limit_price)
+                    if abs(ratio - 1.0) > 0.03:
+                        tp_use *= ratio
+                        sl_use *= ratio
+                        logger.info(f"[BINANCE BRACKET] USDT→TRY ölçek oranı {ratio:.4f} uygulandı.")
+                    if bside == Client.SIDE_BUY and not (sl_use < live_try < tp_use):
+                        raise RuntimeError(f"TP/SL piyasa ({live_try}) ile tutarsız: SL={sl_use} TP={tp_use}; OCO atlandı.")
+                take_profit_price, stop_loss_price = tp_use, sl_use
+
                 fmt_tp = f"{round(take_profit_price, price_precision):.{price_precision}f}"
                 fmt_sl = f"{round(stop_loss_price, price_precision):.{price_precision}f}"
                 
@@ -303,11 +537,13 @@ class BinanceBroker(BaseBroker):
                     stopLimitPrice=fmt_sl,
                     stopLimitTimeInForce='GTC'
                 )
+                oco_ok = True
                 logger.info(f"[BINANCE BRACKET] OCO Emri başarıyla borsaya iletildi (Donanımsal Stop Güvencesi AKTİF). TP: {fmt_tp}, SL: {fmt_sl}")
             except Exception as oco_e:
                 logger.warning(f"[BINANCE BRACKET] OCO emri iletilemedi, lokal stop takibi devrede. Detay: {oco_e}")
 
-            return {"status": "success", "order_id": entry_order.get('orderId'), "details": entry_order}
+            return {"status": "success", "order_id": entry_order.get('orderId'), "details": entry_order,
+                    "executed_qty": float(fmt_qty), "protected": oco_ok}
             
         except Exception as e:
             logger.error(f"[BINANCE BRACKET] Hata: {sym} - {e}")
@@ -394,7 +630,9 @@ class BinanceBroker(BaseBroker):
             for s in symbols:
                 sym = self._format_symbol(s)
                 ticker = client_to_use.get_symbol_ticker(symbol=sym)
-                res[sym] = {"price": float(ticker['price'])}
+                val = {"price": float(ticker['price'])}
+                res[sym] = val
+                res[s] = val      # çağıranın verdiği anahtarla da erişilebilsin (USDT/TRY anahtar uyuşmazlığı)
             return res
         except Exception:
             return {}

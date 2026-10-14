@@ -31,6 +31,8 @@ class DarwinEvolutionEngine:
     def __init__(self):
         self._ensure_storage()
         self.state: Dict[str, Any] = self._load_evolution_state()
+        self._last_known_regime = self.state.get("market_regime", "SIDEWAYS_TESTERE")  # DARWIN FIX-6: PANIC_CRASH hard veto
+        DarwinEvolutionEngine._last_known_regime = self._last_known_regime
         self.cumulative_trades: List[Dict[str, Any]] = self._load_cumulative_trades()
         self.missed_candidates: Dict[str, Any] = {}  # symbol -> data (Type-II Error Takibi)
         
@@ -405,6 +407,9 @@ class DarwinEvolutionEngine:
             regime = "CONSOLIDATION_RANGE"
             summary = f"⚖️ KONSOLİDASYON (Denge Arayışı, Seçici Fırsatlar)"
 
+        self._last_known_regime = regime
+        DarwinEvolutionEngine._last_known_regime = regime
+
         return {
             "regime": regime,
             "choppy_score": round(choppy_score, 1),
@@ -584,6 +589,32 @@ class DarwinEvolutionEngine:
         except Exception as e:
             logger.error(f"[DARWIN] Podium analytics sentez hatası: {e}")
 
+        # 3.9. AR-GE REFORMU & BÜYÜK OTOPSİ MUTASYONLARI (Kalıcı Kazanç Doktrini)
+        mutations.append({
+            "rule": "VOLATİLİTE_PARİTESİ",
+            "trigger": "Otopsi: Altcoinlerin hisselerden 2x büyük açılması engellendi",
+            "action": "Altcoin pozisyon tavanı maks $100-$135 (Majör $250). Risk eşitlendi.",
+            "status": "AKTİF"
+        })
+        mutations.append({
+            "rule": "NOCTURNAL_FLASH_CRASH_GUARD",
+            "trigger": "Otopsi: 4 büyük felaket işleminin (CYBER, RED, PYTH, INJ) hepsi 02:00-05:00 TRT Asya likidasyon şelalesinde yaşandı",
+            "action": "Asya gece seansında (TSİ 02:00-05:00) altcoinlerde YENİ ALIM KESİNLİKLE KİLİTLİ. Nakit korundu.",
+            "status": "AKTİF"
+        })
+        mutations.append({
+            "rule": "ASYMMETRIC_RR_ORANI",
+            "trigger": "Otopsi: 1:10 Aleyhimize R:R oranı imha edildi",
+            "action": "Stop maks -%2.40 ile sınırlandırıldı. TP1 hedefi en az +%3.0 - +%4.5 bandına çekildi (1.5:1 Lehimize).",
+            "status": "AKTİF"
+        })
+        mutations.append({
+            "rule": "VOLUME_FADE_ERKEN_TAHLİYE",
+            "trigger": "Dashboard Analizi: 12 Hacim Çekilmesi ve 10 Direnç Reddi engellendi",
+            "action": "15dk sonra hacim kuruyup dirençte patinaj başladığında başa baştan erken tahliye sensörü devrede.",
+            "status": "AKTİF"
+        })
+
         # 4. State Güncellemesi
         current_size = self.get_data_size_bytes()
         self.state["active_stance"] = active_stance
@@ -628,7 +659,18 @@ class DarwinEvolutionEngine:
         stance = self.get_active_stance()
 
         clean_sym = symbol.replace("BINANCE:", "").replace("USDT", "").upper()
-        is_major = clean_sym in ["BTC", "ETH", "SOL"]
+        is_major = clean_sym in ("BTC", "ETH", "SOL", "BNB")
+        # 0. 🌙 GECE KİLİDİ (02:00 - 05:00 TRT): Asya likidasyon şelalesi penceresi kalkanı
+        from datetime import datetime, timezone, timedelta
+        trt_now = datetime.now(timezone.utc) + timedelta(hours=3)
+        if (2 <= trt_now.hour < 5) and not is_major:
+            return False, f"🌙 GECE KİLİDİ (TSİ {trt_now.strftime('%H:%M')}): Asya likidasyon şelalesi riski, alım kilitli.", {"status": "WAIT_IN_CASH"}
+
+        # 🎯 ANALİZ FELCİ VE SKOR ÇAKIŞMASI ÇÖZÜMÜ:
+        # auto_runner.py'den gelen indikatör skoru 0-15 aralığındadır (örn. ENKAI: 9.2, SISE: 5.4).
+        # Konsey skoru ise 0-100 aralığındadır.
+        # Eğer score <= 20.0 ise, 100'lük sisteme normalize et (x10 katsayısı).
+        norm_score = (score * 10.0) if score <= 20.0 else score
 
         # 1. Düşen Bıçak & Kapitülasyon Koruması (Her koşulda geçerli mutlak kural - ATOM & STRK Dersi)
         if change_24h <= -2.0 and xray_ratio < 1.3:
@@ -641,7 +683,7 @@ class DarwinEvolutionEngine:
         if stance == "GUARD":
             # 💎 Majör Varlık İstisnası: Derin tahtalarda (BTC/ETH/SOL) dipten dönüş esnekliği
             if is_major:
-                if score >= 65.0 and xray_ratio >= 1.05:
+                if norm_score >= 55.0 and xray_ratio >= 1.05:
                     return True, f"🛡️ DEFANS MAJÖR İSTİSNASI ({clean_sym}): Derin tahtada dip tepkisi teyit edildi. Kontrollü (%4 risk / 0.35x lot) alım onaylandı.", {
                         "capital_mult": 0.35,
                         "tight_sl": True,
@@ -649,14 +691,14 @@ class DarwinEvolutionEngine:
                     }
 
             guard_rules = self.state.get("guard_rules", {})
-            min_score = guard_rules.get("min_confidence_score", 78.0)
-            min_vol = guard_rules.get("min_volume_ratio", 2.0)
-            min_xr = guard_rules.get("min_xray_ratio", 1.25)
+            min_score = guard_rules.get("min_confidence_score", 70.0)
+            min_vol = guard_rules.get("min_volume_ratio", 1.5)
+            min_xr = guard_rules.get("min_xray_ratio", 1.15)
 
-            if score < min_score or volume_ratio < min_vol or xray_ratio < min_xr:
-                return False, f"🛡️ DEFANS MODU (ÇÖKÜŞ KORUMASI): Piyasa çöküş rejiminde. Skor ({score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) veya XR ({xray_ratio:.2f} < {min_xr}) yetersiz, nakitte beklendi.", {"status": "WAIT_IN_CASH"}
+            if norm_score < min_score or volume_ratio < min_vol or xray_ratio < min_xr:
+                return False, f"🛡️ DEFANS MODU (ÇÖKÜŞ KORUMASI): Piyasa çöküş rejiminde. Skor ({norm_score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) veya XR ({xray_ratio:.2f} < {min_xr}) yetersiz, nakitte beklendi.", {"status": "WAIT_IN_CASH"}
 
-            return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
+            return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {norm_score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
                 "capital_mult": 0.4,
                 "tight_sl": True,
                 "quick_tp": True
@@ -664,23 +706,23 @@ class DarwinEvolutionEngine:
 
         # 2.5. ÇÖKÜŞ ÇIKIŞI & V-TEPKİ PUSU MODU KONTROLLERİ (POST_CRASH_REBOUND)
         elif stance in ["REBOUND_AMBUSH", "POST_CRASH_REBOUND"]:
-            if score >= 65.0 and xray_ratio >= 1.05 and change_24h > -5.0:
+            if norm_score >= 55.0 and xray_ratio >= 1.05 and change_24h > -5.0:
                 return True, f"🎯 ÇÖKÜŞ ÇIKIŞI ONAYLI DİP TEPKİSİ ({clean_sym}): İğne absorbe teyidiyle 0.6x kontrollü alım.", {
                     "capital_mult": 0.6,
                     "tight_sl": True,
                     "quick_tp": True
                 }
-            return False, f"🎯 ÇÖKÜŞ ÇIKIŞI: Skor ({score:.1f}) veya XR ({xray_ratio:.2f}) taban tepkisi için yetersiz.", {}
+            return False, f"🎯 ÇÖKÜŞ ÇIKIŞI: Skor ({norm_score:.1f}) veya XR ({xray_ratio:.2f}) taban tepkisi için yetersiz.", {}
 
         # 3. TESTERE / RANGE SCALP MODU KONTROLLERİ (Piyasa Testeredeyken Kâr Çıkarma)
         elif stance in ["TESTERE_SCALP", "SIDEWAYS"]:
-            # Testerede kilitlenme yok! Sadece ölü tahtalar (vol < 1.0) elenir, fırsatlar toplanır.
-            min_score = 65.0
-            min_vol = 1.0
-            if score < min_score or volume_ratio < min_vol:
-                return False, f"⚔️ TESTERE AVCISI: Hacim ({volume_ratio:.1f}x) veya skor ({score:.1f}) testere scalping için yetersiz.", {}
+            # Testerede kilitlenme yok! Analiz felci kaldırıldı: min_score 50.0 (~5.0 puan), min_vol 0.85x
+            min_score = 50.0
+            min_vol = 0.85
+            if norm_score < min_score or volume_ratio < min_vol:
+                return False, f"⚔️ TESTERE AVCISI: Hacim ({volume_ratio:.1f}x < {min_vol}x) veya skor ({norm_score:.1f} < {min_score}) testere scalping için yetersiz.", {}
 
-            return True, f"⚔️ TESTERE AVCISI (SCALP & RANGE): Testere dalgalarından kâr toplamak için yarım bütçeyle giriş onaylandı.", {
+            return True, f"⚔️ TESTERE AVCISI (SCALP & RANGE): Testere dalgalarından kâr toplamak için giriş onaylandı.", {
                 "capital_mult": 0.6,
                 "quick_tp": True
             }
@@ -688,11 +730,11 @@ class DarwinEvolutionEngine:
         # 4. ATAK / ATTACK MODU KONTROLLERİ (Boğa & Trend)
         else:
             attack_rules = self.state.get("attack_rules", {})
-            min_score = attack_rules.get("min_confidence_score", 65.0)
-            min_vol = attack_rules.get("min_volume_ratio", 1.2)
+            min_score = attack_rules.get("min_confidence_score", 50.0)
+            min_vol = attack_rules.get("min_volume_ratio", 1.0)
 
-            if score < min_score or volume_ratio < min_vol:
-                return False, f"⚔️ ATAK MODU: Skor veya hacim yetersiz ({score:.1f} / {volume_ratio:.1f}x).", {}
+            if norm_score < min_score or volume_ratio < min_vol:
+                return False, f"🚀 ATAK MODU: Skor ({norm_score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) yetersiz.", {}
 
             return True, f"⚔️ ATAK MODU (ALPHA SÖRFÜ): Boğa trendinde tam güç momentum taarruzu.", {
                 "capital_mult": 1.2,

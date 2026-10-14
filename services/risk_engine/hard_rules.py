@@ -28,6 +28,12 @@ class HardRuleEngine:
         triggered_rules = []
         base_qty = signal.quantity
 
+        # ÇIKIŞ HİÇBİR RİSK KURALINA TAKILMAZ: pozisyonu kapatmak riski azaltır, artırmaz.
+        # (Eskiden SELL/CLOSE da piyasa saati ve diğer kapılardan geçiyor, kapanış korumasında
+        #  veya yüksek volatilitede çıkış engellenebiliyordu.)
+        if str(signal.action).upper() in ("SELL", "CLOSE", "HOLD"):
+            return True, [], ["RULE_EXIT_PASSTHROUGH"], base_qty
+
         # Kural 0: Piyasa Çalışma Saatleri & Seans Denetimi (Market Hours Gatekeeper)
         is_open, mkt_msg, mkt_info = market_hours_validator.is_market_open(signal.symbol)
         if not is_open:
@@ -35,16 +41,20 @@ class HardRuleEngine:
             triggered_rules.append(f"RULE_MARKET_CLOSED_{mkt_info.get('market', 'UNKNOWN')}")
 
         # Kural 1: Maksimum Sert Risk Skoru Sınırı (Hard Risk Ceiling)
-        if raw_risk_score > settings.max_risk_score_allowed:
+        # NaN karşılaştırmalarda hep False döner (kapı açık kalırdı): NaN/Inf de ret sayılır.
+        if (raw_risk_score != raw_risk_score) or raw_risk_score > settings.max_risk_score_allowed:
             msg = f"SERT STOP: Toplam risk skoru ({raw_risk_score:.1f}) izin verilen tavanı ({settings.max_risk_score_allowed:.1f}) aştı."
-            # rejection_reasons.append(msg) # CURETKAR
+            # YENİDEN AKTİF: tavan moda göre ayarlanır (AGGRESSIVE=100 => fiilen kapalı). Eskiden bu satır
+            # yorumdaydı ve max_risk_score_allowed ayarı hiçbir şeyi etkilemeyen ölü bir değerdi.
+            rejection_reasons.append(msg)
             triggered_rules.append("RULE_MAX_RISK_EXCEEDED")
 
         # Kural 2: Flash Crash / Aşırı Volatilite Devre Kesicisi
         volatility = market_analysis.get("volatility", 0.0)
-        if volatility >= settings.flash_crash_volatility_limit:
+        if (volatility != volatility) or volatility >= settings.flash_crash_volatility_limit:
             msg = f"DEVRE KESİCİ: Volatilite (%{volatility:.2f}) kritik eşiğin (%{settings.flash_crash_volatility_limit:.2f}) üzerinde. Piyasa aşırı çalkantılı."
-            # rejection_reasons.append(msg) # CURETKAR
+            # YENİDEN AKTİF: gerçek flash-crash / aşırı oynaklık devre kesicisi (yalnızca yeni girişleri durdurur).
+            rejection_reasons.append(msg)
             triggered_rules.append("RULE_EXTREME_VOLATILITY_LOCK")
 
         # Kural 2.5: TARİHSEL DENEYİM (EXPERIENCE MEMORY) KURALI
@@ -55,9 +65,12 @@ class HardRuleEngine:
             indicators=signal.indicators,
             market_regime=market_analysis.get("regime", "BİLİNMİYOR")
         )
+        memory_unsafe_scale = 1.0
         if not memory_result["is_safe"]:
-            # rejection_reasons.append(memory_result["reason"]) # CURETKAR
-            triggered_rules.append("RULE_EXPERIENCE_MEMORY_BLOCK")
+            # Engellemek yerine YARIYA indirerek giriş (kullanıcının "analiz felci olmasın" kararı korunur,
+            # ama geçmişte zarar ettirmiş kalıp tam boyutla taşınmaz).
+            memory_unsafe_scale = 0.5
+            triggered_rules.append("RULE_EXPERIENCE_MEMORY_DOWNSCALE_X0.5")
         else:
             # Modify risk score based on memory confidence
             raw_risk_score -= (memory_result["confidence_modifier"] * 10) # Decrease risk if confident
@@ -68,13 +81,16 @@ class HardRuleEngine:
                 triggered_rules.append(f"RULE_EXPERIENCE_REWARD_LOT_BOOST_X{qty_mult}")
 
         # Kural 3: Düşük Hacimli Sahte Kırılım (False Breakout) Filtresi — Eşik: Vol.Ratio < 1.2
-        volume_ratio = market_analysis.get("volume_ratio", 1.0)
+        # Veri GERÇEKTEN sinyalde yoksa ceza verme (market_feed eksik hacmi 1.2 varsayıyor; sıkı modlarda
+        # eşik 1.5-2.0 olduğundan "veri yok" yanlışlıkla "düşük hacim" sayılıyordu).
+        volume_ratio = market_analysis.get("volume_ratio") if "volume_ratio" in (signal.indicators or {}) else None
         vol_threshold = getattr(settings, "volume_anomaly_ratio_threshold", 1.2)
-        
-        if settings.volume_anomalies_filter and volume_ratio < vol_threshold:
-            msg = f"HACİM BLOKAJI: Hacim oranı ({volume_ratio:.2f}x) minimum onay eşiğini ({vol_threshold:.1f}x) karşılamıyor — Sahte kırılım (False Breakout) riski."
-            # rejection_reasons.append(msg) # CURETKAR
-            triggered_rules.append(f"RULE_LOW_VOLUME_ANOMALY (ratio={volume_ratio:.2f} < threshold={vol_threshold:.1f})")
+        volume_scale = 1.0
+
+        if settings.volume_anomalies_filter and volume_ratio is not None and volume_ratio < vol_threshold:
+            # Hacimsiz kırılım: bloklamak yerine yarım boyut (eski "BLOK" kararı analiz felcine yol açıyordu).
+            volume_scale = 0.5
+            triggered_rules.append(f"RULE_LOW_VOLUME_DOWNSCALE_X0.5 (ratio={volume_ratio:.2f} < threshold={vol_threshold:.1f})")
 
         if not macro_analysis.get("data_available", True):
             # rejection_reasons.append("MAKRO VERİSİ YOK: Güncel makro/haber verisi doğrulanamadı.") # CURETKAR
@@ -85,10 +101,12 @@ class HardRuleEngine:
         macro_alerts = macro_analysis.get("high_risk_alerts", [])
         if macro_alerts and macro_analysis.get("macro_risk_score", 0) > 85.0:
             msg = f"MAKRO ŞOK BLOKAJI: Aktif kritik jeopolitik/faiz riski tespit edildi: {macro_alerts[0]}"
-            # rejection_reasons.append(msg) # CURETKAR
+            # YENİDEN AKTİF: yalnızca skor > 85 VE aktif kritik uyarı varken (kara kuğu koruması).
+            rejection_reasons.append(msg)
             triggered_rules.append("RULE_MACRO_SHOCK_FREEZE")
 
         # Kural 5: Dinamik Pozisyon Boyutlandırma (Risk-Adjusted Position Sizing)
+        base_qty = round(base_qty * memory_unsafe_scale * volume_scale, 4)
         adjusted_qty = base_qty
         if not rejection_reasons:
             if raw_risk_score >= settings.high_risk_threshold:

@@ -7,7 +7,7 @@ logger = logging.getLogger("bot_logger")
 
 class StateReconciler:
     def __init__(self):
-        self.broker = get_broker(settings.active_broker, paper=(settings.trading_mode == "PAPER"))
+        self.broker = get_broker(settings.active_broker)
         
     def reconcile(self):
         if settings.trading_mode not in ["LIVE", "PAPER"]:
@@ -28,8 +28,10 @@ class StateReconciler:
             
             # Format local symbols to match broker symbols (e.g. LINKUSDT -> LINKUSD)
             local_open_positions = set()
-            for pos in live_trade_manager.positions.values():
-                if pos.status == "OPEN":
+            # Bu broker Alpaca (hisse): yalnızca NASDAQ pozisyonları karşılaştırılır. Kripto (Binance) ve BIST simülasyonu
+            # eskiden "broker'da eksik" sayılıp kalıcı sahte DESYNC ile TÜM girişleri durduruyordu.
+            for pos in list(live_trade_manager.positions.values()):
+                if pos.status == "OPEN" and pos.market == "NASDAQ" and not pos.id.startswith("SHADOW"):
                     formatted_sym = self.broker._format_symbol(pos.symbol) if hasattr(self.broker, "_format_symbol") else pos.symbol
                     local_open_positions.add(formatted_sym)
             

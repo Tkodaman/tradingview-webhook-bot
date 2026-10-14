@@ -32,3 +32,6 @@ _archive/
 risk_mode_state.json
 
 tradingbot.zip
+scratch/
+deploy.tar
+*.tar

@@ -1280,7 +1280,7 @@
                     <div class="header-subtitle">
                         Kripto (7/24), BIST 100/30 ve NASDAQ Mega-Cap • Dinamik Seans Kontrolü • Otonom Risk & Hafıza Motoru
                         <div style="margin-top: 6px; display: flex; gap: 16px; font-size: 11px; font-weight: 700; font-family: monospace; letter-spacing: 0.5px;">
-                            <div id="apiHealthBinance" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>Binance API: Yükleniyor...</div>
+                            <div id="apiHealthBinance" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>BinanceTR API: Yükleniyor...</div>
                             <div id="apiHealthAlpaca" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotAlpaca" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span>Alpaca API: Yükleniyor...</div>
                             <div id="apiHealthWs" style="display: flex; align-items: center; gap: 6px; color: #94a3b8;"><span id="dotWs" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span>Canlı Akış: Aktif</div>
                         </div>
@@ -1512,40 +1512,40 @@
             
             <div style="display: flex; gap: 20px;">
                 <!-- ALPACA SECTION (Yalıtılmış) -->
-                <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 6px; padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 250px;">
+                <div style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(6, 78, 59, 0.2)); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 8px 14px; display: flex; flex-direction: column; gap: 5px; min-width: 260px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); backdrop-filter: blur(6px); transition: all 0.3s ease;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="display: flex; align-items: center; gap: 6px;">
-                            <span id="alpacaLiveDot" class="live-dot" style="background: #10b981; box-shadow: 0 0 8px #10b981;"></span>
-                            <span style="color: #10b981; font-weight: bold; font-size: 11px; letter-spacing: 0.5px;">ALPACA (HİSSE)</span>
+                            <span id="alpacaLiveDot" class="live-dot" style="background: #10b981; box-shadow: 0 0 10px #10b981;"></span>
+                            <span style="color: #34d399; font-weight: 800; font-size: 11px; letter-spacing: 0.8px;">ALPACA (HİSSE)</span>
                         </div>
-                        <span id="alpacaPosCount" style="color: #fff; font-size: 11px; font-weight: bold;">(Dolu: 0/12)</span>
+                        <span id="alpacaPosCount" style="color: #6ee7b7; font-size: 11px; font-weight: 700; font-family:'JetBrains Mono', monospace;"><span style="background:rgba(16,185,129,0.2); color:#6ee7b7; border:1px solid rgba(16,185,129,0.4); padding:2px 8px; border-radius:12px;">(Dolu: 0/12 • %0)</span></span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                        <span id="walletBalance" style="color: #fff; font-size: 14px; font-weight: 700;">$0.00</span>
-                        <span id="freeCash" style="color: #94a3b8; font-size: 10px;">(Serbest: $0.00)</span>
+                        <span id="walletBalance" style="color: #fff; font-size: 15px; font-weight: 800; font-family:'JetBrains Mono', monospace;">$0.00</span>
+                        <span id="freeCash" style="color: #94a3b8; font-size: 11px; font-family:'JetBrains Mono', monospace;">(Serbest: $0.00)</span>
                     </div>
                     <!-- Progress Bar -->
-                    <div style="width: 100%; height: 4px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden; margin-top:2px;">
-                        <div id="alpacaProgressBar" style="height: 100%; width: 0%; background: #10b981; transition: width 0.3s ease;"></div>
+                    <div style="width: 100%; height: 6px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; margin-top: 2px;">
+                        <div id="alpacaProgressBar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #10b981 0%, #34d399 100%); box-shadow: 0 0 8px rgba(16, 185, 129, 0.6); border-radius: 4px; transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                     </div>
                 </div>
 
                 <!-- BINANCE SECTION (Yalıtılmış) -->
-                <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 6px; padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 250px;">
+                <div style="background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(120, 53, 15, 0.2)); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 8px; padding: 8px 14px; display: flex; flex-direction: column; gap: 5px; min-width: 260px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); backdrop-filter: blur(6px); transition: all 0.3s ease;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="display: flex; align-items: center; gap: 6px;">
-                            <span class="live-dot" style="background: #f59e0b; box-shadow: 0 0 8px #f59e0b;"></span>
-                            <span style="color: #f59e0b; font-weight: bold; font-size: 11px; letter-spacing: 0.5px;">BINANCE (KRİPTO)</span>
+                            <span class="live-dot" style="background: #f59e0b; box-shadow: 0 0 10px #f59e0b;"></span>
+                            <span style="color: #fbbf24; font-weight: 800; font-size: 11px; letter-spacing: 0.8px;">🇹🇷 BINANCE TR (KRİPTO)</span>
                         </div>
-                        <span id="binancePosCount" style="color: #fff; font-size: 11px; font-weight: bold;">(Dolu: 0/6)</span>
+                        <span id="binancePosCount" style="color: #fcd34d; font-size: 11px; font-weight: 700; font-family:'JetBrains Mono', monospace;"><span style="background:rgba(245,158,11,0.2); color:#fcd34d; border:1px solid rgba(245,158,11,0.4); padding:2px 8px; border-radius:12px;">(Dolu: 0/6 • %0)</span></span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                        <span id="binanceBudgetDisplay" style="color: #fff; font-size: 14px; font-weight: 700;">$2000.00 Limit</span>
-                        <span id="binanceCash" style="color: #94a3b8; font-size: 10px;">(Mevcut: $0.00)</span>
+                        <span id="binanceBudgetDisplay" style="color: #fff; font-size: 15px; font-weight: 800; font-family:'JetBrains Mono', monospace;">$2000.00 Limit</span>
+                        <span id="binanceCash" style="color: #94a3b8; font-size: 11px; font-family:'JetBrains Mono', monospace;">(Mevcut: $0.00)</span>
                     </div>
                     <!-- Progress Bar -->
-                    <div style="width: 100%; height: 4px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden; margin-top:2px;">
-                        <div id="binanceProgressBar" style="height: 100%; width: 0%; background: #f59e0b; transition: width 0.3s ease;"></div>
+                    <div style="width: 100%; height: 6px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; margin-top: 2px;">
+                        <div id="binanceProgressBar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%); box-shadow: 0 0 8px rgba(245, 158, 11, 0.6); border-radius: 4px; transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                     </div>
                 </div>
                 
@@ -1618,12 +1618,12 @@
         
         <div style="display:flex; gap:6px; align-items:flex-start; flex-wrap:wrap;">
             <!-- Bist -->
-            <div style="flex:1; min-width:280px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px; overflow:hidden;">
-                <div style="font-size:12px; font-weight:bold; margin-bottom:8px; color:#38bdf8; text-align:center;">🇹🇷 BIST 100/30</div>
+            <div style="flex:1.1; min-width:280px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px; overflow:hidden;">
+                <div style="font-size:13px; font-weight:bold; margin-bottom:8px; color:#38bdf8; text-align:center;">🇹🇷 BIST 100/30</div>
                 <div style="overflow:hidden; white-space:nowrap; margin-bottom:8px; background:rgba(0,0,0,0.2); border-radius:4px; padding:4px 0;">
-                    <marquee id="tickerBist" scrollamount="4" style="font-size:10px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
+                    <marquee id="tickerBist" scrollamount="4" style="font-size:11px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
                 </div>
-                <div id="top15BistBody" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important; gap:8px; font-size:12px;">
+                <div id="top15BistBody" style="display:grid; grid-template-columns: 1fr !important; gap:6px; font-size:11px;">
                     <!-- Data here -->
                 </div>
             </div>
@@ -1633,7 +1633,7 @@
                 <div style="overflow:hidden; white-space:nowrap; margin-bottom:12px; background:rgba(0,0,0,0.2); border-radius:4px; padding:6px 0;">
                     <marquee id="tickerCrypto" scrollamount="4" style="font-size:12px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
                 </div>
-                <div id="top15CryptoBody" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important; gap:8px; font-size:12px;">
+                <div id="top15CryptoBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:6px; font-size:11px;">
                     <!-- Data here -->
                 </div>
             </div>
@@ -1643,7 +1643,7 @@
                 <div style="overflow:hidden; white-space:nowrap; margin-bottom:12px; background:rgba(0,0,0,0.2); border-radius:4px; padding:6px 0;">
                     <marquee id="tickerNasdaq" scrollamount="4" style="font-size:12px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
                 </div>
-                <div id="top15NasdaqBody" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important; gap:8px; font-size:12px;">
+                <div id="top15NasdaqBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:6px; font-size:11px;">
                     <!-- Data here -->
                 </div>
             </div>
@@ -2464,6 +2464,23 @@
         let prevPriceMap = {};
         let lastAlpacaBalance = {{ settings.base_portfolio_size }}; // Önceki fiyatları tutarak tick animasyonunu hesaplar
 
+        // 🇹🇷 BİNANCETR & TRY VARLIK BELİRLEME MERKEZİ FONKSİYONU
+        window.checkIsBinanceTr = function(p) {
+            if (!p) return false;
+            if (p.is_binance_tr === true || p.is_binance_tr === "true") return true;
+            const b = String(p.broker || '').toUpperCase();
+            if (b.includes('BINANCE_TR') || b.includes('BINANCETR') || b === 'BINANCETR') return true;
+            const bb = String(p.broker_badge || '').toUpperCase();
+            if (bb.includes('BINANCETR') || bb.includes('BINANCE_TR')) return true;
+            const s = String(p.symbol || '').toUpperCase();
+            if (s.includes('_TRY') || s.endsWith('TRY') || s.startsWith('TRY') || s.includes('/TRY')) return true;
+            const cur = String(p.currency || '').toUpperCase();
+            if (cur === 'TRY' || p.currency_symbol === '₺') return true;
+            const id = String(p.id || '').toLowerCase();
+            if (id.includes('binance_tr')) return true;
+            return false;
+        };
+
         // TOAST ENGINE
         function showToast(message, type = 'info') {
             const container = document.getElementById('toastContainer');
@@ -2799,7 +2816,79 @@
             }
         }
 
-        // 2. FETCH ACTIVE POSITIONS & WALLET
+        // 2. GLOBAL WALLET & POSITION COUNT UPDATER (Alpaca 0/12 & Binance 0/6 Dinamik Göstergesi)
+        function updateWalletBoxes(positionsList, summaryData) {
+            if (!positionsList && summaryData && summaryData.active_positions) {
+                positionsList = summaryData.active_positions;
+            }
+            if (!positionsList || !Array.isArray(positionsList)) {
+                positionsList = window.latestActivePositions || [];
+            } else {
+                window.latestActivePositions = positionsList;
+            }
+
+            const isCrypto = (p) => {
+                const m = String(p.market || p.asset_class || "").toUpperCase();
+                const s = String(p.symbol || "").toUpperCase();
+                return m === "CRYPTO" || m === "BINANCE" || s.endsWith("USDT") || s.includes("USDT") || s.includes("TRY") || (typeof window.checkIsBinanceTr === 'function' && window.checkIsBinanceTr(p));
+            };
+            const isOpen = (p) => !p.status || p.status.includes("OPEN");
+
+            // Açık olan pozisyonları süz
+            const openList = positionsList.filter(isOpen);
+            const cryptoOpen = openList.filter(isCrypto);
+            const alpacaOpen = openList.filter(p => !isCrypto(p));
+
+            const cryptoCount = cryptoOpen.length;
+            const alpacaCount = alpacaOpen.length;
+
+            const alpacaMax = 12;
+            const binanceMax = 6;
+
+            const alpacaPct = Math.min(100, Math.round((alpacaCount / alpacaMax) * 100));
+            const cryptoPct = Math.min(100, Math.round((cryptoCount / binanceMax) * 100));
+
+            const elCryptoCount = document.getElementById('binancePosCount');
+            const elAlpacaCount = document.getElementById('alpacaPosCount');
+            const elAlpacaProg = document.getElementById('alpacaProgressBar');
+            const elBinanceProg = document.getElementById('binanceProgressBar');
+
+            if (elAlpacaCount) {
+                const badgeColor = alpacaPct >= 85 ? '#ef4444' : (alpacaPct >= 50 ? '#f59e0b' : '#34d399');
+                const badgeBg = alpacaPct >= 85 ? 'rgba(239,68,68,0.2)' : (alpacaPct >= 50 ? 'rgba(245,158,11,0.2)' : 'rgba(16,185,129,0.2)');
+                elAlpacaCount.innerHTML = `<span style="background:${badgeBg}; color:${badgeColor}; border:1px solid ${badgeColor}66; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:800; letter-spacing:0.3px;">(Dolu: ${alpacaCount}/${alpacaMax} • %${alpacaPct})</span>`;
+            }
+
+            if (elCryptoCount) {
+                const badgeColor = cryptoPct >= 85 ? '#ef4444' : (cryptoPct >= 50 ? '#fbbf24' : '#f59e0b');
+                const badgeBg = cryptoPct >= 85 ? 'rgba(239,68,68,0.2)' : (cryptoPct >= 50 ? 'rgba(245,158,11,0.2)' : 'rgba(245,158,11,0.2)');
+                elCryptoCount.innerHTML = `<span style="background:${badgeBg}; color:${badgeColor}; border:1px solid ${badgeColor}66; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:800; letter-spacing:0.3px;">(Dolu: ${cryptoCount}/${binanceMax} • %${cryptoPct})</span>`;
+            }
+
+            if (elAlpacaProg) {
+                elAlpacaProg.style.width = `${Math.max(alpacaCount > 0 ? 5 : 0, alpacaPct)}%`;
+                if (alpacaPct >= 85) {
+                    elAlpacaProg.style.background = 'linear-gradient(90deg, #10b981 0%, #f59e0b 60%, #ef4444 100%)';
+                    elAlpacaProg.style.boxShadow = '0 0 10px rgba(239,68,68,0.6)';
+                } else {
+                    elAlpacaProg.style.background = 'linear-gradient(90deg, #10b981 0%, #34d399 100%)';
+                    elAlpacaProg.style.boxShadow = '0 0 10px rgba(16,185,129,0.5)';
+                }
+            }
+
+            if (elBinanceProg) {
+                elBinanceProg.style.width = `${Math.max(cryptoCount > 0 ? 5 : 0, cryptoPct)}%`;
+                if (cryptoPct >= 85) {
+                    elBinanceProg.style.background = 'linear-gradient(90deg, #f59e0b 0%, #ef4444 100%)';
+                    elBinanceProg.style.boxShadow = '0 0 10px rgba(239,68,68,0.6)';
+                } else {
+                    elBinanceProg.style.background = 'linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)';
+                    elBinanceProg.style.boxShadow = '0 0 10px rgba(245,158,11,0.5)';
+                }
+            }
+        }
+
+        // 3. FETCH ACTIVE POSITIONS & WALLET
         async function fetchPositions() {
             try {
                 const res = await fetch('/api/positions/active');
@@ -2833,22 +2922,8 @@
                     binCashEl.innerText = `(Mevcut: $${parseFloat(data.binance_cash).toFixed(2)})`;
                 }
                 
-                // Active Position Arrays to update Pos Count
-                const activePosList = data.active_positions || [];
-                // Piyasa Kripto ise (CRYPTO veya BINANCE) Kripto sayısına at, değilse Hisse'ye at
-                const cryptoCount = activePosList.filter(p => p.market === "CRYPTO" || p.market === "BINANCE").length;
-                const alpacaCount = activePosList.filter(p => p.market !== "CRYPTO" && p.market !== "BINANCE").length;
-                
-                const elCryptoCount = document.getElementById('binancePosCount');
-                const elAlpacaCount = document.getElementById('alpacaPosCount');
-                const elAlpacaProg = document.getElementById('alpacaProgressBar');
-                const elBinanceProg = document.getElementById('binanceProgressBar');
-                
-                if (elCryptoCount) elCryptoCount.innerText = `(Dolu: ${cryptoCount}/6)`;
-                if (elAlpacaCount) elAlpacaCount.innerText = `(Dolu: ${alpacaCount}/12)`;
-                
-                if (elAlpacaProg) elAlpacaProg.style.width = `${Math.min(100, (alpacaCount / 12) * 100)}%`;
-                if (elBinanceProg) elBinanceProg.style.width = `${Math.min(100, (cryptoCount / 6) * 100)}%`;
+                // Doluluk ve Progress Bar'ları güncelle
+                updateWalletBoxes(data.active_positions, data);
                 
                 const modeIndicator = document.getElementById('modeIndicator');
                 const modeDot = document.getElementById('modeDot');
@@ -2877,9 +2952,9 @@
                     const elBinance = document.getElementById('apiHealthBinance');
                     if (elBinance) {
                         if (data.api_health.binance) {
-                            elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span><span style="color:#10b981;">Binance API: Aktif</span>';
+                            elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span><span style="color:#10b981;">BinanceTR API: Aktif</span>';
                         } else {
-                            elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span><span style="color:#ef4444;">Binance API: Bağlantı Yok</span>';
+                            elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span><span style="color:#ef4444;">BinanceTR API: Bağlantı Yok</span>';
                         }
                     }
                     const elAlpaca = document.getElementById('apiHealthAlpaca');
@@ -2940,53 +3015,82 @@
                     const isVirtual = p.side.includes('VIRTUAL');
                     const sideLabel = p.side.replace('VIRTUAL_', '');
 
-                // ── BLINK-FREE GÜNCELLEME: Mevcut satır varsa sadece değişen hücreler güncellenir ──
+                    const isBtr = (typeof window.checkIsBinanceTr === 'function') ? window.checkIsBinanceTr(p) : Boolean(
+                        p.is_binance_tr || 
+                        p.broker === 'BinanceTR' || 
+                        p.broker === 'BINANCE_TR' || 
+                        (p.broker_badge && p.broker_badge.includes('BinanceTR')) ||
+                        (p.symbol && (p.symbol.includes('_TRY') || p.symbol.endsWith('TRY'))) ||
+                        (p.id && p.id.toLowerCase().includes('binance_tr'))
+                    );
+                    const currSym = isBtr ? '₺' : '$';
+                    const targetBrokerKey = isBtr ? 'BinanceTR' : (p.broker || (p.market === 'CRYPTO' ? 'BINANCE' : 'ALPACA'));
+
+                // ── BLINK-FREE & STALE-PROOF GÜNCELLEME ──
                     let tr = document.getElementById('posRow-' + p.symbol);
+                    
+                    // KRİTİK: Eğer satır önceden yanlış broker (örn. Alpaca) veya $ ile oluşturulduysa sıfırla ve yeniden inşa et
+                    if (tr && (tr.dataset.brokerKey !== targetBrokerKey || tr.dataset.currSym !== currSym)) {
+                        tr.remove();
+                        tr = null;
+                    }
+
                     const isNew = !tr;
 
                     if (isNew) {
                         // YENİ POZİSYON: Tüm satırı ilk kez oluştur
                         tr = document.createElement('tr');
                         tr.id = 'posRow-' + p.symbol;
+                        tr.dataset.brokerKey = targetBrokerKey;
+                        tr.dataset.currSym = currSym;
                         tr.style.transition = 'all 0.3s ease';
                         tr.style.borderBottom = '1px solid rgba(255,255,255,0.05)';
-                        tr.style.background = 'rgba(15,23,42,0.4)';
+                        tr.style.background = isBtr ? 'rgba(245,158,11,0.05)' : 'rgba(15,23,42,0.4)';
                         tr.innerHTML = `
                         <td style="padding:6px 12px;">
                             <div style="display:flex; align-items:center; gap:8px;">
-                                <div style="width:3px; height:24px; background:${pnlColor}; border-radius:4px; box-shadow:0 0 8px ${pnlColor};" id="posBar-${p.symbol}"></div>
+                                <div style="width:3px; height:24px; background:${isBtr ? '#f59e0b' : pnlColor}; border-radius:4px; box-shadow:0 0 8px ${isBtr ? '#f59e0b' : pnlColor};" id="posBar-${p.symbol}"></div>
                                 <div>
-                                    <b style="color:#f8fafc; font-size:14px; letter-spacing:0.5px;">${p.symbol}</b> 
-                                    ${p.session_badge ? `<span style="font-size:9px; background:rgba(245,158,11,0.2); color:#f59e0b; padding:2px 4px; border-radius:4px; margin-left:4px;">${p.session_badge}</span>` : ''}
-                                    ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px; margin-left:4px;">MANUEL</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px; margin-left:4px;">OTONOM</span>`}
+                                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                                        <b style="color:#f8fafc; font-size:14px; letter-spacing:0.5px;">${p.symbol}</b> 
+                                        ${p.session_badge ? `<span style="font-size:9px; background:rgba(245,158,11,0.2); color:#f59e0b; padding:2px 4px; border-radius:4px;">${p.session_badge}</span>` : ''}
+                                        ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
+                                    </div>
                                     <div style="font-size:10px; color:var(--text-muted); margin-top:2px;">${p.id.substring(0, 15)}...</div>
                                 </div>
                             </div>
                         </td>
-                        <td style="padding:6px 12px; text-align:center;">
-                            <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(255,255,255,0.05);">
-                                ${(p.market === 'CRYPTO' && (p.symbol.includes('USDT') || p.symbol.endsWith('USDT'))) ? '<span style="font-size:14px;">🪙</span> Binance' : '<span style="font-size:14px;">🦙</span> Alpaca'}
-                            </div>
+                        <td id="posBroker-${p.symbol}" style="padding:6px 12px; text-align:center;">
+                            ${isBtr ? `
+                                <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.4); box-shadow:0 0 10px rgba(245,158,11,0.15);">
+                                    <span style="font-size:14px;">🇹🇷</span> <b style="color:#f59e0b; font-weight:800; letter-spacing:0.5px;">BinanceTR</b>
+                                </div>
+                            ` : `
+                                <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(255,255,255,0.05);">
+                                    ${(p.market === 'CRYPTO' || p.broker === 'BINANCE') ? '<span style="font-size:14px;">🪙</span> Binance' : '<span style="font-size:14px;">🦙</span> Alpaca'}
+                                </div>
+                            `}
                         </td>
                         <td style="padding:6px 12px; text-align:center;">
                             <span style="background: ${p.side.includes('BUY') ? 'rgba(74,222,128,0.1)' : 'rgba(248,113,113,0.1)'}; color: ${sideColor}; padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; border: 1px solid ${sideColor}44; letter-spacing: 1px;">
                                 ${sideLabel}
                             </span>
-                            <div style="margin-top:6px;">
+                            <div id="posMode-${p.symbol}" style="margin-top:6px;">
                                 ${isVirtual ? '<span style="font-size:9px; background:rgba(139,92,246,0.2); color:#a78bfa; padding:2px 4px; border-radius:3px;">GÖLGE</span>' : 
+                                 (isBtr ? '<span style="font-size:9px; font-weight:bold; background:rgba(245,158,11,0.2); color:#f59e0b; border:1px solid rgba(245,158,11,0.4); padding:2px 5px; border-radius:3px;">🇹🇷 CANLI TR</span>' : 
                                  (data.trading_mode === 'PAPER' ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">GERÇEK PAPER</span>' : 
-                                 '<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:3px;">CANLI</span>')}
+                                 '<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:3px;">CANLI</span>'))}
                             </div>
                         </td>
-                        <td style="padding:6px 12px; color:#cbd5e1; font-family:'JetBrains Mono', monospace; font-size:13px;">$${formatDyn(p.entry_price)}</td>
-                        <td id="posPrice-${p.symbol}" style="padding:6px 12px; color:#fff; font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:bold;">$${formatDyn(p.current_price)}</td>
-                        <td style="padding:6px 12px; font-family:'JetBrains Mono', monospace; font-size:11px; color:#94a3b8; text-align:center;">
-                            ${parseFloat(p.quantity).toFixed(4)} <br><span style="font-size:10px; opacity:0.8;">($${parseFloat(p.nominal_value).toFixed(2)})</span>
+                        <td id="posEntry-${p.symbol}" style="padding:6px 12px; color:#cbd5e1; font-family:'JetBrains Mono', monospace; font-size:13px;">${currSym}${formatDyn(p.entry_price)}</td>
+                        <td id="posPrice-${p.symbol}" style="padding:6px 12px; color:#fff; font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:bold;">${currSym}${formatDyn(p.current_price)}</td>
+                        <td id="posQty-${p.symbol}" style="padding:6px 12px; font-family:'JetBrains Mono', monospace; font-size:11px; color:#94a3b8; text-align:center;">
+                            ${parseFloat(p.quantity).toFixed(4)} <br><span style="font-size:10px; opacity:0.8;">(${currSym}${parseFloat(p.nominal_value).toFixed(2)})</span>
                         </td>
                         <td colspan="2" style="padding:6px 12px; width:180px; vertical-align:middle;">
                             <div style="display:flex; justify-content:space-between; font-size:10px; font-family:'JetBrains Mono', monospace; margin-bottom:4px;">
-                                <span id="posSl-${p.symbol}" style="color:#f87171;">SL: $${formatDyn(p.stop_loss_price)}</span>
-                                <span id="posTp-${p.symbol}" style="color:#4ade80;">TP: $${formatDyn(p.target_profit_price)}</span>
+                                <span id="posSl-${p.symbol}" style="color:#f87171;">SL: ${currSym}${formatDyn(p.stop_loss_price)}</span>
+                                <span id="posTp-${p.symbol}" style="color:#4ade80;">TP: ${currSym}${formatDyn(p.target_profit_price)}</span>
                             </div>
                             <div style="width:100%; height:6px; background:rgba(0,0,0,0.5); border-radius:10px; border: 1px solid rgba(255,255,255,0.05); position:relative; overflow:hidden;">
                                 <div style="position:absolute; top:0; left:50%; width:1px; height:100%; background:rgba(255,255,255,0.3); z-index:1;"></div>
@@ -2998,7 +3102,7 @@
                                 <span id="posPnlPct-${p.symbol}" style="font-size: 15px; font-weight:900; color:${pnlColor}; text-shadow: 0 0 10px ${pnlColor}88; transition: color 0.4s ease;">
                                     ${isUp ? '🚀' : '🩸'} ${sign}${pnlPct.toFixed(2)}%
                                 </span><br>
-                                <span id="posPnlAmt-${p.symbol}" style="font-size:11px; color:${isUp ? '#86efac' : '#fca5a5'}; opacity: 0.9; transition: color 0.4s ease;">($${pnl.toFixed(2)})</span>
+                                <span id="posPnlAmt-${p.symbol}" style="font-size:11px; color:${isUp ? '#86efac' : '#fca5a5'}; opacity: 0.9; transition: color 0.4s ease;">(${sign}${currSym}${Math.abs(pnl).toFixed(2)})</span>
                             </div>
                         </td>
                         <td style="padding:6px 12px; text-align:center;">
@@ -3013,11 +3117,57 @@
                         tbody.appendChild(tr);
                     } else {
                         // MEVCUT POZİSYON: Sadece değişen hücreleri güncelle (BLINK YOK!)
-                        // 1. Fiyat hücresi
-                        const priceEl = document.getElementById('posPrice-' + p.symbol);
-                        if (priceEl) priceEl.innerText = '$' + formatDyn(p.current_price);
+                        // 1. Broker hücresi
+                        const brokerEl = document.getElementById('posBroker-' + p.symbol);
+                        if (brokerEl) {
+                            if (isBtr) {
+                                brokerEl.innerHTML = `
+                                    <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.4); box-shadow:0 0 10px rgba(245,158,11,0.15);">
+                                        <span style="font-size:14px;">🇹🇷</span> <b style="color:#f59e0b; font-weight:800; letter-spacing:0.5px;">BinanceTR</b>
+                                    </div>
+                                `;
+                            } else {
+                                brokerEl.innerHTML = `
+                                    <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(255,255,255,0.05);">
+                                        ${(p.market === 'CRYPTO' || p.broker === 'BINANCE') ? '<span style="font-size:14px;">🪙</span> Binance' : '<span style="font-size:14px;">🦙</span> Alpaca'}
+                                    </div>
+                                `;
+                            }
+                        }
 
-                        // 2. PNL kutusu (renk + değer geçişli, DOM bozulmadan)
+                        // 2. Mod rozeti
+                        const modeEl = document.getElementById('posMode-' + p.symbol);
+                        if (modeEl) {
+                            modeEl.innerHTML = isVirtual ? '<span style="font-size:9px; background:rgba(139,92,246,0.2); color:#a78bfa; padding:2px 4px; border-radius:3px;">GÖLGE</span>' : 
+                                 (isBtr ? '<span style="font-size:9px; font-weight:bold; background:rgba(245,158,11,0.2); color:#f59e0b; border:1px solid rgba(245,158,11,0.4); padding:2px 5px; border-radius:3px;">🇹🇷 CANLI TR</span>' : 
+                                 (data.trading_mode === 'PAPER' ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">GERÇEK PAPER</span>' : 
+                                 '<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:3px;">CANLI</span>'));
+                        }
+
+                        // 3. Giriş Fiyatı & Güncel Fiyat
+                        const entryEl = document.getElementById('posEntry-' + p.symbol);
+                        if (entryEl) entryEl.innerText = currSym + formatDyn(p.entry_price);
+
+                        const priceEl = document.getElementById('posPrice-' + p.symbol);
+                        if (priceEl) priceEl.innerText = currSym + formatDyn(p.current_price);
+
+                        // 4. Miktar ve Nominal Değer
+                        const qtyEl = document.getElementById('posQty-' + p.symbol);
+                        if (qtyEl) {
+                            qtyEl.innerHTML = `${parseFloat(p.quantity).toFixed(4)} <br><span style="font-size:10px; opacity:0.8;">(${currSym}${parseFloat(p.nominal_value).toFixed(2)})</span>`;
+                        }
+
+                        // 5. SL / TP
+                        const slEl = document.getElementById('posSl-' + p.symbol);
+                        if (slEl) {
+                            slEl.innerHTML = (p.trailing_stop_activated ? '<span style="font-size:8px; background:rgba(245,158,11,0.15); color:#f59e0b; border:1px solid rgba(245,158,11,0.3); border-radius:3px; padding:1px 4px; display:inline-block; margin-right:3px;">🔄 TRL</span>' : '') + `SL: ${currSym}${formatDyn(p.stop_loss_price)}`;
+                        }
+                        const tpEl = document.getElementById('posTp-' + p.symbol);
+                        if (tpEl) {
+                            tpEl.innerHTML = (p.break_even_activated ? '<span style="font-size:8px; background:rgba(74,222,128,0.15); color:#4ade80; border:1px solid rgba(74,222,128,0.3); border-radius:3px; padding:1px 4px; display:inline-block; margin-right:3px;">🛡️ BE</span>' : '') + `TP: ${currSym}${formatDyn(p.target_profit_price)}`;
+                        }
+
+                        // 6. PNL kutusu (renk + değer geçişli, DOM bozulmadan)
                         const pnlBox  = document.getElementById('posPnl-' + p.symbol);
                         const pnlPctEl = document.getElementById('posPnlPct-' + p.symbol);
                         const pnlAmtEl = document.getElementById('posPnlAmt-' + p.symbol);
@@ -3032,14 +3182,17 @@
                         }
                         if (pnlAmtEl) {
                             pnlAmtEl.style.color = isUp ? '#86efac' : '#fca5a5';
-                            pnlAmtEl.innerText   = '($' + pnl.toFixed(2) + ')';
+                            pnlAmtEl.innerText   = '(' + sign + currSym + Math.abs(pnl).toFixed(2) + ')';
                         }
 
-                        // 3. Sol renk çubuğu
+                        // 7. Sol renk çubuğu
                         const barEl = document.getElementById('posBar-' + p.symbol);
-                        if (barEl) { barEl.style.background = pnlColor; barEl.style.boxShadow = `0 0 8px ${pnlColor}`; }
+                        if (barEl) { 
+                            barEl.style.background = isBtr ? '#f59e0b' : pnlColor; 
+                            barEl.style.boxShadow = `0 0 8px ${isBtr ? '#f59e0b' : pnlColor}`; 
+                        }
 
-                        // 4. Progress bar
+                        // 8. Progress bar
                         const prog = document.getElementById('posProgress-' + p.symbol);
                         if (prog) {
                             prog.style.width      = progressPct + '%';
@@ -3148,10 +3301,10 @@
                     }
                 }
 
-                // RENDER HEATMAP BOXES (Kullanıcı Direktifi: Kripto 22, BIST 12, NASDAQ 22)
-                renderHeatmapBoxes('top15CryptoBody', (data.grouped.CRYPTO || []).slice(0, 22), cryptoInfo, 'tickerCrypto');
+                // RENDER HEATMAP BOXES (Kripto 24, BIST 12, NASDAQ 24)
+                renderHeatmapBoxes('top15CryptoBody', (data.grouped.CRYPTO || []).slice(0, 24), cryptoInfo, 'tickerCrypto');
                 renderHeatmapBoxes('top15BistBody', (data.grouped.BIST || []).slice(0, 12), bistInfo, 'tickerBist');
-                renderHeatmapBoxes('top15NasdaqBody', (data.grouped.NASDAQ || []).slice(0, 22), nasdaqInfo, 'tickerNasdaq');
+                renderHeatmapBoxes('top15NasdaqBody', (data.grouped.NASDAQ || []).slice(0, 24), nasdaqInfo, 'tickerNasdaq');
 
                 // OTONOM İÇ SES: GERÇEK DİNAMİK VERİ (bot_thought_stream'den beslenir)
                 // Sabit ve donuk metinler kaldırıldı. Marquee güncellemeleri fetchDynamicVoice() tarafından yönetilmelidir.
@@ -3415,6 +3568,7 @@
                 window.heatmapPrevPrices[item.symbol] = item.price;
                 
                 const isUp = item.change_pct >= 0;
+                const chgVal = parseFloat(item.change_pct || 0);
                 
                 // Sadece RTH (Ana Seans) açıksa tam parlaklıkta göster
                 const isRthOpen = isOpen && (!marketInfo || (!marketInfo.is_pre_market && !marketInfo.is_post_market));
@@ -3569,78 +3723,53 @@
                 const formattedHedef = formatDyn(hedefPrice);
                 const hedefPct = (tpFactor * 100).toFixed(1);
                 
+                const isBist = containerId.toLowerCase().includes('bist') || item.market === 'BIST' || (item.symbol && (item.symbol.endsWith('.IS') || item.symbol.endsWith('TRY')));
+                const itemCurrency = isBist ? '₺' : '$';
+
                 // Add to ticker
                 if (index < 5 && isOpen) {
                     const changeLabel = formatTickerChange(item);
                     const tArrow = Number(item.change_pct || 0) > 0.005 ? "🟢" : (Number(item.change_pct || 0) < -0.005 ? "🔴" : "⚪");
                     const tickerConfStr = hasConf ? "%" + confScore.toFixed(0) + " Güven" : "Hesaplanıyor...";
                     const tickerAnalysis = getTickerAnalysisText(item);
-                    tickerText += "[" + item.symbol + ": $" + formattedPrice + (changeLabel ? " | Değişim: " + changeLabel : "") + " " + tArrow + " YZ: " + tickerConfStr + (tickerAnalysis ? " | 🎯 " + tickerAnalysis : "") + "] &nbsp;&nbsp;&nbsp;&nbsp;";
+                    tickerText += "[" + item.symbol + ": " + itemCurrency + formattedPrice + (changeLabel ? " | Değişim: " + changeLabel : "") + " " + tArrow + " YZ: " + tickerConfStr + (tickerAnalysis ? " | 🎯 " + tickerAnalysis : "") + "] &nbsp;&nbsp;&nbsp;&nbsp;";
                 }
                 
                 const boxConfStr = hasConf ? "%" + confScore.toFixed(1) : "-";
                 
                 let box = document.getElementById('heatmap-box-' + item.symbol);
-                const currentIsReversal = box ? box.dataset.isReversal === 'true' : null;
                 const currentLayoutVer = box ? box.dataset.layoutVer : null;
 
-                if (!box || currentIsReversal !== isReversal || currentLayoutVer !== 'v4_clean') {
+                if (!box || currentLayoutVer !== 'v_classic_screenshot_v4') {
                     if (!box) {
                         box = document.createElement('div');
                         box.id = 'heatmap-box-' + item.symbol;
                     }
                     box.dataset.symbol = item.symbol;
-                    box.dataset.isReversal = isReversal; // Durum değişimini takip etmek için
-                    box.dataset.layoutVer = 'v4_clean';
+                    box.dataset.layoutVer = 'v_classic_screenshot_v4';
                     box.onclick = () => { document.getElementById('newPosSymbol').value = item.symbol; openNewPositionModal(); };
                     
-                    if (isReversal) {
-                        // KOYU MOR / FUCHSIA NEON KUTU (REVERSAL ENGINE)
-                        box.innerHTML = 
-                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 3px; min-width:0;">' +
-                                '<div style="display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden;">' +
-                                    '<span class="rank-badge" style="font-size:11px; font-weight:900; white-space:nowrap; flex-shrink:0;"></span>' +
-                                    '<span style="font-size:12px; flex-shrink:0;">🪬</span>' +
-                                    '<span class="sym-name" style="font-weight:900; font-size:13px; color:#f0abfc; letter-spacing: -0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>' +
-                                    '<span class="rank-change" style="font-size:9.5px; font-weight:700; flex-shrink:0;"></span>' +
-                                '</div>' +
-                                '<div style="display:flex; align-items:center; gap:5px; flex-shrink:0; margin-left:6px;">' +
-                                    '<span class="curr-price" style="font-weight:800; font-size:12.5px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
-                                    '<span class="sym-change" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;"></span>' +
-                                '</div>' +
+                    // FERAHLATILMIŞ 3 SATIRLI DİZAYN (ORANSAL BÜYÜTÜLMÜŞ, NEFES ALAN VE SOLA YANAŞIK İÇ DÜŞÜNCE)
+                    box.innerHTML = 
+                        '<div class="card-line-1" style="display:flex; justify-content:space-between; align-items:center; min-width:0; overflow:hidden;">' +
+                            '<div style="display:flex; align-items:center; gap:4px; min-width:0; flex:1; overflow:hidden;">' +
+                                '<span class="rank-badge" style="font-size:12px; font-weight:800; flex-shrink:0;"></span>' +
+                                '<span class="sym-name" style="font-weight:800; font-size:13px; color:#facc15; letter-spacing:-0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:88px;"></span>' +
+                                '<span class="sym-change" style="font-size:10.5px; font-weight:700; flex-shrink:0;"></span>' +
+                                '<div class="conf-badge-wrap" style="display:inline-flex; align-items:center; flex-shrink:0; margin-left:auto; margin-right:4px;"></div>' +
                             '</div>' +
-                            '<div class="conf-badge" style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom: 3px; min-width:0;"></div>' +
-                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#e2e8f0; font-weight: 500; margin-bottom: 2px; border-top: 1px dashed rgba(192,38,211,0.3); border-bottom: 1px dashed rgba(192,38,211,0.3); padding: 2px 0;">' +
-                                '<span class="vol-rsi" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;"></span>' +
-                                '<span class="hedef-price" style="flex-shrink:0; margin-left:6px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
-                            '</div>' +
-                            '<div class="ai-rec-container" style="font-size:10px; color:#e879f9; min-height: 12px; font-weight:700; line-height:1.2; margin-bottom: 2px;" data-rec=""></div>' +
-                            (item.decision === 'BUY' ?
-                                '<button onclick="event.stopPropagation(); executeReversalTrade(\'' + item.symbol + '\');" style="width:100%; background: linear-gradient(90deg, #7e22ce, #c026d3); color:white; border:none; border-radius:3px; padding:1.5px 0; font-size:9.5px; font-weight:900; cursor:pointer; box-shadow: 0 0 8px rgba(192,38,211,0.6); text-shadow: 0 1px 2px rgba(0,0,0,0.7); letter-spacing:0.5px; margin-top:0px;" onmouseover="this.style.filter=\'brightness(1.2)\'" onmouseout="this.style.filter=\'brightness(1)\'">⚡ EXECUTE (İNFAZ ET)</button>' :
-                                '<div style="width:100%; text-align:center; background: rgba(168,85,247,0.12); border: 1px dashed rgba(168,85,247,0.4); border-radius:3px; padding:2px 0; font-size:9px; font-weight:700; color:#f0abfc;">👁️ İZLEMEDE (Düşen Bıçak Tutulmaz)</div>');
-                    } else {
-                        // STANDART KUTU (MOMENTUM & YARIŞ PODYUMU)
-                        box.innerHTML = 
-                            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 3px; min-width:0;">' +
-                                '<div style="display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden;">' +
-                                    '<span class="rank-badge" style="font-size:11px; font-weight:900; white-space:nowrap; flex-shrink:0;"></span>' +
-                                    '<span class="sym-name" style="font-weight:900; font-size:13px; color:#f8fafc; letter-spacing: -0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>' +
-                                    '<span class="rank-change" style="font-size:9.5px; font-weight:700; flex-shrink:0;"></span>' +
-                                '</div>' +
-                                '<div style="display:flex; align-items:center; gap:5px; flex-shrink:0; margin-left:6px;">' +
-                                    '<span class="curr-price" style="font-weight:800; font-size:12.5px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
-                                    '<span class="sym-change" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;"></span>' +
-                                '</div>' +
-                            '</div>' +
-                            '<div class="conf-badge" style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom: 3px; min-width:0;"></div>' +
-                            '<div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:#cbd5e1; font-weight: 500; margin-bottom: 2px; border-top: 1px dashed rgba(255,255,255,0.08); border-bottom: 1px dashed rgba(255,255,255,0.08); padding: 2px 0;">' +
-                                '<span class="vol-rsi" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;"></span>' +
-                                '<span class="hedef-price" style="flex-shrink:0; margin-left:6px; font-family:\'JetBrains Mono\', Consolas, monospace;"></span>' +
-                            '</div>' +
-                            '<div class="ai-rec-container" style="font-size:10px; min-height: 14px; margin-bottom: 1px; line-height:1.2;" data-rec="">' +
-                            '</div>';
-                    }
+                            '<span class="curr-price" style="font-weight:800; font-size:13.5px; font-family:\'JetBrains Mono\', Consolas, monospace; flex-shrink:0; white-space:nowrap;"></span>' +
+                        '</div>' +
+                        '<div class="card-line-2" style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:#94a3b8; font-family:\'JetBrains Mono\', Consolas, monospace; margin:2px 0; white-space:nowrap; overflow:hidden;">' +
+                            '<div class="vol-rsi" style="display:flex; align-items:center; gap:4px; overflow:hidden;"></div>' +
+                            '<div class="hedef-price" style="display:flex; align-items:center; gap:4px; flex-shrink:0;"></div>' +
+                        '</div>' +
+                        '<div class="card-line-3" style="display:flex; align-items:center; justify-content:flex-start; font-size:10px; overflow:hidden; white-space:nowrap; color:#94a3b8; gap:5px;">' +
+                            '<span class="status-dot" style="width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0;"></span>' +
+                            '<span class="ai-rec-text" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; flex:1; text-align:left;"></span>' +
+                        '</div>';
                 }
+
                 // Update properties
                 // Trigger CSS Animation Restart
                 box.classList.remove("flash-up", "flash-down");
@@ -3650,173 +3779,160 @@
                     });
                 }
                 
-                // === YARIŞ SIRALAMA ROZETİ VE +4 PODYUM (Şampiyonlar Ligi Hiyerarşisi) ===
+                // === YARIŞ SIRALAMA ROZETİ VE PODYUM (#1/#2/#3 madalya, diğerleri #N) ===
                 const rank = index + 1;
-                let rankMedal = '#' + rank;
+                let rankStr = '#' + rank;
                 let rankColor = '#64748b';
-                let cardBorder = isReversal ? '1px solid rgba(168,85,247,0.3)' : '1px solid rgba(255,255,255,0.06)';
-                let cardBorderLeft = isReversal ? '4px solid #a855f7' : ('3px solid ' + boxBorderColor);
-                let cardShadow = isReversal ? '0 0 12px rgba(168,85,247,0.3)' : '0 4px 6px rgba(0,0,0,0.2)';
-                let cardBg = boxBgGradient;
+                if (rank === 1) { rankStr = '🥇'; rankColor = '#fbbf24'; }
+                else if (rank === 2) { rankStr = '🥈'; rankColor = '#e2e8f0'; }
+                else if (rank === 3) { rankStr = '🥉'; rankColor = '#f59e0b'; }
+                else { rankStr = '#' + rank; rankColor = '#64748b'; }
 
-                if (!isReversal) {
-                    if (rank === 1) {
-                        rankMedal = '🥇 #1 LİDER';
-                        rankColor = '#fbbf24';
-                        cardBorder = '1px solid rgba(251, 191, 36, 0.45)';
-                        cardBorderLeft = '4px solid #fbbf24';
-                        cardShadow = '0 0 16px rgba(251, 191, 36, 0.28), 0 4px 8px rgba(0,0,0,0.5)';
-                        cardBg = 'linear-gradient(135deg, rgba(251, 191, 36, 0.12) 0%, rgba(15, 23, 42, 0.95) 75%)';
-                    } else if (rank === 2) {
-                        rankMedal = '🥈 #2 TAKİPÇİ';
-                        rankColor = '#e2e8f0';
-                        cardBorder = '1px solid rgba(226, 232, 240, 0.35)';
-                        cardBorderLeft = '4px solid #cbd5e1';
-                        cardShadow = '0 0 14px rgba(226, 232, 240, 0.22), 0 4px 8px rgba(0,0,0,0.5)';
-                        cardBg = 'linear-gradient(135deg, rgba(226, 232, 240, 0.10) 0%, rgba(15, 23, 42, 0.95) 75%)';
-                    } else if (rank === 3) {
-                        rankMedal = '🥉 #3 PODYUM';
-                        rankColor = '#f59e0b';
-                        cardBorder = '1px solid rgba(245, 158, 11, 0.35)';
-                        cardBorderLeft = '4px solid #d97706';
-                        cardShadow = '0 0 12px rgba(245, 158, 11, 0.18), 0 4px 8px rgba(0,0,0,0.5)';
-                        cardBg = 'linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.95) 75%)';
-                    } else if (rank === 4) {
-                        rankMedal = '⚡ #4 KOŞUCU';
-                        rankColor = '#10b981';
-                        cardBorder = '1px solid rgba(16, 185, 129, 0.35)';
-                        cardBorderLeft = '4px solid #10b981';
-                        cardShadow = '0 0 12px rgba(16, 185, 129, 0.18), 0 4px 8px rgba(0,0,0,0.5)';
-                        cardBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.95) 75%)';
-                    }
+                let boxBorder = '1px solid rgba(255, 255, 255, 0.08)';
+                let boxBg = '#0b0f19';
+                let boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
+
+                if (rank === 1) {
+                    boxBorder = '1px solid rgba(250, 204, 21, 0.4)';
+                    boxShadow = '0 0 8px rgba(250, 204, 21, 0.15), 0 2px 4px rgba(0,0,0,0.3)';
+                } else if (isReversal) {
+                    boxBorder = '1px solid rgba(168, 85, 247, 0.35)';
+                } else if (item.momentum_phase === 'PANIC_DUMP') {
+                    boxBorder = '1px solid rgba(239, 68, 68, 0.35)';
                 }
 
-                box.style.cssText = 'border-radius: 6px; border: ' + cardBorder + '; border-left: ' + cardBorderLeft + '; padding: 6px 9px; display:flex; flex-direction:column; justify-content:space-between; height:auto; break-inside: avoid; margin-bottom: 8px; gap:2px; transition: all 0.3s ease; cursor:pointer; background: ' + cardBg + '; ' + closedStyle + ' box-shadow: ' + cardShadow + '; min-width:0; overflow:hidden; position:relative;';
-                if (isReversal) box.style.animation = 'pulse-purple 2s infinite alternate';
+                box.style.cssText = 
+                    'border-radius: 6px; ' +
+                    'border: ' + boxBorder + '; ' +
+                    'padding: 6px 9px; ' +
+                    'display: flex; ' +
+                    'flex-direction: column; ' +
+                    'justify-content: space-between; ' +
+                    'height: 72px; ' +
+                    'box-sizing: border-box; ' +
+                    'break-inside: avoid; ' +
+                    'gap: 2px; ' +
+                    'transition: transform 0.45s cubic-bezier(0.22, 0.9, 0.28, 1), border-color 0.3s ease; ' +
+                    'cursor: pointer; ' +
+                    'background: ' + boxBg + '; ' +
+                    closedStyle +
+                    'box-shadow: ' + boxShadow + '; ' +
+                    'min-width: 0; ' +
+                    'overflow: hidden; ' +
+                    'position: relative;';
+
                 box.title = item.symbol + ' AI Analizi: ' + aiRec;
                 
-                // EFSANEVİ FIRSAT BLINK (YZ GÜVEN >= %90) VE PİYASA AÇIKSA
-                if (isOpen && hasConf && confScore >= 90) {
-                    box.classList.add('blink-legendary');
-                } else {
-                    box.classList.remove('blink-legendary');
-                }
-                
-                // Temiz Sembol Adı (Kırpılmayı tamamen önle: RENDERUSDT -> RENDER)
-                const rawSym = item.symbol || '';
-                const cleanSym = rawSym.replace(/(USDT|BUSD|\.IS)$/, '');
+                // Sembol Adı (TRXUSDT, CYBERUSDT vb.)
                 const symEl = box.querySelector('.sym-name');
                 if (symEl) {
-                    symEl.innerText = cleanSym;
-                    symEl.title = rawSym;
+                    symEl.innerText = item.symbol;
+                    symEl.title = item.symbol;
                 }
 
                 const rankEl = box.querySelector('.rank-badge');
                 if (rankEl) {
-                    rankEl.innerText = rankMedal;
+                    rankEl.innerText = rankStr;
                     rankEl.style.color = rankColor;
-                }
-
-                // Önceki sıraya göre yükseliş/düşüş göstergesi
-                const rankChangeEl = box.querySelector('.rank-change');
-                if (rankChangeEl) {
-                    const prevRank = prevRankMap[item.symbol];
-                    if (prevRank === undefined) {
-                        rankChangeEl.innerHTML = '<span style="color:#60a5fa;">YENİ</span>';
-                    } else if (prevRank > rank) {
-                        rankChangeEl.innerHTML = '<span style="color:#4ade80;">▲' + (prevRank - rank) + '</span>';
-                    } else if (prevRank < rank) {
-                        rankChangeEl.innerHTML = '<span style="color:#f43f5e;">▼' + (rank - prevRank) + '</span>';
-                    } else {
-                        rankChangeEl.innerHTML = '<span style="color:#64748b;">–</span>';
-                    }
                 }
                 
                 const chgEl = box.querySelector('.sym-change');
                 if (chgEl) {
-                    const chgVal = parseFloat(item.change_pct || 0);
                     chgEl.innerText = (chgVal > 0 ? '+' : '') + chgVal.toFixed(2) + '%';
                     chgEl.style.color = chgVal >= 0 ? '#4ade80' : '#f43f5e';
-                    chgEl.style.background = chgVal >= 0 ? 'rgba(74, 222, 128, 0.12)' : 'rgba(244, 63, 94, 0.12)';
-                    chgEl.style.border = chgVal >= 0 ? '1px solid rgba(74, 222, 128, 0.25)' : '1px solid rgba(244, 63, 94, 0.25)';
                 }
 
-                // TEKİL OTORİTER ROZET (SIFIR ÇATIŞMA, SIFIR BİNDİRME)
-                const authoritativeBadge = item.badge || '👁️ İZLEMEDE';
-                let bColor = '#fbbf24', bBg = 'rgba(251, 191, 36, 0.15)', bBorder = 'rgba(251, 191, 36, 0.35)';
-                if (authoritativeBadge.includes('FÜZE') || authoritativeBadge.includes('MOMENTUM')) {
-                    bColor = '#facc15'; bBg = 'rgba(250, 204, 21, 0.2)'; bBorder = '#facc15';
-                } else if (authoritativeBadge.includes('VCP') || authoritativeBadge.includes('YAY')) {
-                    bColor = '#22d3ee'; bBg = 'rgba(6, 182, 212, 0.2)'; bBorder = '#0891b2';
-                } else if (authoritativeBadge.includes('KURUMSAL') || authoritativeBadge.includes('AKÜM') || authoritativeBadge.includes('BİRİKİM')) {
-                    bColor = '#34d399'; bBg = 'rgba(52, 211, 153, 0.2)'; bBorder = '#059669';
-                } else if (authoritativeBadge.includes('GÖRECELİ') || authoritativeBadge.includes('GÜÇ')) {
-                    bColor = '#38bdf8'; bBg = 'rgba(56, 189, 248, 0.2)'; bBorder = '#0284c7';
-                } else if (authoritativeBadge.includes('DÜZELTME') || authoritativeBadge.includes('DESTEK')) {
-                    bColor = '#a78bfa'; bBg = 'rgba(167, 139, 250, 0.2)'; bBorder = '#7c3aed';
-                } else if (authoritativeBadge.includes('TUZAK') || authoritativeBadge.includes('SATIŞ') || authoritativeBadge.includes('DÜŞÜŞ')) {
-                    bColor = '#f87171'; bBg = 'rgba(239, 68, 68, 0.2)'; bBorder = '#dc2626';
-                } else {
-                    bColor = '#94a3b8'; bBg = 'rgba(148, 163, 184, 0.15)'; bBorder = '#475569';
-                }
+                // Momentum / Rozet + Güven Kutusu (Görseldeki Gibi Sarı Çerçeveli Kompakt Kutu)
+                const confWrapEl = box.querySelector('.conf-badge-wrap');
+                if (confWrapEl) {
+                    const phase = item.momentum_phase || "NEUTRAL";
+                    let phaseBadgeHtml = "";
+                    if (phase === "EARLY_EXPLOSION") {
+                        phaseBadgeHtml = "<span style='color:#fde047; font-weight:800; font-size:8px;'>⚡ ERKEN PATLAMA</span>";
+                    } else if (phase === "WHALE_WAVE") {
+                        phaseBadgeHtml = "<span style='color:#60a5fa; font-weight:800; font-size:8px;'>🐋 BALİNA</span>";
+                    } else if (phase === "FRESH_BREAKOUT") {
+                        phaseBadgeHtml = "<span style='color:#4ade80; font-weight:800; font-size:8px;'>🌿 TAZE</span>";
+                    } else if (phase === "PEAK_RISK") {
+                        phaseBadgeHtml = "<span style='color:#f43f5e; font-weight:800; font-size:8px;'>⚠️ ZİRVE</span>";
+                    } else if (phase === "PANIC_DUMP") {
+                        phaseBadgeHtml = "<span style='color:#ef4444; font-weight:800; font-size:8px;'>🩸 ÇÖKÜŞ PANİK</span>";
+                    } else if (isReversal) {
+                        phaseBadgeHtml = "<span style='color:#c084fc; font-weight:800; font-size:8px;'>🪬 DİP AVCISI</span>";
+                    }
 
-                const confBadgeEl = box.querySelector('.conf-badge');
-                if (confBadgeEl) {
-                    if (isReversal) {
-                        confBadgeEl.innerHTML = 
-                            '<span style="font-size:9.5px; color:#f0abfc; background:rgba(192,38,211,0.25); border:1px solid rgba(192,38,211,0.5); padding:1px 6px; border-radius:3px; font-weight:800; white-space:nowrap;">🪬 DİP AVCISI (REVERSAL)</span>' +
-                            '<span style="color:#e879f9; font-size:9.5px; font-weight:700; margin-left:auto; white-space:nowrap;">Güven: <b style="color:#fdf4ff;">' + boxConfStr + '</b></span>';
+                    const confStr = hasConf ? confScore.toFixed(1) : "-";
+                    if (phaseBadgeHtml) {
+                        confWrapEl.innerHTML = 
+                            '<div style="display:inline-flex; flex-direction:column; align-items:center; justify-content:center; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.35); border-radius:3px; padding:0 3px; line-height:1.05; flex-shrink:0;">' +
+                                phaseBadgeHtml +
+                                '<span style="font-size:8.5px; font-weight:700; color:#facc15; white-space:nowrap;">Güven: %' + confStr + '</span>' +
+                            '</div>';
                     } else {
-                        confBadgeEl.innerHTML = 
-                            '<span style="color:' + bColor + '; background:' + bBg + '; border:1px solid ' + bBorder + '; padding:1px 6px; border-radius:3px; font-weight:800; font-size:9.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:68%; display:inline-block;">' + authoritativeBadge + '</span>' +
-                            '<span style="color:#94a3b8; font-size:9.5px; font-weight:700; margin-left:auto; white-space:nowrap; display:inline-flex; align-items:center;">Güven: <b style="color:#f1f5f9; margin-left:2px;">' + boxConfStr + '</b></span>';
+                        confWrapEl.innerHTML = 
+                            '<div style="display:inline-flex; align-items:center; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.35); border-radius:3px; padding:1px 4px; font-size:9.5px; font-weight:700; color:#facc15; white-space:nowrap; flex-shrink:0;">' +
+                                'Güven: %' + confStr +
+                            '</div>';
                     }
                 }
 
                 const currPriceEl = box.querySelector('.curr-price');
                 if (currPriceEl) {
-                    currPriceEl.innerText = '$' + formattedPrice + ' ' + dirArrow;
+                    currPriceEl.innerText = itemCurrency + formattedPrice + ' ' + dirArrow;
                     currPriceEl.style.color = chgColor;
                 }
                 
-                // ─── ELITE SENTINEL İKONLARI (Alpha Thrust, LuxAlgo, Market Cipher) ───
-                let eliteStr = '';
-                if (item.bb_width !== undefined && item.bb_width < 0.03) {
-                    eliteStr += ' <span title="Alpha Thrust (Squeeze Sıkışması)" style="font-size:11px; margin-left:2px; display:inline-block;">🚀</span>';
-                }
-                if (item.lux_support_dist !== undefined && item.lux_support_dist < 0.015 && item.change_pct > 0) {
-                    eliteStr += ' <span title="LuxAlgo (Smart Money Destekten Dönüş)" style="font-size:11px; margin-left:2px; display:inline-block;">💎</span>';
-                }
-                if (item.cci !== undefined && item.cci > 100) {
-                    eliteStr += ' <span title="Market Cipher (Yeşil Nokta / İvme)" style="font-size:11px; margin-left:2px; display:inline-block;">🌊</span>';
+                // ─── 2. SATIR: RSI + Hacim + XRay + CMF + HEDEF FİYAT ───
+                const volRsiEl = box.querySelector('.vol-rsi');
+                if (volRsiEl) {
+                    volRsiEl.innerHTML = 
+                        '<span>RSI(MTF):<span style="color:' + rsiColor + '; font-weight:700;">' + rsiStr + '</span></span>' +
+                        '<span>Hac:<span style="color:#e2e8f0; font-weight:700;">' + volStr + 'x</span></span>' +
+                        xrayStr;
                 }
 
-                // ─── RSI + Hacim + XRay + CMF + Elite Sentinel: Renk kodlu gösterim ───
-                box.querySelector('.vol-rsi').innerHTML =
-                    '<div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; justify-content: space-between;">' + 
-                    '<span>RSI(MTF):<span style="color:' + rsiColor + ';font-weight:700;margin-left:2px;">' + rsiStr + '</span></span>' +
-                    '<span>Hac:<span style="color:' + volColor + ';font-weight:700;margin-left:2px;">' + volStr + 'x</span></span>' +
-                    '<span style="display:flex; align-items:center;">' + xrayStr + eliteStr + cmfStr + '</span>' +
-                    '</div>';
-                
-                // ─── ATR Bazlı Hedef Fiyat ───
                 const hedefPriceEl = box.querySelector('.hedef-price');
-                const runwayWarnStyle = parseFloat(hedefPct) < 3.5 ? 'color:#ef4444;font-weight:bold;' : (parseFloat(hedefPct) >= 5.0 ? 'color:#4ade80;font-weight:bold;' : 'opacity:0.7;');
-                hedefPriceEl.innerHTML = 'Hdf:<span style="color:' + (isTargetUp ? '#4ade80' : '#f43f5e') + ';font-weight:700;">$' + formattedHedef + '</span> <span style="font-size:8px;' + runwayWarnStyle + '">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span>';
+                if (hedefPriceEl) {
+                    const cmfNumber = cmfVal !== null ? cmfVal : 0;
+                    const cmfSign = cmfNumber >= 0 ? '+' : '';
+                    const cmfFormatted = cmfSign + cmfNumber.toFixed(2);
+                    const cmfColor = cmfNumber >= 0 ? '#4ade80' : '#ef4444';
+                    const hedefPriceColor = isTargetUp ? '#4ade80' : '#f43f5e';
+
+                    hedefPriceEl.innerHTML = 
+                        '<span>📐<span style="color:' + cmfColor + '; font-weight:700;">' + cmfFormatted + '</span></span>' +
+                        '<span>Hdf:<span style="color:' + hedefPriceColor + '; font-weight:700;">' + itemCurrency + formattedHedef + '</span> <span style="font-size:8.5px; color:' + hedefPriceColor + ';">(' + (isTargetUp ? '+' : '-') + hedefPct + '%)</span></span>';
+                }
                 
-                // ─── TEK SATIR NET TAKTİK DİREKTİF (SABİT, TİTREMESİZ, MARQUEE GÜRÜLTÜSÜ KALDIRILDI) ───
-                const recContainer = box.querySelector('.ai-rec-container');
-                if (recContainer.dataset.rec !== aiRec) {
-                    recContainer.dataset.rec = aiRec;
-                    if (isReversal) {
-                        recContainer.innerHTML = aiRec;
-                    } else {
-                        recContainer.innerHTML = 
-                            '<div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%; font-size:10px; font-weight:600; color:#cbd5e1; display:flex; align-items:center; gap:4px;" title="' + aiRec + '">' +
-                            '<span style="font-size:9.5px; flex-shrink:0;">🎯</span>' +
-                            '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + aiRec + '</span>' +
-                            '</div>';
-                    }
+                // ─── 3. SATIR: NOKTA + REJİM/TAKİK DİREKTİFİ ───
+                let dotColor = '#94a3b8';
+                let reasonColor = '#94a3b8';
+
+                if (aiRec.includes('PANİK') || aiRec.includes('KIRMIZI') || aiRec.includes('ÇÖKÜŞ') || aiRec.includes('DUMP') || item.momentum_phase === 'PANIC_DUMP') {
+                    dotColor = '#ef4444';
+                    reasonColor = '#f87171';
+                } else if (aiRec.includes('Konsolidasyon') || aiRec.includes('Yatay')) {
+                    dotColor = '#facc15';
+                    reasonColor = '#facc15';
+                } else if (aiRec.includes('KIRILIM') || aiRec.includes('BALİNA') || aiRec.includes('TAZE') || item.decision === 'BUY') {
+                    dotColor = '#4ade80';
+                    reasonColor = '#4ade80';
+                } else if (aiRec.includes('FOMO')) {
+                    dotColor = '#f59e0b';
+                    reasonColor = '#f59e0b';
+                } else if (aiRec.includes('KAPİTÜL')) {
+                    dotColor = '#c084fc';
+                    reasonColor = '#e879f9';
+                }
+
+                const dotEl = box.querySelector('.status-dot');
+                if (dotEl) dotEl.style.backgroundColor = dotColor;
+
+                const recEl = box.querySelector('.ai-rec-text');
+                if (recEl) {
+                    recEl.innerText = aiRec;
+                    recEl.style.color = reasonColor;
+                    recEl.title = aiRec;
                 }
                 
                 // TITREME VE AKIŞKANLIK FIX: Kutu mevcutsa DOM'dan koparmadan sırasını CSS ile değiştir
@@ -4637,7 +4753,7 @@
                         <td style="padding: 8px; text-align:right;">${parseFloat(trade.entry_price).toFixed(2)}</td>
                         <td style="padding: 8px; text-align:right;">${trade.exit_price ? parseFloat(trade.exit_price).toFixed(2) : '-'}</td>
                         <td style="padding: 8px; text-align:right;">${parseFloat(trade.quantity).toFixed(4)}</td>
-                        <td style="padding: 8px; text-align:right; font-weight:bold; color:${pnlColor};">${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(2)}</td>
+                        <td style="padding: 8px; text-align:right; font-weight:bold; color:${pnlColor};">${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(2)} ${trade.currency_symbol || '$'}</td>
                         <td style="padding: 8px; text-align:center; color:#9ca3af; font-size:11px;">${closedAtStr}</td>
                         <td style="padding: 8px; text-align:left; color:#9ca3af; font-size:10px;">${trade.reason || 'Bilinmiyor'}</td>
                     `;
@@ -4827,51 +4943,110 @@
                             binCashEl.innerText = `(Mevcut: $${parseFloat(summary.binance_cash).toFixed(2)})`;
                         }
                         
-                        // Active Position Arrays to update Pos Count
-                        const activePosList = msg.data.positions || [];
-                        const cryptoCount = activePosList.filter(p => p.market === "CRYPTO" && p.status === "OPEN").length;
-                        const alpacaCount = activePosList.filter(p => p.market !== "CRYPTO" && p.status === "OPEN").length;
-                        
-                        const elCryptoCount = document.getElementById('binancePosCount');
-                        const elAlpacaCount = document.getElementById('alpacaPosCount');
-                        const elAlpacaProg = document.getElementById('alpacaProgressBar');
-                        const elBinanceProg = document.getElementById('binanceProgressBar');
-                        
-                        if (elCryptoCount) elCryptoCount.innerText = `(Dolu: ${cryptoCount}/6)`;
-                        if (elAlpacaCount) elAlpacaCount.innerText = `(Dolu: ${alpacaCount}/12)`;
-                        
-                        // Progress Bar Widths (Using max counts)
-                        if (elAlpacaProg) elAlpacaProg.style.width = `${Math.min(100, (alpacaCount / 12) * 100)}%`;
-                        if (elBinanceProg) elBinanceProg.style.width = `${Math.min(100, (cryptoCount / 6) * 100)}%`;
+                        // Doluluk ve Progress Bar'ları WebSocket canlı akışıyla anlık güncelle
+                        const activePosList = (summary && summary.active_positions) || (msg.data && msg.data.active_positions) || (msg.data && msg.data.positions) || window.latestActivePositions || [];
+                        updateWalletBoxes(activePosList, summary);
                         
                         // 🚀 DİNAMİK İZ SÜREN STOP & CANLI FİYAT EŞLEŞTİRMESİ (SAYFA YENİLEME GEREKTİRMEZ)
                         if (summary.active_positions) {
                             const activeSyms = [];
                             summary.active_positions.forEach(p => {
                                 activeSyms.push(p.symbol);
+                                const isBtr = (typeof window.checkIsBinanceTr === 'function') ? window.checkIsBinanceTr(p) : Boolean(
+                                    p.is_binance_tr || 
+                                    p.broker === 'BinanceTR' || 
+                                    p.broker === 'BINANCE_TR' || 
+                                    (p.broker_badge && p.broker_badge.includes('BinanceTR')) ||
+                                    (p.symbol && (p.symbol.includes('_TRY') || p.symbol.endsWith('TRY'))) ||
+                                    (p.id && p.id.toLowerCase().includes('binance_tr'))
+                                );
+                                const currSym = isBtr ? '₺' : '$';
+
+                                // 1. Fiyat ve Giriş
                                 const elPrice = document.getElementById(`posPrice-${p.symbol}`);
+                                if (elPrice) elPrice.innerText = `${currSym}${formatDyn(p.current_price)}`;
+
+                                const elEntry = document.getElementById(`posEntry-${p.symbol}`);
+                                if (elEntry && p.entry_price) elEntry.innerText = `${currSym}${formatDyn(p.entry_price)}`;
+
+                                // 2. Broker & Mod
+                                const elBroker = document.getElementById(`posBroker-${p.symbol}`);
+                                if (elBroker) {
+                                    if (isBtr) {
+                                        elBroker.innerHTML = `
+                                            <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.4); box-shadow:0 0 10px rgba(245,158,11,0.15);">
+                                                <span style="font-size:14px;">🇹🇷</span> <b style="color:#f59e0b; font-weight:800; letter-spacing:0.5px;">BinanceTR</b>
+                                            </div>
+                                        `;
+                                    } else {
+                                        elBroker.innerHTML = `
+                                            <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; padding:4px 8px; border-radius:6px; background:rgba(255,255,255,0.05);">
+                                                ${(p.market === 'CRYPTO' || p.broker === 'BINANCE') ? '<span style="font-size:14px;">🪙</span> Binance' : '<span style="font-size:14px;">🦙</span> Alpaca'}
+                                            </div>
+                                        `;
+                                    }
+                                }
+
+                                const elMode = document.getElementById(`posMode-${p.symbol}`);
+                                if (elMode && isBtr) {
+                                    elMode.innerHTML = `<span style="font-size:9px; font-weight:bold; background:rgba(245,158,11,0.2); color:#f59e0b; border:1px solid rgba(245,158,11,0.4); padding:2px 5px; border-radius:3px;">🇹🇷 CANLI TR</span>`;
+                                }
+
+                                // 3. Miktar & Nominal
+                                const elQty = document.getElementById(`posQty-${p.symbol}`);
+                                if (elQty && p.nominal_value) {
+                                    elQty.innerHTML = `${parseFloat(p.quantity).toFixed(4)} <br><span style="font-size:10px; opacity:0.8;">(${currSym}${parseFloat(p.nominal_value).toFixed(2)})</span>`;
+                                }
+                                
+                                // 4. TP & SL
                                 const elTp = document.getElementById(`posTp-${p.symbol}`);
-                                const elSl = document.getElementById(`posSl-${p.symbol}`);
-                                const elPnl = document.getElementById(`posPnl-${p.symbol}`);
-                                
-                                if (elPrice) elPrice.innerText = `$${formatDyn(p.current_price)}`;
-                                
                                 if (elTp) {
-                                    elTp.innerHTML = (p.break_even_activated ? '<span style="font-size:8px; background:rgba(74,222,128,0.15); color:#4ade80; border:1px solid rgba(74,222,128,0.3); border-radius:3px; padding:1px 4px; display:block; margin-bottom:2px;">&#x1F6E1; BE</span>' : '') + `$${formatDyn(p.target_profit_price)}`;
+                                    elTp.innerHTML = (p.break_even_activated ? '<span style="font-size:8px; background:rgba(74,222,128,0.15); color:#4ade80; border:1px solid rgba(74,222,128,0.3); border-radius:3px; padding:1px 4px; display:inline-block; margin-right:3px;">🛡️ BE</span>' : '') + `TP: ${currSym}${formatDyn(p.target_profit_price)}`;
                                 }
                                 
+                                const elSl = document.getElementById(`posSl-${p.symbol}`);
                                 if (elSl) {
-                                    elSl.innerHTML = (p.trailing_stop_activated ? '<span style="font-size:8px; background:rgba(245,158,11,0.15); color:#f59e0b; border:1px solid rgba(245,158,11,0.3); border-radius:3px; padding:1px 4px; display:block; margin-bottom:2px;">&#x1F504; TRL</span>' : '<span style="font-size:8px; color:#64748b; display:block; margin-bottom:2px;">SL</span>') + `$${formatDyn(p.stop_loss_price)}`;
+                                    elSl.innerHTML = (p.trailing_stop_activated ? '<span style="font-size:8px; background:rgba(245,158,11,0.15); color:#f59e0b; border:1px solid rgba(245,158,11,0.3); border-radius:3px; padding:1px 4px; display:inline-block; margin-right:3px;">🔄 TRL</span>' : '') + `SL: ${currSym}${formatDyn(p.stop_loss_price)}`;
                                 }
                                 
-                                if (elPnl) {
-                                    const pnl = parseFloat(p.unrealized_pnl || 0);
-                                    const pnlPct = parseFloat(p.unrealized_pnl_pct || 0);
-                                    const isUp = pnl >= 0;
-                                    const pnlClass = isUp ? 'up' : 'down';
-                                    const sign = isUp ? '+' : '';
-                                    elPnl.className = pnlClass;
-                                    elPnl.innerHTML = `${sign}$${pnl.toFixed(2)} (${sign}%${pnlPct.toFixed(2)})<br><span style="font-size:9px; color:#64748b; font-weight:normal;">(Kom. Düşüldü)</span><div style="margin-top:6px; width:100%; max-width:80px; background:rgba(255,255,255,0.1); height:4px; border-radius:2px; overflow:hidden;"><div style="height:100%; width:${Math.min(Math.abs(pnlPct)*20, 100)}%; background:${isUp ? '#4ade80' : '#ef4444'}; box-shadow: 0 0 5px ${isUp ? '#4ade80' : '#ef4444'}; transition:width 0.3s ease;"></div></div>`;
+                                // 5. PnL (Blink etmeden span bazlı güncelle)
+                                const pnl = parseFloat(p.unrealized_pnl || 0);
+                                const pnlPct = parseFloat(p.unrealized_pnl_pct || 0);
+                                const isUp = pnl >= 0;
+                                const sign = isUp ? '+' : '';
+                                const pnlColor = isUp ? '#4ade80' : '#f87171';
+                                const glowColor = isUp ? 'rgba(74,222,128,0.15)' : 'rgba(248,113,113,0.15)';
+
+                                const pnlBox = document.getElementById(`posPnl-${p.symbol}`);
+                                const pnlPctEl = document.getElementById(`posPnlPct-${p.symbol}`);
+                                const pnlAmtEl = document.getElementById(`posPnlAmt-${p.symbol}`);
+                                if (pnlBox) {
+                                    pnlBox.style.background = glowColor;
+                                    pnlBox.style.borderColor = pnlColor + '55';
+                                    pnlBox.style.boxShadow = `0 0 15px ${glowColor}`;
+                                }
+                                if (pnlPctEl) {
+                                    pnlPctEl.style.color = pnlColor;
+                                    pnlPctEl.innerText = `${isUp ? '🚀' : '🩸'} ${sign}${pnlPct.toFixed(2)}%`;
+                                }
+                                if (pnlAmtEl) {
+                                    pnlAmtEl.style.color = isUp ? '#86efac' : '#fca5a5';
+                                    pnlAmtEl.innerText = `(${sign}${currSym}${Math.abs(pnl).toFixed(2)})`;
+                                }
+
+                                // 6. Progress bar
+                                const elProg = document.getElementById(`posProgress-${p.symbol}`);
+                                if (elProg && p.stop_loss_price && p.target_profit_price) {
+                                    let sl = parseFloat(p.stop_loss_price);
+                                    let tp = parseFloat(p.target_profit_price);
+                                    let cur = parseFloat(p.current_price);
+                                    let rangeTotal = Math.abs(tp - sl);
+                                    let progressPct = rangeTotal > 0 ? (Math.abs(cur - sl) / rangeTotal) * 100 : 50;
+                                    if(progressPct > 100) progressPct = 100;
+                                    if(progressPct < 0) progressPct = 0;
+                                    elProg.style.width = progressPct + '%';
+                                    elProg.style.background = isUp ? 'linear-gradient(90deg, transparent, #4ade80)' : 'linear-gradient(90deg, #f87171, transparent)';
+                                    elProg.style.boxShadow = `0 0 8px ${pnlColor}`;
                                 }
                             });
                             
@@ -4882,7 +5057,8 @@
                                 Array.from(tbody.children).forEach(tr => {
                                     if (tr.id && tr.id.startsWith('posRow-')) {
                                         const sym = tr.id.split('-')[1];
-                                        if (!activeSyms.includes(sym)) {
+                                        const isAlive = activeSyms.includes(sym) || (window.activeSymbols && window.activeSymbols.has(sym));
+                                        if (!isAlive) {
                                             // Backend'den artık aktif varlık olarak gelmiyor = KAPANMIŞ.
                                             if (tr.style.opacity !== '0.2') { // Henüz silinme animasyonu başlamamışsa
                                                 tr.style.transition = 'all 0.8s ease';
@@ -4890,8 +5066,17 @@
                                                 tr.style.background = 'rgba(239, 68, 68, 0.15)'; // Hafif kırmızı kapama efekti
                                                 const priceEl = document.getElementById(`posPrice-${sym}`);
                                                 if (priceEl) priceEl.innerHTML = "<span style='color:#ef4444; font-weight:bold; font-size:10px;'>KAPATILDI</span>";
-                                                setTimeout(() => tr.remove(), 2500); // 2.5 sn sonra DOM'dan tamamen yok et
+                                                setTimeout(() => {
+                                                    // Silme anında tekrar kontrol et (Yarış durumunu %100 engelle)
+                                                    if (!activeSyms.includes(sym) && (!window.activeSymbols || !window.activeSymbols.has(sym))) {
+                                                        tr.remove();
+                                                    }
+                                                }, 2500);
                                             }
+                                        } else if (tr.style.opacity === '0.2') {
+                                            // Varlık aktifse (örneğin Alpaca'da açık ve kârda ise) yanlışlıkla uygulanan efekti iptal et
+                                            tr.style.opacity = '1';
+                                            tr.style.background = 'rgba(15,23,42,0.4)';
                                         }
                                     }
                                 });
@@ -4913,9 +5098,9 @@
                             const elBinance = document.getElementById('apiHealthBinance');
                             if (elBinance) {
                                 if (summary.api_health.binance) {
-                                    elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span><span style="color:#10b981;">Binance API: Aktif</span>';
+                                    elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;transition:all 0.3s ease;"></span><span style="color:#10b981;">BinanceTR API: Aktif</span>';
                                 } else {
-                                    elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span><span style="color:#ef4444;">Binance API: Bağlantı Yok</span>';
+                                    elBinance.innerHTML = '<span id="dotBinance" style="width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;transition:all 0.3s ease;"></span><span style="color:#ef4444;">BinanceTR API: Bağlantı Yok</span>';
                                 }
                             }
                             const elAlpaca = document.getElementById('apiHealthAlpaca');
@@ -6634,7 +6819,7 @@ document.addEventListener("DOMContentLoaded", function() {
         }
     }
     fetchThoughtMarquee();
-    setInterval(fetchThoughtMarquee, 3000); // 3 saniyede bir hızlı ve akıcı şekilde güncelle!
+    setInterval(fetchThoughtMarquee, 8000); // 8 saniyede bir akıcı ve optimize güncelleme
 
     // OTONOM DIŞ SES (LLM) TETİKLEYİCİ
     async function fetchDynamicVoice() {
@@ -6649,8 +6834,6 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     fetchDynamicVoice();
     setInterval(fetchDynamicVoice, 30000); // 30 saniyede bir LLM'i dürt
-
-    setInterval(fetchShadowActive, 10000); // Aktif işlemleri 10 saniyede bir hızlı güncelle
 
     let mlFullChart = null;
     window.openMLModal = function() {
@@ -6900,8 +7083,7 @@ function toggleTradingMode() {
         msgDiv.style.transform = 'translateY(-15px)';
         msgDiv.style.opacity = '0';
         msgDiv.style.transition = 'all 0.4s ease-out';
-        
-        msgDiv.innerHTML = htmlText; 
+        msgDiv.innerHTML = htmlText;
         
         // EN ÜSTE EKLE (Aşağı doğru kaysın)
         intelContainer.prepend(msgDiv);
@@ -6915,13 +7097,11 @@ function toggleTradingMode() {
         // Maksimum 4 satır kuralı (En alttakini sil)
         const children = Array.from(intelContainer.children);
         if (children.length > 4) {
-            const excess = children.length - 4;
-            // Sondan başlayarak sil
             for (let i = children.length - 1; i >= 4; i--) {
                 const oldDiv = children[i];
                 oldDiv.style.opacity = '0';
-                oldDiv.style.transform = 'translateY(15px)'; // Aşağı doğru kaybolarak gitsin
-                setTimeout(() => { if (oldDiv.parentNode) oldDiv.remove(); }, 400);
+                oldDiv.style.transform = 'translateY(15px)';
+                setTimeout(() => { if (oldDiv && oldDiv.parentNode) oldDiv.remove(); }, 400);
             }
         }
     }
@@ -6957,22 +7137,20 @@ function toggleTradingMode() {
             let color = '#cbd5e1';
             
             if (a.includes('[KRİPTO]')) {
-                bg = 'rgba(245, 158, 11, 0.1)';   // Turuncu (Kripto)
+                bg = 'rgba(245, 158, 11, 0.1)';
                 border = 'rgba(245, 158, 11, 0.3)';
                 color = '#fbbf24';
             } else if (a.includes('[NASDAQ]')) {
-                bg = 'rgba(96, 165, 250, 0.1)';    // Mavi (Nasdaq)
+                bg = 'rgba(96, 165, 250, 0.1)';
                 border = 'rgba(96, 165, 250, 0.3)';
                 color = '#93c5fd';
             } else if (a.includes('[BIST]')) {
-                bg = 'rgba(16, 185, 129, 0.1)';    // Yeşil (Bist)
+                bg = 'rgba(16, 185, 129, 0.1)';
                 border = 'rgba(16, 185, 129, 0.3)';
                 color = '#6ee7b7';
             }
             
-            // Kategori adını sadeleştir/ikonlaştır
             let cleanText = a.replace('[KRİPTO] ', '🪙 ').replace('[NASDAQ] ', '🦅 ').replace('[BIST] ', '🇹🇷 ');
-            
             return `<span style="background: ${bg}; border: 1px solid ${border}; padding: 2px 6px; border-radius: 4px; color: ${color}; font-size: 10px; font-weight: 700; letter-spacing: 0.3px; white-space: nowrap;">${cleanText}</span>`;
         }).join('');
         
@@ -6980,24 +7158,52 @@ function toggleTradingMode() {
             alertBox.classList.add('massive-alert-active');
         }
 
-        // Yeni veri geldiğinde timeout'u yenile (veri kesilirse 1dk sonra otomatik kapanır)
         if (massiveAlertTimeout) clearTimeout(massiveAlertTimeout);
         massiveAlertTimeout = setTimeout(() => {
             alertBox.classList.remove('massive-alert-active');
         }, 60000); 
     }
 
-    // DİNAMİK AJAN KONSEYİ FONKSİYONU
-    const getIntelThoughts = () => {
-        const thoughts = [];
+    // =========================================================================
+    // OTONOM İÇ SES VE AJAN İSTİHBARATI MOTORU (Zenginleştirilmiş Çoklu Ajan Sentezi)
+    // =========================================================================
+    const getCategorizedIntelThoughts = () => {
+        const pools = {
+            positions: [],
+            smart_money: [],
+            market: [],
+            risk: [],
+            council: []
+        };
         const massiveAlerts = [];
-        const massiveSymbols = new Set(); // Mükerrerleri engellemek için
-        
-        // --- DİNAMİK FIRSAT AJANI (Canlı Kantitatif Otonom Zeka) ---
+        const massiveSymbols = new Set();
+        const seenSymbols = new Set();
+
+        // 1. AKTİF POZİSYONLAR & TRAILING SL KORUMASI
+        if (window.latestActivePositions && window.latestActivePositions.length > 0) {
+            window.latestActivePositions.forEach(p => {
+                if (!p || !p.symbol) return;
+                const sym = p.symbol;
+                seenSymbols.add(sym);
+                const pnl = parseFloat(p.unrealized_pnl_pct || 0);
+                const pnlSign = pnl >= 0 ? '+' : '';
+                const pnlStr = `${pnlSign}${pnl.toFixed(2)}%`;
+                
+                if (pnl >= 1.0) {
+                    pools.positions.push(`> 🎯 <span style='color:#10b981; font-weight:700;'>[Kâr Kilidi & Trailing]</span> ${sym} (${pnlStr}). Kâr realizasyon koridoru devrede; Stop-Loss başabaş seviyesine kilitlendi.`);
+                } else if (pnl < -1.5) {
+                    pools.positions.push(`> 🛡️ <span style='color:#f59e0b; font-weight:700;'>[Pozisyon Kalkanı]</span> ${sym} (${pnlStr}). Dinamik ATR savunma bandı aktif; panik satışına izin verilmiyor.`);
+                } else {
+                    pools.positions.push(`> 💼 <span style='color:#38bdf8; font-weight:700;'>[Pozisyon Gözetimi]</span> ${sym} (${pnlStr}). Karargah nöbetçisi piyasa yapıcı emir defteri derinliğini canlı izliyor.`);
+                }
+            });
+        }
+
+        // 2. CANLI MATRİS VE KUANT TARAMALARI
         if (window.latestDashboardData && window.latestDashboardData.grouped) {
             const cryptoItems = window.latestDashboardData.grouped.CRYPTO || [];
             
-            // Kripto Taraması - Muazzam Fırsat Kontrolü (Hacim > 3.0 ve Para Çıkışı / Dump Olmamalı)
+            // a) Muazzam Fırsat Kontrolü (Hacim > 3.0 ve Dump Olmamalı)
             const massiveCryptoList = cryptoItems.filter(item => 
                 parseFloat(item.volume_ratio || 0) > 3.0 && 
                 (item.cmf === undefined || parseFloat(item.cmf) >= 0 || parseFloat(item.xray_ratio || 1) >= 1.0)
@@ -7009,71 +7215,141 @@ function toggleTradingMode() {
                 }
             });
 
-            // a) Örtülü Mal Dağıtımı (Hidden Distribution) - Fiyat Artıda ama Ağır Satış Var (Tuzak)
-            const trapDistribution = cryptoItems.filter(item => parseFloat(item.volume_ratio || 0) > 2.0 && parseFloat(item.xray_ratio || 1) <= 0.8 && parseFloat(item.change_pct || 0) > 0.0);
+            // b) Absorption (Balina Mal Toplama): Perakende satıyor/yatay, CMF pozitif, Balina emiyor!
+            const absorptionTargets = cryptoItems.filter(item => 
+                !seenSymbols.has(item.symbol) &&
+                parseFloat(item.cmf || 0) > 0.05 && 
+                parseFloat(item.xray_ratio || 1) <= 0.85 && 
+                parseFloat(item.change_pct || 0) <= 0.8
+            );
+            if (absorptionTargets.length > 0) {
+                const t = absorptionTargets[0];
+                seenSymbols.add(t.symbol);
+                pools.smart_money.push(`> 🐋 <span style='color:#10b981; font-weight:700;'>[Balina Mal Toplama (Absorption)]</span> ${t.symbol}. Fiyat baskılanırken CMF +${parseFloat(t.cmf).toFixed(2)} ve XR ${parseFloat(t.xray_ratio).toFixed(2)}. Akıllı para perakende satışını sessizce absorbe ediyor.`);
+            }
+
+            // c) Hidden Distribution (Örtülü Mal Dağıtımı): Fiyat yeşil ama kurumsal çıkış var (Tuzak)
+            const trapDistribution = cryptoItems.filter(item => 
+                !seenSymbols.has(item.symbol) &&
+                parseFloat(item.volume_ratio || 0) > 1.8 && 
+                parseFloat(item.xray_ratio || 1) <= 0.8 && 
+                parseFloat(item.change_pct || 0) > 0.0
+            );
             if (trapDistribution.length > 0) {
-                const target = trapDistribution[0];
-                thoughts.push(`> ⚠️ <span class='alert'>Ölümcül Tuzak (Dağıtım):</span> ${target.symbol}. Fiyat yükselmiş gibi duruyor (+${parseFloat(target.change_pct).toFixed(2)}%) ama hacim ${parseFloat(target.volume_ratio).toFixed(2)}x ve XR: ${parseFloat(target.xray_ratio).toFixed(2)}. Akıllı para (Smart Money) yükselişi fırsat bilip perakendeye mal boşaltıyor! YAKLAŞMAYIN.`);
+                const t = trapDistribution[0];
+                seenSymbols.add(t.symbol);
+                pools.smart_money.push(`> ⚠️ <span class='alert'>[Ölümcül Tuzak (Dağıtım)]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%). Fiyat yeşil görünse de XR: ${parseFloat(t.xray_ratio).toFixed(2)}. Akıllı para yükselişi fırsat bilip perakendeye mal boşaltıyor! YAKLAŞMAYIN.`);
             }
 
-            // b) Sinsi Fırsat (Hacim < 1.8, XR düşük ama CMF pozitif, Fiyat Artıda) => FILUSDT mantığı
-            const sneakyTargets = cryptoItems.filter(item => parseFloat(item.volume_ratio || 0) > 0.8 && parseFloat(item.volume_ratio || 0) < 1.8 && parseFloat(item.xray_ratio || 1) <= 0.9 && parseFloat(item.cmf || 0) > 0.05 && parseFloat(item.change_pct || 0) > 0);
-            if (sneakyTargets.length > 0 && (!absorptionTargets.length || sneakyTargets[0].symbol !== absorptionTargets[0].symbol)) {
-                const target = sneakyTargets[0];
-                thoughts.push(`> 🎯 <span style='color:#10b981; font-weight:700;'>2. Hedef (Yeni ve Sinsi):</span> ${target.symbol}. Hacim daha ${parseFloat(target.volume_ratio).toFixed(2)}x (uçmamış) ama CMF +${parseFloat(target.cmf).toFixed(2)}. Balina sessizce topluyor. Boşluk varsa "İnfaz" emri çakılır!`);
+            // d) Fakeout (Sahte Kırılım): Hacim patlamış ama CMF negatif
+            const fakeoutTargets = cryptoItems.filter(item => 
+                !seenSymbols.has(item.symbol) &&
+                parseFloat(item.volume_ratio || 0) > 1.5 && 
+                parseFloat(item.cmf || 0) < -0.05
+            );
+            if (fakeoutTargets.length > 0) {
+                const t = fakeoutTargets[0];
+                seenSymbols.add(t.symbol);
+                pools.smart_money.push(`> ⚠️ <span class='alert'>[Sahte Kırılım (Fakeout)]</span> ${t.symbol} (${parseFloat(t.volume_ratio).toFixed(2)}x Hacim). Gösterişli hacme rağmen CMF ${parseFloat(t.cmf).toFixed(2)} (para çıkışı). Boğa tuzağı elendi.`);
             }
 
-            // c) Ölümcül Fakeout Tuzağı (Hacim > 1.5, CMF negatif) => ALGOUSDT, BCHUSDT mantığı
-            const trapTargets = cryptoItems.filter(item => parseFloat(item.volume_ratio || 0) > 1.5 && parseFloat(item.cmf || 0) < -0.05);
-            if (trapTargets.length > 0) {
-                const target = trapTargets[0];
-                thoughts.push(`> ⚠️ <span class='alert'>Uzak Durulması Gereken Tuzak:</span> ${target.symbol}. Hacim(${parseFloat(target.volume_ratio).toFixed(2)}x) patlamış gibi duruyor ama CMF ${parseFloat(target.cmf).toFixed(2)}. Kurumsal para çıkışı var. Bu tam bir Fakeout (Sahte Kırılım)!`);
-            }
-
-            // d) Gerçek Balina / Dev Kırılım (Hacim > 2.0, XR > 1.5)
-            const whaleTargets = cryptoItems.filter(item => parseFloat(item.volume_ratio || 0) > 2.0 && parseFloat(item.xray_ratio || 1) >= 1.5);
+            // e) Whale Breakout: Hem hacim devasa hem XR alıcı lehine
+            const whaleTargets = cryptoItems.filter(item => 
+                !seenSymbols.has(item.symbol) &&
+                parseFloat(item.volume_ratio || 0) > 2.0 && 
+                parseFloat(item.xray_ratio || 1) >= 1.4 &&
+                parseFloat(item.change_pct || 0) > 0
+            );
             if (whaleTargets.length > 0) {
-                const target = whaleTargets[0];
-                thoughts.push(`> 🐋 <span class='highlight'>Balina Onaylı Kırılım:</span> ${target.symbol}. Hacim ${parseFloat(target.volume_ratio).toFixed(2)}x, Taker Alış XR: ${parseFloat(target.xray_ratio).toFixed(2)}. Saf kurumsal rüzgar, momentum tam gaz.`);
+                const t = whaleTargets[0];
+                seenSymbols.add(t.symbol);
+                pools.smart_money.push(`> 🚀 <span class='highlight'>[Organik Kurumsal Rüzgar]</span> ${t.symbol} (+${parseFloat(t.change_pct).toFixed(2)}%, ${parseFloat(t.volume_ratio).toFixed(2)}x Hacim). Taker XR: ${parseFloat(t.xray_ratio).toFixed(2)}. Saf kurumsal talep ile momentum tam gaz.`);
             }
 
-            // --- YÜCE DİVAN: BIST (TÜRKİYE) TARAMASI ---
-            const bistItems = window.latestDashboardData.grouped.BIST || [];
-            if (bistItems.length > 0) {
-                // Fiyat düşmüş ama para girişi (CMF) pozitifse = Toplama fırsatı
-                const bistOpportunityList = bistItems.filter(item => parseFloat(item.change_pct || 0) < -1.5 && parseFloat(item.cmf || 0) > 0.05);
-                bistOpportunityList.forEach(b => {
-                    thoughts.push(`> 🇹🇷 <span style='color:#10b981; font-weight:700;'>BIST Özel (Dip Fırsatı):</span> ${b.symbol}. Fiyat %${Math.abs(parseFloat(b.change_pct)).toFixed(2)} ekside ama CMF +${parseFloat(b.cmf).toFixed(2)} (Para Girişi). Toplama bölgesinde!`);
-                    if(!massiveSymbols.has(b.symbol)) {
-                        massiveAlerts.push(`[BIST] ${b.symbol} (CMF +${parseFloat(b.cmf).toFixed(2)})`);
-                        massiveSymbols.add(b.symbol);
-                    }
-                });
+            // f) Spring Setup (Yay Sıkışması): RSI 44-60, Hacim stabil, CMF >= 0
+            const springTargets = cryptoItems.filter(item => 
+                !seenSymbols.has(item.symbol) &&
+                parseFloat(item.rsi || 50) >= 44 && 
+                parseFloat(item.rsi || 50) <= 60 && 
+                parseFloat(item.volume_ratio || 0) >= 0.8 && 
+                parseFloat(item.volume_ratio || 0) <= 1.8 &&
+                parseFloat(item.cmf || 0) >= 0
+            );
+            if (springTargets.length > 0) {
+                const t = springTargets[0];
+                seenSymbols.add(t.symbol);
+                pools.smart_money.push(`> 🏹 <span style='color:#a78bfa; font-weight:700;'>[Yay Sıkışması (Spring)]</span> ${t.symbol} (RSI: ${parseFloat(t.rsi).toFixed(1)}). Daralan volatilite bandında patlama öncesi potansiyel enerji birikimi taranıyor.`);
             }
 
             // --- YÜCE DİVAN: NASDAQ (ABD) TARAMASI ---
             const nasdaqItems = window.latestDashboardData.grouped.NASDAQ || [];
             if (nasdaqItems.length > 0) {
-                const nasdaqMoverList = nasdaqItems.filter(item => parseFloat(item.volume_ratio || 0) > 2.0);
-                nasdaqMoverList.forEach(n => {
-                    thoughts.push(`> 🦅 <span class='highlight'>NASDAQ Radarı:</span> ${n.symbol} Hacim Oranı: ${parseFloat(n.volume_ratio).toFixed(2)}x. Amerikan pazarında agresif kurumsal fiyatlanma var.`);
-                    if (parseFloat(n.volume_ratio || 0) > 3.0 && (n.cmf === undefined || parseFloat(n.cmf) >= -0.05)) {
-                         if(!massiveSymbols.has(n.symbol)) {
-                             massiveAlerts.push(`[NASDAQ] ${n.symbol} (${parseFloat(n.volume_ratio).toFixed(2)}x)`);
-                             massiveSymbols.add(n.symbol);
-                         }
+                const nasdaqMovers = nasdaqItems
+                    .filter(item => !seenSymbols.has(item.symbol) && parseFloat(item.volume_ratio || 0) > 1.8)
+                    .slice(0, 3);
+
+                nasdaqMovers.forEach(n => {
+                    seenSymbols.add(n.symbol);
+                    const chg = parseFloat(n.change_pct || 0);
+                    const vol = parseFloat(n.volume_ratio || 1.0);
+                    const volStr = `${vol.toFixed(2)}x`;
+                    
+                    if (chg >= 0.8) {
+                        pools.market.push(`> 🦅 <span class='highlight'>[NASDAQ Boğa İvmesi]</span> ${n.symbol} (+%${chg.toFixed(2)} | ${volStr} Vol). Wall Street açılışında güçlü kurumsal alım dalgası ile direnç kırılımı zorlanıyor.`);
+                    } else if (chg <= -0.8) {
+                        pools.market.push(`> ⚠️ <span class='alert'>[NASDAQ Dağıtım / Kar Satışı]</span> ${n.symbol} (-%${Math.abs(chg).toFixed(2)} | ${volStr} Vol). Yüksek hacimli geri çekilme tespit edildi. Düşen bıçak kalkanı alımı engelledi.`);
+                    } else {
+                        pools.market.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[NASDAQ Akümülasyon]</span> ${n.symbol} (%${chg.toFixed(2)} | ${volStr} Vol). Yatay bantta kurumsal el değiştirme ve baz oluşumu izleniyor.`);
+                    }
+
+                    if (vol > 3.0 && (n.cmf === undefined || parseFloat(n.cmf) >= -0.05)) {
+                        if (!massiveSymbols.has(n.symbol)) {
+                            massiveAlerts.push(`[NASDAQ] ${n.symbol} (${volStr})`);
+                            massiveSymbols.add(n.symbol);
+                        }
+                    }
+                });
+            }
+
+            // --- YÜCE DİVAN: BIST (TÜRKİYE) TARAMASI ---
+            const bistItems = window.latestDashboardData.grouped.BIST || [];
+            if (bistItems.length > 0) {
+                const bistOpps = bistItems
+                    .filter(item => !seenSymbols.has(item.symbol) && parseFloat(item.cmf || 0) > 0.05)
+                    .slice(0, 2);
+                bistOpps.forEach(b => {
+                    seenSymbols.add(b.symbol);
+                    const chg = parseFloat(b.change_pct || 0);
+                    const cmfStr = `+${parseFloat(b.cmf).toFixed(2)}`;
+                    if (chg < 0) {
+                        pools.market.push(`> 🇹🇷 <span style='color:#10b981; font-weight:700;'>[BIST Dip Toplama]</span> ${b.symbol} (%${chg.toFixed(2)} | CMF: ${cmfStr}). Fiyat ekside olmasına rağmen kurumsal para girişi pozitif; toplama bölgesi.`);
+                    } else {
+                        pools.market.push(`> 🇹🇷 <span style='color:#34d399; font-weight:700;'>[BIST Para Akışı]</span> ${b.symbol} (+%${chg.toFixed(2)} | CMF: ${cmfStr}). Yerli/Yabancı takas desteği ile pozitif ayrışma.`);
+                    }
+                    if (!massiveSymbols.has(b.symbol)) {
+                        massiveAlerts.push(`[BIST] ${b.symbol} (CMF ${cmfStr})`);
+                        massiveSymbols.add(b.symbol);
                     }
                 });
             }
         }
 
-        // Tüm tespit edilen Muazzam Fırsatları Ekrana Gönder
+        // 3. RİSK VE KASA MUHAFIZI (CRO) DÜŞÜNCELERİ
+        pools.risk.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[Korelasyon Kalkanı]</span> Aynı piyasada azami 3 pozisyon kotası devrede. Sektörel aşırı yoğunlaşma kilitlendi.`);
+        pools.risk.push(`> 🛑 <span style='color:#f59e0b; font-weight:700;'>[Kasa Kalkanı & Disiplin]</span> Günlük maksimum kayıp toleransı ve stop-out marjı milisaniyelik denetleniyor.`);
+        pools.risk.push(`> ⚡ <span style='color:#facc15; font-weight:700;'>[Stop-Hunt Evader]</span> Ani iğne ve likidasyon süpürmelerine (Whipsaw) karşı dinamik ATR güvenlik payı devrede.`);
+
+        // 4. DARWİN ARENA VE YÜCE DİVAN KONSENSÜSÜ
+        pools.council.push(`> 🧬 <span style='color:#d8b4fe; font-weight:700;'>[Darwin Arena]</span> 2 saatlik kapalı devre evrim döngüsünde kanıtlanmış kazananlara +3.5 puan bonus, toksik varlıklara karantina veriliyor.`);
+        pools.council.push(`> 🧠 <span style='color:#c084fc; font-weight:700;'>[Yüce Divan Konsensüsü]</span> 24 kantitatif indikatör üzerinde Bayes kazanma olasılığı hesaplanıyor. %70 altı sinyaller eleniyor.`);
+        pools.council.push(`> 🌐 <span style='color:#93c5fd; font-weight:700;'>[Rejim Dedektifi]</span> Trend vs Testere rejimi taranıyor. Sıkışan piyasalarda erken sahte kırılımlar filtreleniyor.`);
+
+        // Muazzam Fırsatları Ekrana Gönder
         triggerMassiveAlert(massiveAlerts);
 
-
-        return thoughts;
+        return pools;
     };
-    
+
     let llmThoughtsArray = [];
     async function updateLLMThoughtsForIntel() {
         try {
@@ -7081,10 +7357,19 @@ function toggleTradingMode() {
             const tsData = await tsResp.json();
             const rawThoughts = tsData.thoughts || [];
             if (rawThoughts.length > 0) {
-                llmThoughtsArray = rawThoughts.slice(0, 5).reverse().map(t => {
-                    const prefix = (t.category && t.category.includes('Yapay Zeka')) ? '🧠' : '⚡';
+                llmThoughtsArray = rawThoughts.slice(0, 10).map(t => {
+                    const cat = t.category || 'AI OTONOM';
+                    let prefix = '🧠';
+                    let col = '#d8b4fe';
+                    if (cat.includes('Darwin')) { prefix = '🧬'; col = '#c084fc'; }
+                    else if (cat.includes('Kalkan') || cat.includes('Risk') || cat.includes('Shame')) { prefix = '🛡️'; col = '#38bdf8'; }
+                    else if (cat.includes('Trailing') || cat.includes('Kâr')) { prefix = '🎯'; col = '#10b981'; }
+                    else if (cat.includes('Pozisyon')) { prefix = '💼'; col = '#f59e0b'; }
+                    else if (cat.includes('NASDAQ') || cat.includes('Seans')) { prefix = '🦅'; col = '#facc15'; }
+                    else if (cat.includes('Karantina') || cat.includes('Zarar')) { prefix = '🧪'; col = '#ef4444'; }
+                    
                     let cleanMsg = (t.message || '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/?[^>]+(>|$)/g, "");
-                    return `> ${prefix} <span class='highlight' style='color:#d8b4fe;'>[${t.category||'AI OTONOM'}]</span>: ${cleanMsg}`;
+                    return `> ${prefix} <span class='highlight' style='color:${col};'>[${cat}]</span> ${cleanMsg}`;
                 });
             }
         } catch(e) {}
@@ -7092,55 +7377,73 @@ function toggleTradingMode() {
     updateLLMThoughtsForIntel();
     setInterval(updateLLMThoughtsForIntel, 10000);
 
-    let intelIndex = 0;
+    const intelPoolOrder = ['positions', 'smart_money', 'market', 'risk', 'council', 'llm'];
+    let intelPoolIndex = 0;
+    let poolPointers = { positions: 0, smart_money: 0, market: 0, risk: 0, council: 0, llm: 0 };
+
     function cycleIntelMessages() {
-        let thoughts = getIntelThoughts();
-        
-        // LLM Thoughts ile birleştir (Otonom ajan düşünceleri)
-        if (llmThoughtsArray.length > 0) {
-            thoughts = thoughts.concat(llmThoughtsArray);
+        const pools = getCategorizedIntelThoughts();
+        pools.llm = llmThoughtsArray || [];
+
+        // Ekranda halihazırda gösterilen metinleri topla (Mükerrer basımı %100 engelle)
+        const currentVisibleTexts = [];
+        if (intelContainer) {
+            Array.from(intelContainer.children).forEach(child => {
+                currentVisibleTexts.push(child.innerText.trim());
+            });
         }
-        
-        // Kutunun her zaman 4 satır dolu görünmesi için filler (Zenginleştirilmiş İzleme) mesajları
-        if (thoughts.length < 4 && window.latestDashboardData && window.latestDashboardData.grouped) {
-            const cryptos = window.latestDashboardData.grouped.CRYPTO || [];
-            for (let i = 0; i < 4; i++) {
-                if (cryptos[i] && thoughts.length < 8) { // Max kapasiteyi taşırmamak için
-                    const c = cryptos[i];
-                    thoughts.push(`> 👁️ <span style='color:#94a3b8;'>[İzleme Ajanı]</span> ${c.symbol} (RSI: ${parseFloat(c.rsi||0).toFixed(1)}). Otonom zeka varlık momentumunu (${parseFloat(c.volume_ratio||0).toFixed(1)}x Hacim) arka planda analiz ediyor...`);
+
+        // Sıradaki havuzdan ekranda OLMAYAN yeni ve taze bir düşünce bul
+        let selectedThought = null;
+        for (let attempt = 0; attempt < intelPoolOrder.length; attempt++) {
+            const poolKey = intelPoolOrder[(intelPoolIndex + attempt) % intelPoolOrder.length];
+            const candidatePool = pools[poolKey] || [];
+            if (candidatePool.length === 0) continue;
+
+            const ptr = (poolPointers[poolKey] || 0) % candidatePool.length;
+            // Aday düşünceler arasında ekranda görünmeyeni ara
+            for (let i = 0; i < candidatePool.length; i++) {
+                const candidate = candidatePool[(ptr + i) % candidatePool.length];
+                const cleanCandidateText = candidate.replace(/<\/?[^>]+(>|$)/g, "").trim();
+                const alreadyOnScreen = currentVisibleTexts.some(vt => vt.includes(cleanCandidateText.slice(0, 35)));
+                if (!alreadyOnScreen) {
+                    selectedThought = candidate;
+                    poolPointers[poolKey] = (ptr + i + 1) % candidatePool.length;
+                    intelPoolIndex = (intelPoolIndex + attempt + 1) % intelPoolOrder.length;
+                    break;
                 }
             }
+            if (selectedThought) break;
         }
-        
-        // Eğer piyasa verisi bile yoksa veya hala 4 ten azsa
-        if (thoughts.length < 4) {
-            thoughts.push(`> 📡 [Piyasa Radarı] Derin tarama başlatıldı, hacim ağırlıklı fırsatlar bekleniyor.`);
-            thoughts.push(`> 🧠 [Otonom] Doğal dil motoru devrede, sinir ağı kararları besliyor.`);
-            thoughts.push(`> 👁️ [Kılcal Damar] Mikro-volatilite sensörleri aktif.`);
-            thoughts.push(`> 🛡️ [Risk Zırhı] Sistem savunma mekanizması çevrimiçi.`);
+
+        // Eğer hepsi ekrandaysa havuzdan birini bas
+        if (!selectedThought) {
+            const fallbackPool = pools.smart_money.concat(pools.market).concat(pools.council).concat(pools.risk);
+            if (fallbackPool.length > 0) {
+                selectedThought = fallbackPool[Math.floor(Math.random() * fallbackPool.length)];
+            }
         }
-        
-        if (thoughts.length > 0) {
-            pushIntelMessage(thoughts[intelIndex % thoughts.length]);
-            intelIndex++;
+
+        if (selectedThought) {
+            pushIntelMessage(selectedThought);
         }
     }
 
-    // Sayfa yüklenince 4 satırı ANINDA doldur
+    // Sayfa yüklenince 4 satırı ANINDA zengin çeşitlilikle doldur
     setTimeout(() => {
         let initialThoughts = [
-            `> 📡 [Otonom Engine] Gerçek zamanlı borsa veri akışı ve websocket dinleyicileri uyandırıldı.`,
-            `> 🧠 [Zihin Çekirdeği] Kantitatif modeller ve Doğal Dil motoru (NLP) hafıza senkronizasyonunu tamamladı.`,
-            `> 👁️ [Piyasa Radarı] 8000+ kripto ve hisse varlığı üzerinde milisaniyelik anomali taraması başlatılıyor...`,
-            `> 🛡️ [Risk Kalkanı] Portföy savunma algoritmaları devrede. İzinsiz işlem erişimi kapalı.`
+            `> 📡 <span style='color:#38bdf8;'>[Otonom Engine]</span> Gerçek zamanlı websocket dinleyicileri ve borsa veri akışı uyandırıldı.`,
+            `> 🧠 <span style='color:#c084fc;'>[Zihin Çekirdeği]</span> 24 kantitatif indikatör ve Doğal Dil motoru (NLP) hafıza senkronizasyonunu tamamladı.`,
+            `> 🐋 <span style='color:#10b981;'>[Balina Radarı]</span> Kripto ve küresel hisseler üzerinde milisaniyelik emir defteri ve CMF anomali taraması aktif.`,
+            `> 🛡️ <span style='color:#f59e0b;'>[Risk Kalkanı]</span> Portföy savunma algoritmaları devrede. 3 pozisyon korelasyon tavanı kilitlendi.`
         ];
         // Reverse loop to keep visual order correct due to prepend
         for (let i = initialThoughts.length - 1; i >= 0; i--) {
             setTimeout(() => pushIntelMessage(initialThoughts[i]), (initialThoughts.length - 1 - i) * 150);
         }
         
-        // Akışı başlat (4.5 saniyede bir kaydır)
-        setInterval(cycleIntelMessages, 4500);
+        // Akışı başlat (4 saniyede bir yeni zengin düşünceyi en üste kaydır)
+        setInterval(cycleIntelMessages, 4000);
     }, 500);
 </script>
 

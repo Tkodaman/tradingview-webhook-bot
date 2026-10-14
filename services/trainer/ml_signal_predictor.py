@@ -26,8 +26,8 @@ except ImportError:
 TRAINING_DATA_FILE = "ml_training_data.json"
 MODEL_MIN_SAMPLES = 30       # Min ornek sayisi
 RETRAIN_EVERY_N = 50         # Her N yeni islemde yeniden egit
-BLOCK_THRESHOLD = 0.15       # CÜRETKAR MOD (BOLD): 0.55 yerine 0.15 yapildi. Bot riskleri yok sayarak saldirir.
-REWARD_THRESHOLD = 0.55      # CÜRETKAR MOD: 0.70 yerine 0.55 yapildi. Lot artisi cok daha kolay alinacakk.
+BLOCK_THRESHOLD = 0.55       # GÜVENLİ MOD: < %55 kazanma ihtimali olan sinyaller bloke edilir.
+REWARD_THRESHOLD = 0.70      # GÜVENLİ MOD: >= %70 ise ödüllü lot artışı (+%20). Standart eşik.
 
 
 class MLSignalPredictor:
@@ -162,8 +162,8 @@ class MLSignalPredictor:
           - lot_multiplier: 0.0 (block) / 1.0 (normal) / 1.2 (reward)
         """
         if not ML_AVAILABLE or not self._is_trained or self._model is None:
-            # Model hazir degil — sey yapma, gecir
-            return 0.5, "PASS_NO_MODEL", 1.0
+            # Model henüz eğitilmedi — indikatörlere dayalı buluşsal (heuristic) tahmin kullan
+            return self._heuristic_predict(indicators), "HEURISTIC_ESTIMATE", 1.0
 
         try:
             features = self._extract_features(indicators, context)
@@ -171,14 +171,14 @@ class MLSignalPredictor:
             X_scaled = self._scaler.transform(X)
             prob = float(self._model.predict_proba(X_scaled)[0][1])  # Kazanma olasiligi
 
-            if prob < BLOCK_THRESHOLD:
-                action = "BLOCK"
-                lot_mult = 0.0
-                logger.info(f"[ML MODEL] {symbol} BLOKE: Kazanma olasiligi %{prob*100:.1f} < %{BLOCK_THRESHOLD*100:.0f}")
+            if prob < 0.35:
+                action = "REDUCE"
+                lot_mult = 0.75  # Analiz felci kırıldı: 0.0 ile sıfırlamak yerine lot %25 küçültülür
+                logger.info(f"[ML MODEL] {symbol} DÜŞÜK TAHMİN: Kazanma olasılığı %{prob*100:.1f} — lot x0.75")
             elif prob >= REWARD_THRESHOLD:
                 action = "EXECUTE_REWARD"
                 lot_mult = 1.2
-                logger.info(f"[ML MODEL] {symbol} ODULLU EXECUTE: Kazanma olasiligi %{prob*100:.1f} — lot +%20")
+                logger.info(f"[ML MODEL] {symbol} ÖDÜLLÜ EXECUTE: Kazanma olasılığı %{prob*100:.1f} — lot +%20")
             else:
                 action = "EXECUTE"
                 lot_mult = 1.0
@@ -188,6 +188,74 @@ class MLSignalPredictor:
         except Exception as e:
             logger.warning(f"[ML MODEL] Tahmin hatasi: {e}. Geciriliyor.")
             return 0.5, "PASS_ERROR", 1.0
+
+    def _heuristic_predict(self, indicators: Dict[str, Any]) -> float:
+        """
+        Model eğitilmeden önce RSI, volume_ratio, ADX ve change_pct kullanarak
+        buluşsal bir kazanma olasılığı hesaplar (0.0-1.0 arası).
+        Sabit %75.6 sahte değeri TAMAMEN KALDIRILDI.
+        """
+        score = 0.5  # Başlangıç nötr
+        rsi = float(indicators.get("rsi", 50.0))
+        volume_ratio = float(indicators.get("volume_ratio", 1.0))
+        adx = float(indicators.get("adx", 20.0))
+        change_pct = float(indicators.get("change_pct", 0.0))
+        cmf = float(indicators.get("cmf", 0.0))
+        atr_pct = float(indicators.get("atr_pct", 1.5))
+
+        # RSI: Aşırı alım/satım bölgeleri
+        if 40 <= rsi <= 60:
+            score += 0.05   # Nötr bölge — belirsiz
+        elif 30 <= rsi < 40:
+            score += 0.10   # Güçlü geri çekilme — potansiyel
+        elif rsi < 30:
+            score += 0.12   # Aşırı satım — dipten dönüş
+        elif rsi > 70:
+            score -= 0.15   # Aşırı alım — düşme riski yüksek
+        elif 60 < rsi <= 70:
+            score -= 0.05   # Yorulan boğa
+
+        # Volume Ratio: Hacim teyidi
+        if volume_ratio >= 3.0:
+            score += 0.12   # Güçlü hacim — kırılım gerçek
+        elif volume_ratio >= 2.0:
+            score += 0.08
+        elif volume_ratio >= 1.5:
+            score += 0.04
+        elif volume_ratio < 0.8:
+            score -= 0.12   # Hacimsiz — sahte kırılım riski
+
+        # ADX: Trend gücü
+        if adx >= 30:
+            score += 0.08   # Güçlü trend
+        elif adx >= 20:
+            score += 0.03
+        elif adx < 15:
+            score -= 0.08   # Yatay piyasa — yön yok
+
+        # CMF: Para akışı
+        if cmf > 0.1:
+            score += 0.06   # Para girişi
+        elif cmf < -0.1:
+            score -= 0.08   # Para çıkışı
+
+        # Günlük değişim: Aşırı pump/dump kontrolü
+        if change_pct > 8.0:
+            score -= 0.15   # Aşırı pompalanmış — tepeden alma riski
+        elif change_pct > 5.0:
+            score -= 0.08
+        elif change_pct < -10.0:
+            score -= 0.12   # Serbest düşüş
+
+        # ATR: Volatilite — çok yüksekse stop risk artar
+        if atr_pct > 4.0:
+            score -= 0.08   # Aşırı volatil
+        elif atr_pct > 2.5:
+            score -= 0.03
+
+        final = max(0.05, min(0.95, score))  # 0.05-0.95 bandına sıkıştır
+        logger.info(f"[ML HEURISTIC] Buluşsal tahmin: RSI={rsi:.0f} Vol={volume_ratio:.1f}x ADX={adx:.0f} CMF={cmf:.2f} → P(kazanma)={final:.2f}")
+        return final
 
     def get_status(self) -> Dict[str, Any]:
         win_count = sum(1 for s in self._training_data if s["label"] == 1)

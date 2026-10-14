@@ -74,7 +74,7 @@ class FakeoutGuard:
         # HR4: Düşük Volatilite (Chop Zone) Tuzağı (Asya Seansı ve Testere Piyasası Koruması)
         is_crypto = ("USDT" in symbol.upper() or symbol.upper().endswith("BTC") or "/" in symbol)
         min_atr_thresh = 0.80 if is_crypto else 0.15
-        min_vol_thresh = 1.80 if is_crypto else 0.75
+        min_vol_thresh = 1.30 if is_crypto else 0.75
         
         # Eğer CMF pozitifse veya kurumsal para girişi varsa, testere tuzağı değildir
         if cmf <= 0.0 and atr_pct < min_atr_thresh and change_pct > 0.8 and vol_ratio < min_vol_thresh:

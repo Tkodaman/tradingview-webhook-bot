@@ -2,6 +2,9 @@ import sqlite3
 import json
 import os
 from typing import Dict, Any, List
+from dotenv import load_dotenv
+
+load_dotenv()
 
 DB_PATH = "bot_database.db"
 
@@ -168,6 +171,17 @@ class DatabaseManager:
             if cached:
                 return cached[0]
             return {}
+
+    def get_store_strict(self, key: str):
+        """get_store ile aynı, ama okuma HATASINDA istisna fırlatır ({} 'kayıt yok' ile karıştırılmasın)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if self.use_postgres:
+                cursor.execute('SELECT value FROM store WHERE key = %s', (key,))
+            else:
+                cursor.execute('SELECT value FROM store WHERE key = ?', (key,))
+            row = cursor.fetchone()
+            return json.loads(row[0]) if row else {}
 
     def insert_trade_history(self, trade: Dict[str, Any]):
         with self.get_connection() as conn:

@@ -1,29 +1,116 @@
+"""
+Emir Yönlendirici (Order Router)
+
+Webhook (TradingView) ve otonom motor (auto_runner) sinyallerini sert risk motoruna, konseye ve
+broker köprülerine iletir.
+
+Bu sürümde giderilen başlıca mantık hataları (ayrıntı: REVIZYON_RAPORU.md):
+  1. `process_order` içindeki yerel `import` satırları `live_trade_manager`, `get_broker`, `datetime`...
+     adlarını TÜM fonksiyon boyunca yerel yapıyordu -> micro-sync, portföy kotası ve kopya-alım koruması
+     UnboundLocalError ile SESSİZCE devre dışıydı. Artık modül düzeyi importlar kullanılır.
+  2. ÇIKIŞ (SELL/CLOSE) sinyalleri konsey, spread, FOMO, piyasa saati, bayat-veri ve risk kapılarından geçip
+     engellenebiliyordu. Artık çıkışlar hızlı yoldan, her zaman uygulanır.
+  3. Üç ayrı TP/SL hattı (router, dinamik ATR, pozisyon yöneticisi) birbirini bozuyor, net R:R çoğu işlemde
+     1'in altına düşüyordu; broker emri ise yerel pozisyondan farklı seviyelerle gönderiliyordu.
+     Artık TEK hat: seviyeler hesaplanır -> net R:R doğrulanır -> pozisyon yöneticisi nihai seviyeleri üretir
+     -> broker emri tam bu nihai seviyelerle gider.
+  4. Risk motorunun pozisyon küçültmesi (RULE_POSITION_DOWNSCALE_*) hiçbir yerde uygulanmıyordu.
+  5. Kripto ve hisse bütçeleri/özkaynakları gerçekten ayrı hesaplanır (eskiden Alpaca özkaynağı kriptoda da kullanılıyordu).
+  6. Paper/Live kararı tek yerden (settings.paper_for) çözülür; alım ve satım aynı hesaba gider.
+"""
 from schemas.webhook import WebhookSignal
 from core.config import settings
 from core.logger import logger
+from core.markets import (
+    classify_market, is_major_crypto, get_profile, spread_limit_for, net_rr, normalize_symbol,
+)
 from services.analyzer.agent import analyzer_agent
 from services.market_feed.live_stream import live_trade_manager
 from services.broker.factory import get_broker
 from services.agent_consensus.council import council_engine
-from typing import Dict, Any
-from datetime import datetime, timezone
+from services.risk_engine.market_hours import market_hours_validator
+from typing import Dict, Any, Optional, Tuple, List
+from datetime import datetime, timezone, timedelta
+import json
+import os
+import re
+import random
+import threading
 import time
 
 # --- FREQTRADE COOLDOWN GUARD ---
 # Bir işlem kapatıldığında (SELL/CLOSE), aynı coin'e hemen (örn. 10 dakika) geri girilmesini engeller.
-_freqtrade_cooldowns = {}
+_freqtrade_cooldowns: Dict[str, float] = {}
+_orphan_close_ts: Dict[str, float] = {}
+FREQTRADE_COOLDOWN_SEC = 600
+
+ENTRY_ACTIONS = ("BUY", "LONG")
+EXIT_ACTIONS = ("SELL", "CLOSE", "FLAT")
+
+# Gece kilidinde BTC/ETH majörleri hacim teyidiyle serbesttir (altcoinler değil).
+NIGHT_LOCK_MAJORS = {"BTCUSDT", "ETHUSDT", "BTC", "ETH", "BTCTRY", "ETHTRY"}
+
+# Minimum NET ödül/risk: bunun altı maliyetler sonrası beklenen değeri negatif yapar.
+HARD_FLOOR_NET_RR = 1.0
+
+_QUOTE_SUFFIXES = ("USDT", "USDC", "FDUSD", "BUSD", "TUSD", "TRY", "USD")
+
+
+# ---------------------------------------------------------------------------
+# Yardımcılar
+# ---------------------------------------------------------------------------
+def _thought(category: str, symbol: str, message: str, level: str = "WARNING", cooldown_sec: int = 120):
+    """Düşünce akışına yaz. (Eski kod olmayan `utils.thought_stream` modülünü içe aktarıyordu ->
+    bu bildirimler sessizce kayboluyordu.)"""
+    try:
+        from services.engine.bot_thought_stream import bot_thought_stream
+        bot_thought_stream.add_throttled(category, symbol, message, level, cooldown_sec=cooldown_sec)
+    except Exception:
+        pass
+
+
+def _canon(symbol: str) -> str:
+    """Pozisyon sembolü karşılaştırması için tek biçim (open_position BATUSD -> BATUSDT yapar)."""
+    try:
+        s = normalize_symbol(symbol)
+    except ValueError:
+        s = str(symbol).upper()
+    if s.endswith("USD") and len(s) > 3:
+        s += "T"
+    if classify_market(s) == "CRYPTO":
+        # Kripto: BTCUSDT / BTCTRY / BTC_TRY AYNI varlıktır (Binance TR'de hepsi BTC_TRY çiftine gider).
+        # Çift pozisyon, cooldown ve zarar-kesici karantinasının kuote değiştirerek aşılmasını önler.
+        return "C:" + _base_asset(s)
+    return s
+
+
+def _pos_symbol(symbol: str) -> str:
+    """Pozisyon yöneticisinin kullandığı sembol biçimi (kripto -> TABANUSDT), devre kesici anahtarı için."""
+    try:
+        s = normalize_symbol(symbol)
+    except ValueError:
+        s = str(symbol).upper()
+    if classify_market(s) == "CRYPTO":
+        return _base_asset(s) + "USDT"
+    return s
+
+
+def _base_asset(symbol: str) -> str:
+    """Broker sembolleri farklı biçimdedir (BTC_TRY, BTCUSDT, BTC/USD). Taban varlığı çıkarır."""
+    s = str(symbol).upper().replace("_", "").replace("/", "").replace("-", "")
+    s = s.split(":")[-1]
+    for q in _QUOTE_SUFFIXES:
+        if s.endswith(q) and len(s) > len(q):
+            return s[: -len(q)]
+    return s
+
 
 def _strict_rejection(signal: WebhookSignal, reason: str) -> Dict[str, Any]:
     """Return the same decision envelope used by downstream risk rejections."""
-    try:
-        from utils.thought_stream import bot_thought_stream
-        bot_thought_stream.add_throttled(
-            "⛔ Risk Konseyi İptali", signal.symbol,
-            f"[{signal.symbol}] Emir havada imha edildi! Sebep: {reason}. Piyasada ters giden bir şeyler var, risk alıp bütçeni yakmayacağım.",
-            "WARNING", cooldown_sec=120
-        )
-    except Exception:
-        pass
+    _thought(
+        "⛔ Risk Konseyi İptali", signal.symbol,
+        f"[{signal.symbol}] Emir havada imha edildi! Sebep: {reason}. Piyasada ters giden bir şeyler var, risk alıp bütçeni yakmayacağım.",
+    )
     return {
         "status": "rejected",
         "reason": reason,
@@ -48,128 +135,392 @@ def _strict_rejection(signal: WebhookSignal, reason: str) -> Dict[str, Any]:
         },
     }
 
-def _execute_grid_strategy(signal: WebhookSignal, council_verdict: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    HUMMINGBOT KONSEPTİ: Yatay piyasada (Ranging) Alpaca komisyonlarını hesaba katarak Grid Izgarası kurar.
-    Alpaca kriptoda taker/maker komisyonu mevcuttur (örneğin %0.1). Hisse senedinde ise slippage ve ufak SEC fee'ler.
-    Biz güvenli tarafta kalıp %0.2 round-trip (gidiş-dönüş) komisyon maliyeti hesaplayacağız.
-    """
-    symbol_upper = signal.symbol.upper()
-    is_crypto = "USDT" in symbol_upper or "/" in symbol_upper or symbol_upper.endswith("USD") or "BTC" in symbol_upper
 
-    # Eğer Binance Kripto ise komisyon sıfıra yakın (testnet) veya çok düşük (binde 1).
-    base_cost_pct = 0.05 if is_crypto else 0.20 # Yüzde 0.20 Hisse, 0.05 Kripto
-    atr_pct = float(signal.indicators.get('atr_pct', 0.5)) if signal.indicators else 0.5
-    
-    # Oransal ilerleme: Eğer kazanç aralığı (ATR) komisyonun 1.5 katını bile karşılamıyorsa işlem yapma
-    if atr_pct < base_cost_pct * 1.5:
-        logger.warning(f"[GRID REDDEDİLDİ] {signal.symbol} ATR ({atr_pct:.2f}%) maliyeti (%{base_cost_pct}) aşamıyor. Grid kârsız.")
+def _real_positions(market: Optional[str] = None) -> List[Any]:
+    """Gerçek (gölge olmayan) açık/bekleyen pozisyonlar."""
+    out = []
+    for p in getattr(live_trade_manager, "positions", {}).values():
+        if p.status not in ("OPEN", "PENDING_BROKER", "PENDING_CLOSE"):
+            continue
+        if market is not None and str(getattr(p, "market", "")).upper() != market.upper():
+            continue
+        out.append(p)
+    return out
+
+
+def _market_realized(market: str) -> Tuple[float, float]:
+    """Bir piyasanın gerçekleşmiş net PnL'i ve komisyonu (gölge/senkron kayıtları hariç)."""
+    pnl = comm = 0.0
+    for t in getattr(live_trade_manager, "trade_history", []):
+        if t.get("is_shadow") or t.get("reason") in ("CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"):
+            continue
+        t_market = str(t.get("market", "")).upper()
+        same = (t_market == "CRYPTO") if market == "CRYPTO" else (t_market != "CRYPTO")
+        if same:
+            pnl += float(t.get("net_pnl", 0.0) or 0.0)
+            comm += float(t.get("alpaca_commission", 0.0) or 0.0)
+    return pnl, comm
+
+
+def _market_budget(market: str) -> float:
+    """
+    Piyasaya özel (yalıtılmış) bütçe tavanı = taban bütçe + gerçekleşmiş net PnL - komisyon.
+    Eski kod tabanın altına HİÇ düşmüyordu: zarar sonrası bot, olmayan parayı tahsis etmeye devam ediyordu.
+    Artık zarar bütçeyi küçültür (taban bütçenin %50'sinde tabanlanır, hesap sıfırlanmasın diye).
+    """
+    base = float(settings.crypto_paper_budget) if market == "CRYPTO" else float(settings.stock_budget_usd)
+    pnl, comm = _market_realized(market)
+    return max(base + pnl - comm, base * 0.5)
+
+
+def _kelly_trades(market: str) -> List[Dict[str, Any]]:
+    """Kelly için son 20 GERÇEK işlem (trade_history en yeni başta; eski kod [-20:] ile en ESKİ 20'yi alıyordu)."""
+    out = []
+    for t in getattr(live_trade_manager, "trade_history", []):
+        if t.get("is_shadow"):
+            continue
+        t_market = str(t.get("market", "")).upper()
+        if (t_market == "CRYPTO") == (market == "CRYPTO"):
+            out.append(t)
+        if len(out) >= 20:
+            break
+    return out
+
+
+def _ind(signal: WebhookSignal, *keys, default=None):
+    ind = signal.indicators or {}
+    for k in keys:
+        v = ind.get(k)
+        if v is not None:
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                continue
+            if f != f or f in (float("inf"), float("-inf")):
+                continue       # NaN/Inf göstergeler yok sayılır (NaN karşılaştırmaları kapıları açık bırakıyordu)
+            return f
+    return default
+
+
+def _micro_sync_blocks_buy(signal: WebhookSignal, market: str) -> bool:
+    """
+    Uçuş öncesi mikro-senkron: broker'da bu varlık var ama yerelde yoksa çift alımı engeller.
+    Yalnızca GERÇEK paraya giden rotada çalışır. Semboller TABAN VARLIĞA indirgenerek karşılaştırılır
+    (Binance TR'de BTC_TRY / yerelde BTCUSDT).
+    """
+    if settings.paper_for(market):
+        return False
+    try:
+        broker = get_broker("BINANCE" if market == "CRYPTO" else "ALPACA")
+        if not broker:
+            return False
+        positions = broker.get_open_positions()
+        if positions is None:
+            return False
+        base = _base_asset(signal.symbol)
+        broker_has = any(_base_asset(p.get("symbol", "")) == base for p in positions)
+        local_has = any(_base_asset(p.symbol) == base for p in _real_positions(market))
+        return bool(broker_has and not local_has)
+    except Exception as e:
+        logger.debug(f"[MICRO-SYNC SKIP] Uçuş öncesi kontrol atlandı: {e}")
+        return False
+
+
+def _execute_grid_strategy(signal: WebhookSignal, council_verdict: Dict[str, Any], market: str) -> Dict[str, Any]:
+    """
+    HUMMINGBOT KONSEPTİ: Yatay piyasada (Ranging) komisyonu hesaba katarak ızgara değerlendirmesi.
+    Not: Gerçek bir ızgara (çok kademeli limit) kurulmuyor; yatay rejim yalnızca ATR'nin maliyeti
+    karşılayıp karşılamadığını sınar ve normal (ATR tabanlı) tek yönlü girişe devam edilir.
+    (Eski kod burada TP'yi 0.5xATR, SL'yi 0.17xATR'ye çekip gürültüde anında stop olunmasına yol açıyordu.)
+    """
+    base_cost_pct = get_profile(market).round_trip_cost_pct
+    atr_pct = _ind(signal, "atr_pct", "volatility", default=get_profile(market).default_atr_pct)
+
+    # Kazanç aralığı (ATR) maliyetin 2.5 katını bile karşılamıyorsa yatay piyasada işlem anlamsız.
+    if atr_pct < base_cost_pct * 2.5:
+        logger.warning(f"[GRID REDDEDİLDİ] {signal.symbol} ATR ({atr_pct:.2f}%) maliyeti (%{base_cost_pct}) yeterince aşamıyor. Kârsız.")
         return _strict_rejection(signal, "GRID_UNPROFITABLE_DUE_TO_COMMISSION")
-        
-    grid_spacing = atr_pct / 3.0  # ATR'yi 3 parçaya bölüp limit order grid atıyoruz
-    logger.info(f"🕸️ [HUMMINGBOT GRID] {signal.symbol} için {grid_spacing:.2f}% aralıklarla Grid Izgarası aktif edildi! (Maliyet dahil).")
-    
-    # Grid pozisyonunu shadow olarak kaydet ki UI'da görünsün
+
+    grid_spacing = atr_pct / 3.0
+    logger.info(f"🕸️ [YATAY REJİM] {signal.symbol} grid aralığı {grid_spacing:.2f}% (maliyet dahil kârlı bulundu).")
     try:
         live_trade_manager.open_shadow_position(
-            symbol=signal.symbol,
-            side="BUY",
-            tp_pct=atr_pct * 1.5,
-            sl_pct=atr_pct * 0.5,
+            symbol=signal.symbol, side="BUY",
+            tp_pct=atr_pct * 1.5, sl_pct=atr_pct * 0.5,
             entry_price_override=signal.price or 0.0,
-            reason=f"GRID (aralik:{grid_spacing:.2f}%)"
+            reason=f"GRID (aralik:{grid_spacing:.2f}%)",
         )
     except Exception:
         pass
-    
     return {
         "status": "approved_grid",
-        "reason": f"Grid Izgarası Aktif. Aralık: {grid_spacing:.2f}%. Council Score: {council_verdict.get('score', 0)}",
+        "reason": f"Yatay rejim onaylandı. Aralık: {grid_spacing:.2f}%. Council Score: {council_verdict.get('score', 0)}",
         "symbol": signal.symbol,
         "grid_spacing_pct": grid_spacing,
-        "base_cost_pct": base_cost_pct
+        "base_cost_pct": base_cost_pct,
     }
+
+
+# ---------------------------------------------------------------------------
+# ÇIKIŞ HIZLI YOLU
+# ---------------------------------------------------------------------------
+def _process_exit(signal: WebhookSignal, market: str, action_clean: str) -> Dict[str, Any]:
+    """
+    SELL / CLOSE / FLAT: hiçbir giriş kapısına (konsey, spread, FOMO, piyasa saati, bayat-veri, risk)
+    takılmaz. Pozisyon kapatmak riski azaltır; engellenmesi zarardır.
+    """
+    target = _canon(signal.symbol)
+    closed_item = None
+    # Giriş emri broker'da beklerken (PENDING_BROKER) gelen çıkış kaybolmasın: giriş kilidi bırakılana kadar bekle.
+    if any(_canon(p.symbol) == target and p.status == "PENDING_BROKER"
+           for p in list(live_trade_manager.positions.values())):
+        if _ENTRY_LOCK.acquire(timeout=20):
+            _ENTRY_LOCK.release()
+    for pid, p in list(live_trade_manager.positions.items()):
+        if _canon(p.symbol) == target and p.status in ("OPEN", "PENDING_CLOSE"):
+            closed_item = live_trade_manager.close_position(pid, "TRADINGVIEW_WEBHOOK_EXIT")
+            if closed_item:
+                break
+
+    orphan_note = ""
+    now_t = time.time()
+    orphan_ok = now_t - _orphan_close_ts.get(target, 0.0) > 30.0     # sembol başına 30 sn (SELL seli = broker seli olmasın)
+    if not closed_item and not settings.paper_for(market) and orphan_ok:
+        _orphan_close_ts[target] = now_t
+        # Yerelde kayıt yok/kapanamadı ama gerçek rotada broker'da yetim pozisyon olabilir.
+        try:
+            broker = get_broker("BINANCE" if market == "CRYPTO" else "ALPACA")
+            if broker:
+                res = broker.close_position(signal.symbol)
+                if isinstance(res, dict) and res.get("status") == "success":
+                    closed_item = {"orphan_closed_on_broker": True}
+                    orphan_note = " (yerelde kayıt yoktu, broker'daki pozisyon kapatıldı)"
+        except Exception as e:
+            logger.warning(f"[EXIT] {signal.symbol} broker kapatma denemesi başarısız: {e}")
+
+    if not closed_item:
+        # Hâlâ PENDING_BROKER (çok dilimli giriş arka planda sürüyor): çıkışı KUYRUĞA al, giriş bitince kapatılır.
+        for p in list(live_trade_manager.positions.values()):
+            if _canon(p.symbol) == target and p.status == "PENDING_BROKER":
+                try:
+                    p.exit_requested = True
+                    logger.warning(f"[EXIT QUEUED] {p.symbol} giriş emri sürerken çıkış geldi; giriş tamamlanınca kapatılacak.")
+                    return {"status": "success", "mode": settings.trading_mode, "market": market, "closed": False,
+                            "queued": True, "message": f"{signal.symbol} çıkışı kuyruğa alındı (giriş emri sürüyor)."}
+                except Exception:
+                    pass
+
+    if closed_item:
+        _freqtrade_cooldowns[_canon(signal.symbol)] = time.time()
+        msg = f"TradingView Canlı Çıkış Tetiklendi: {signal.symbol} pozisyonu kapatıldı.{orphan_note}"
+    else:
+        msg = f"TradingView Satış/Kapatma Sinyali Alındı ({signal.symbol}) - kapatılacak açık pozisyon bulunamadı."
+
+    return {
+        "status": "success",
+        "mode": settings.trading_mode,
+        "market": market,
+        "closed": bool(closed_item),
+        "message": msg,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GİRİŞ: TP/SL TEK HATTI
+# ---------------------------------------------------------------------------
+def _resolve_tp_sl(signal: WebhookSignal, market: str, decision: Dict[str, Any],
+                   provided: bool) -> Tuple[float, float, float]:
+    """
+    Dönüş: (tp_pct, sl_pct, cost_pct). Net R:R doğrulanmış, pozisyon yöneticisine verilecek HEDEF yüzdeler.
+
+    - provided=True: TradingView'in kendi TP/SL'i. Dokunulmaz; yalnızca net R:R < 1.0 ise reddedilmek üzere
+      çağırana (tp,sl) aynen döner.
+    - provided=False: ATR tabanlı dinamik hesap + (maliyet kadar TP) + piyasa min. net R:R.
+    """
+    prof = get_profile(market)
+    cost = prof.round_trip_cost_pct
+    price = signal.price
+
+    if provided:
+        tp_pct = (signal.take_profit - price) / price * 100.0
+        sl_pct = (price - signal.stop_loss) / price * 100.0
+        return round(tp_pct, 4), round(sl_pct, 4), cost
+
+    from services.risk_engine.dynamic_sl_tp import calculate_atr_based_tp_sl
+    from services.ai_agent.system_prompt import RISK_PARAMS
+
+    is_crypto = market == "CRYPTO"
+    atr_pct = _ind(signal, "volatility", "atr_pct", default=prof.default_atr_pct)
+    vol_spike = _ind(signal, "volume_spike", "volume_ratio", default=1.0)
+    tags = signal.macro_tags or []
+    is_breakout = bool("BREAKOUT" in str(tags) or (signal.indicators or {}).get("squeeze_breakout", False))
+    regime = "BEAR" if "REGIME_BEAR_TREND" in tags else "SIDEWAYS"
+
+    tp_pct, sl_pct = calculate_atr_based_tp_sl(
+        entry_price=price, atr_pct=atr_pct, is_crypto=is_crypto,
+        risk_mode=settings.current_risk_mode, regime=regime, symbol=signal.symbol,
+        volume_spike=vol_spike, is_breakout=is_breakout,
+    )
+
+    # Strateji etiketi geçersiz kılmaları (eskiden bu blok, TP daha önce atandığı için HİÇ çalışmıyordu)
+    if "STRATEGY_MEAN_REVERSION" in tags:
+        tp_pct = RISK_PARAMS.get("mean_reversion_tp_pct", 1.5)
+        sl_pct = 1.0
+        logger.info(f"[FINE TUNING] {signal.symbol} Mean Reversion TP (%{tp_pct}) SL (%{sl_pct}).")
+    elif "STRATEGY_STATISTICAL_ARBITRAGE" in tags:
+        tp_pct, sl_pct = 2.0, 1.0
+        logger.info(f"[FINE TUNING] {signal.symbol} Arbitraj TP (%{tp_pct}) SL (%{sl_pct}).")
+
+    # Maliyet kadar TP'yi uzat (net hedef korunur) ve piyasanın min. NET R:R'ını sağla.
+    tp_gross = tp_pct + cost
+    required_tp = prof.min_rr * (sl_pct + cost) + cost
+    if tp_gross < required_tp:
+        logger.info(f"[R:R FIX] {signal.symbol} ({market}) TP %{tp_gross:.2f} -> %{required_tp:.2f} (min net R:R {prof.min_rr}).")
+        tp_gross = required_tp
+    return round(tp_gross, 4), round(sl_pct, 4), cost
+
+
+# ---------------------------------------------------------------------------
+# ANA FONKSİYON
+# ---------------------------------------------------------------------------
+_ENTRY_LOCK = threading.RLock()
+_usdtry_cache: Dict[str, float] = {"rate": 0.0, "ts": 0.0}
+
+
+def _usdt_try_rate() -> float:
+    """USDT/TRY paritesi (30 sn önbellek). Alınamazsa 0."""
+    if _usdtry_cache["rate"] > 0 and time.time() - _usdtry_cache["ts"] < 30:
+        return _usdtry_cache["rate"]
+    try:
+        b = get_broker("BINANCE")
+        c = getattr(b, "public_client", None) or getattr(b, "client", None)
+        if c is not None:
+            r = float(c.get_symbol_ticker(symbol="USDTTRY").get("price", 0) or 0)
+            if r > 0:
+                _usdtry_cache.update(rate=r, ts=time.time())
+                return r
+    except Exception as e:
+        logger.debug(f"[USDTTRY] oran alınamadı: {e}")
+    return 0.0
+
+
+def _convert_try_signal(signal: WebhookSignal) -> Optional[str]:
+    """
+    TRY kotalı kripto sinyalini (BTCTRY, fiyatlar TRY) USDT ölçeğine çevirir. Bütçe, ATR, tavan ve
+    R:R hesapları USD cinsindendir; çevrilmezse nominal ~40 kat şişer, qty ~40 kat küçülürdü.
+    Dönüş: hata kodu (reddet) veya None.
+    """
+    try:
+        s = normalize_symbol(signal.symbol)
+    except ValueError:
+        return None
+    if not (s.endswith("TRY") and classify_market(s) == "CRYPTO"):
+        return None
+    rate = _usdt_try_rate()
+    if rate <= 0:
+        return "TRY_QUOTE_RATE_UNAVAILABLE"
+    signal.price = signal.price / rate
+    # Mutlak (fiyat birimli) göstergeler de aynı kurla çevrilir; aksi halde ATR/fiyat oranı yüzlerce % olur.
+    _abs_re = re.compile(r"^(atr|ema\d*|sma\d*|vwap|bb_.*|high.*|low.*|support.*|resistance.*|pivot.*|supertrend.*|macd.*|kc_.*)$")
+    if signal.indicators:
+        signal.indicators = {k: (v / rate if _abs_re.match(str(k).lower()) else v) for k, v in signal.indicators.items()}
+    if signal.take_profit:
+        signal.take_profit = signal.take_profit / rate
+    if signal.stop_loss:
+        signal.stop_loss = signal.stop_loss / rate
+    signal.symbol = s[:-3] + "USDT"
+    logger.info(f"[TRY→USDT] {s} sinyali USDT ölçeğine çevrildi (kur {rate:.4f}) -> {signal.symbol} @ {signal.price:.8f}")
+    return None
+
 
 def process_order(signal: WebhookSignal, risk_override: float = None) -> Dict[str, Any]:
     """
-    Gelen TradingView sinyalini otonom analizör ajanına ve sert risk motoruna iletir.
+    Giriş sinyalleri tek kilit altında SIRAYLA işlenir (kota/duplicate/bütçe kontrol-sonra-işlem yarışı:
+    iki eşzamanlı BUY kotayı aşabiliyor, aynı sembolde çift Binance emri açabiliyordu).
+    Çıkışlar kilide takılmaz; yalnızca PENDING_BROKER bir pozisyonu kapatacaksa giriş bitene kadar kısa bekler.
+    """
+    act = str(signal.action).upper()
+    if act in ("SELL", "CLOSE", "HOLD"):
+        return _process_order_impl(signal, risk_override)
+    with _ENTRY_LOCK:
+        return _process_order_impl(signal, risk_override)
+
+
+def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> Dict[str, Any]:
+    """
+    Gelen sinyali otonom analizör ajanına ve sert risk motoruna iletir.
     Onaylanan emirler anında canlı pozisyon yöneticisine ve broker köprüsüne iletilir.
     """
-    # Action'ı büyük harfe çevir
     action_clean = str(signal.action).upper()
     signal.action = action_clean
+    if signal.macro_tags is None:
+        signal.macro_tags = []
+    if signal.indicators is None:
+        signal.indicators = {}
 
-    # ================================================================
-    # ✈️ PRE-FLIGHT MICRO-SYNC (Uçuş Öncesi Hayalet Taraması)
-    # 15 saniyelik genel senkronizasyon döngüsünü beklemek yerine, sinyal gelir gelmez
-    # sadece bu sembol için broker'a "Elimde var mı?" diye sorarak hafıza çakışmasını engeller.
-    # ================================================================
-    symbol_upper = signal.symbol.upper()
-    is_crypto = "USDT" in symbol_upper or "/" in symbol_upper or symbol_upper.endswith("USD") or "BTC" in symbol_upper
-    
-    if settings.trading_mode.upper() == "LIVE":
-        try:
-            target_broker = "BINANCE" if is_crypto else "ALPACA"
-            broker_client = get_broker(target_broker, paper=False)
-            if broker_client:
-                broker_positions = broker_client.get_open_positions()
-                if broker_positions is not None:
-                    broker_has_it = any(p.get("symbol", "").upper() == symbol_upper for p in broker_positions)
-                    local_has_it = any(p.symbol.upper() == symbol_upper and p.status in ["OPEN", "PENDING_BROKER"] for p in live_trade_manager.positions.values())
-                    
-                    if action_clean in ["BUY", "LONG"] and broker_has_it and not local_has_it:
-                        logger.warning(f"🚨 [MICRO-SYNC] {symbol_upper} işlemi reddedildi! (Broker'da var ama yerelde yok. Çift alım önlendi.)")
-                        return _strict_rejection(signal, "MICRO_SYNC_PREVENTED_DUPLICATE")
-                    
-                    if action_clean in ["SELL", "SHORT", "CLOSE"] and local_has_it and not broker_has_it:
-                        logger.warning(f"🚨 [MICRO-SYNC] {symbol_upper} yerelde açık ama Broker'da (Borsa) kapanmış! Yerel hayalet siliniyor...")
-                        # Hayaleti anında sil ki sistemi tıkamasın
-                        for pid, p in list(live_trade_manager.positions.items()):
-                            if p.symbol.upper() == symbol_upper:
-                                live_trade_manager.close_position(pid, "CLOSED_OFFLINE_MICRO_SYNC")
-                                live_trade_manager.positions.pop(pid, None)
-                        return _strict_rejection(signal, "MICRO_SYNC_ALREADY_CLOSED_ON_BROKER")
-        except Exception as e:
-            logger.debug(f"[MICRO-SYNC SKIP] Uçuş öncesi kontrol atlandı: {e}")
+    if action_clean in ENTRY_ACTIONS:
+        _try_err = _convert_try_signal(signal)
+        if _try_err:
+            return _strict_rejection(signal, _try_err)
 
-    # ================================================================
-    # 🇹🇷 BIST KORUMASI: BIST = Sadece Simülasyon / Öneri Modu
-    # Kullanıcı Kararı: BIST varlıklarında ASLA gerçek işlem yapılmaz.
-    # Alpaca'ya gönderilmez. Shadow pozisyon olarak eğitim verisi sayılır.
-    # ================================================================
+    market = classify_market(signal.symbol)
     sym_upper = signal.symbol.upper()
-    is_bist = (sym_upper.endswith(".IS") or sym_upper.startswith("BIST:") or
-               sym_upper in ["THYAO", "EKGYO", "SASA", "EREGL", "KCHOL", "FROTO",
-                              "BIMAS", "ASELS", "GARAN", "YKBNK", "AKBNK", "TUPRS",
-                              "TCELL", "PGSUS", "TAVHL", "VESTL", "KOZAL", "MGROS"])
-    if is_bist and action_clean in ["BUY", "LONG", "SELL", "SHORT"]:
-        logger.info(f"🇹🇷 [BIST SIMÜLASYON] {signal.symbol} — BIST varlığı, sadece shadow simülasyon. Gerçek işlem yapılmıyor.")
+
+    if action_clean == "HOLD":
+        return {"status": "ignored", "reason": "HOLD sinyali: işlem yapılmadı.", "symbol": signal.symbol}
+
+    # ================================================================
+    # 🇹🇷 BIST KORUMASI: Yalnızca simülasyon / öneri. Gerçek emir ASLA gönderilmez.
+    # ================================================================
+    if market == "BIST" and action_clean in ENTRY_ACTIONS + EXIT_ACTIONS:
+        logger.info(f"🇹🇷 [BIST SİMÜLASYON] {signal.symbol} — sadece shadow simülasyon. Gerçek işlem yapılmıyor.")
         try:
-            if action_clean in ["BUY", "LONG"]:
+            if action_clean in ENTRY_ACTIONS:
                 live_trade_manager.open_shadow_position(
-                    symbol=signal.symbol, side="BUY",
-                    tp_pct=3.0, sl_pct=1.5,
-                    entry_price_override=signal.price or 0.0,
-                    reason="BIST_SIMÜLASYON"
-                )
+                    symbol=signal.symbol, side="BUY", tp_pct=3.0, sl_pct=1.5,
+                    entry_price_override=signal.price or 0.0, reason="BIST_SIMÜLASYON")
         except Exception:
             pass
         return {"status": "bist_simulation_only", "symbol": signal.symbol,
                 "message": f"BIST {signal.symbol} shadow simülasyona alındı. Gerçek işlem yapılmıyor."}
 
-    # --- FREQTRADE COOLDOWN GUARD (10 Dakika Bekleme Süresi) ---
+    # ================================================================
+    # ÇIKIŞLAR: hızlı yol (hiçbir giriş kapısı uygulanmaz)
+    # ================================================================
+    if action_clean in EXIT_ACTIONS:
+        return _process_exit(signal, market, action_clean)
 
-    if action_clean in ["SELL", "SHORT", "CLOSE"]:
-        _freqtrade_cooldowns[signal.symbol] = time.time()
-    
-    if action_clean in ["BUY", "LONG"]:
-        last_sell_time = _freqtrade_cooldowns.get(signal.symbol, 0)
-        elapsed = time.time() - last_sell_time
-        if elapsed < 600:  # 10 dakika (600 saniye)
-            remaining = 600 - elapsed
-            logger.warning(f"[FREQTRADE COOLDOWN GUARD] {signal.symbol} icin yeni satis yapildi. {remaining:.0f} saniye daha isleme girilemez (Intikam Tradeleri Engellendi).")
-            return _strict_rejection(signal, "FREQTRADE_COOLDOWN_GUARD")
-    # -------------------------------------------------------------
+    if action_clean not in ENTRY_ACTIONS:
+        return {"status": "ignored", "reason": f"Desteklenmeyen aksiyon: {action_clean}", "symbol": signal.symbol}
+
+    # ================================================================
+    # GİRİŞ KAPILARI (BUY)
+    # ================================================================
+    profile = get_profile(market)
+
+    # ✈️ Uçuş öncesi mikro-senkron (çift alım koruması)
+    if _micro_sync_blocks_buy(signal, market):
+        logger.warning(f"🚨 [MICRO-SYNC] {sym_upper} reddedildi! (Broker'da var ama yerelde yok. Çift alım önlendi.)")
+        return _strict_rejection(signal, "MICRO_SYNC_PREVENTED_DUPLICATE")
+
+    # Devre kesici: global duraklama + sembol karantinası (eskiden yalnızca JSON'daki sembol bloğu okunuyordu;
+    # global 15 dk / 2 saat duraklama webhook yolunda hiç uygulanmıyordu).
+    try:
+        from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
+        paused, pause_reason = consecutive_loss_breaker.is_trading_paused(_pos_symbol(signal.symbol))
+        if paused:
+            logger.warning(f"[LOSS BREAKER] {signal.symbol} giriş reddedildi: {pause_reason}")
+            return _strict_rejection(signal, f"LOSS_BREAKER: {pause_reason}")
+    except Exception as e:
+        logger.debug(f"[LOSS BREAKER SKIP] {e}")
+
+    # --- FREQTRADE COOLDOWN GUARD (10 Dakika Bekleme Süresi) ---
+    last_sell_time = _freqtrade_cooldowns.get(_canon(signal.symbol), 0)
+    elapsed = time.time() - last_sell_time
+    if elapsed < FREQTRADE_COOLDOWN_SEC:
+        remaining = FREQTRADE_COOLDOWN_SEC - elapsed
+        logger.warning(f"[FREQTRADE COOLDOWN GUARD] {signal.symbol} için yeni satış yapıldı. {remaining:.0f} sn daha girilemez (İntikam işlemleri engellendi).")
+        return _strict_rejection(signal, "FREQTRADE_COOLDOWN_GUARD")
 
     # Fast orchestration preflight: deterministic and local, no LLM/network call.
     from services.engine.decision_orchestrator import evaluate_fast_gate
@@ -177,672 +528,476 @@ def process_order(signal: WebhookSignal, risk_override: float = None) -> Dict[st
     if orchestration["hard_block"]:
         logger.warning(f"[ORCHESTRATOR BLOCK] {signal.symbol}: {orchestration['reason']}")
         return _strict_rejection(signal, orchestration["reason"])
-    # Fail-closed: eksik kritik indikatör (volume_ratio/atr_pct) teyit gerektirir.
-    # ANALİZ FELCİ ÇÖZÜMÜ: Eksik veri varsa botu kilitleme (hard block yapma), sadece Yüce Divan'a "Eksik Veri" uyarısı ilet.
-    if orchestration.get("decision_gate") == "WAIT" and action_clean in ["BUY", "LONG", "SELL", "SHORT"]:
-        logger.info(f"[ORCHESTRATOR WAIT - SOFTENED] {signal.symbol}: Eksik veri var ({orchestration.get('missing_fields')}). İslem Yuce Divan inisiyatifine birakildi.")
-        if signal.macro_tags is None:
-            signal.macro_tags = []
+    if orchestration.get("decision_gate") == "WAIT":
+        logger.info(f"[ORCHESTRATOR WAIT - SOFTENED] {signal.symbol}: Eksik veri ({orchestration.get('missing_fields')}). Yüce Divan inisiyatifine bırakıldı.")
         signal.macro_tags.append("INCOMPLETE_DATA_WARNING")
 
-    # === [ASTRA 6] YÜCE DİVAN KONTROLÜ (AUTONOMOUS COUNCIL) ===
-    # Fast orchestration'ı geçtiyse bile 3 ajanlı konseyin onayından geçmek zorundadır.
-    
-    # KUSURSUZ İNFAZ: Asya Piyasası Hacimsizlik (Liquidity Trap) Koruması
-    # Kullanıcı Raporu: Asya piyasasında bot sürekli zarar ediyor. Bu yüzden Asya seansında (TSİ 02:00 - 09:00 arası) 
-    # işlem şartlarını ekstrem derecede zorlaştırıyoruz. Hacim patlaması yoksa asla girme.
-    from datetime import datetime, timezone, timedelta
-    trt_hour = (datetime.now(timezone.utc) + timedelta(hours=3)).hour
-    if 2 <= trt_hour < 9 and action_clean in ["BUY", "LONG"]:
-        if not signal.indicators or float(signal.indicators.get("volume_ratio", 0)) < 2.0:
-            logger.warning(f"[ASIAN SESSION TRAP] {signal.symbol} Asya seansında (Düşük Hacim). Volume Ratio 2.0 altında ({signal.indicators.get('volume_ratio', 'N/A')}). İŞLEM REDDEDİLDİ.")
+    # 🌙 KURAL 2: NOCTURNAL FLASH CRASH GUARD & ASYA GECE KİLİDİ (TSİ 02:00 - 05:00) — SADECE KRİPTO
+    # Otopsi: büyük zararların hepsi TSİ 02:30-04:30 Asya şelalesinde oluştu.
+    now_trt = datetime.now(timezone.utc) + timedelta(hours=3)
+    trt_hour = now_trt.hour
+    is_crypto_market = market == "CRYPTO"
+    clean_sym = sym_upper
+
+    if is_crypto_market and 2 <= trt_hour < 5:
+        if clean_sym not in NIGHT_LOCK_MAJORS:
+            logger.warning(f"🌙 [NIGHT LOCK] {signal.symbol} gece seansında (TSİ {now_trt.strftime('%H:%M')}). Altcoin YENİ ALIM KİLİTLİ.")
+            return _strict_rejection(signal, "NOCTURNAL_FLASH_CRASH_GUARD: 02:00-05:00 TRT Altcoin Gece Kilidi Aktif")
+        if _ind(signal, "volume_ratio", default=0.0) < 1.2:
+            logger.warning(f"🌙 [NIGHT LOCK] {signal.symbol} gece seansında yetersiz hacim. Majör koin reddedildi.")
+            return _strict_rejection(signal, "NOCTURNAL_LOW_VOLUME_TRAP")
+
+    # 05:00 - 09:00 TRT: Sabah seansı sığ likidite kalkanı (kripto)
+    if is_crypto_market and 5 <= trt_hour < 9:
+        v_rat = _ind(signal, "volume_ratio", default=1.0)
+        if v_rat < 0.8:
+            logger.warning(f"[ASIAN SESSION TRAP] {signal.symbol} sabah seansında aşırı sığ hacim ({v_rat:.2f} < 0.8).")
             return _strict_rejection(signal, "ASIAN_SESSION_LOW_LIQUIDITY_TRAP")
-        else:
-            logger.warning(f"[ASIAN SESSION ALERT] {signal.symbol} Asya seansında ancak muazzam hacim ({signal.indicators.get('volume_ratio')}) tespit edildi. Yüce Divan'a iletiliyor.")
-            if signal.macro_tags is None: signal.macro_tags = []
-            signal.macro_tags.append("ASIAN_SESSION_EXTREME_VOLUME")
-            
-    if action_clean in ["BUY", "LONG"]:
-        # Konsey modülünü local import ile çekiyoruz (Döngüsel importu önlemek için)
-        from services.agent_consensus.council import council_engine
-        
-        council_verdict = council_engine.convene(signal)
-        council_mode = council_verdict.get("mode", "DIRECTIONAL")
-        
-        if council_mode == "FLASH":
-            logger.warning(f"🚨 [TRUMP2CASH FLASH OVERRIDE] {signal.symbol} - SOSYAL MEDYA/KİLİT FİGÜR TETİKLEMESİ! PİYASA KURALLARI EZİLİYOR. 🚨")
-            logger.info(f"YÜCE DİVAN VETOLARI DEVRE DIŞI. FLASH EMİR BORSAYA İLETİLİYOR.")
-        elif council_mode == "GRID":
-            logger.info(f"🕸️ [HUMMINGBOT GRID MODE] {signal.symbol} YATAY PİYASADA. Makas/Grid aralığı oluşturulacak.")
-            grid_res = _execute_grid_strategy(signal, council_verdict)
-            if grid_res.get("status") == "rejected":
-                return grid_res
-            # Grid onaylandıysa, hedefleri grid bazlı ayarlayıp standart yöne doğru ilerletiyoruz (engel kaldırma)
-            signal.take_profit = signal.price * (1.0 + grid_res.get("grid_spacing_pct", 0.5) * 1.5 / 100.0) if signal.price else signal.take_profit
-            signal.stop_loss = signal.price * (1.0 - grid_res.get("grid_spacing_pct", 0.5) * 0.5 / 100.0) if signal.price else signal.stop_loss
-        else:
-            if not council_verdict["approved"]:
-                logger.warning(f"[YÜCE DİVAN VETOSU] {signal.symbol} REDDEDİLDİ. Neden: {council_verdict['reason']}")
-                return _strict_rejection(signal, council_verdict['reason'])
-            else:
-                logger.info(f"[YÜCE DİVAN ONAYI] {signal.symbol} İÇİN KONSENSÜS SAĞLANDI ({council_verdict.get('score', 0):.1f} Puan). YÖNLÜ (DIRECTIONAL) İŞLEME DEVAM EDİLİYOR.")
-    # ========================================================
 
+    # [DARWIN FIX-1] PANIC_CRASH MUTLAK ENGEL (HARD VETO) — tüm piyasalar
+    try:
+        from services.engine.darwin_evolution_engine import darwin_evolution_engine
+        current_regime = getattr(darwin_evolution_engine, "_last_known_regime", None)
+        if current_regime in ["PANIC_CRASH", "CRASH", "CAPITULATION"]:
+            logger.warning(f"[PANIC_CRASH HARD VETO] {signal.symbol} -- Piyasa ÇÖKÜŞ rejiminde ({current_regime})! Alım kilitlendi.")
+            return _strict_rejection(signal, f"PANIC_CRASH_HARD_VETO: Piyasa {current_regime} rejiminde")
+    except Exception:
+        pass  # Evolution engine import hatası -- devam et, konsey yakalar
 
-    # 0. VERİ DOĞRULAMA — Null / Geçersiz Fiyat & Miktar Kontrolü
+    # [DARWIN DİSİPLİNİ] PORTFÖY KOTASI — GERÇEK pozisyonlar üzerinden, piyasa BAŞINA ayrı.
+    # (Eski kod `shadow_positions` sayıyordu ve yerel import gölgelemesi yüzünden hata yutulup kota hiç çalışmıyordu.)
+    try:
+        real_all = _real_positions()
+        if len(real_all) >= settings.quota_total:
+            return _strict_rejection(signal, f"PORTFOLIO_QUOTA_FULL: Toplam {len(real_all)}/{settings.quota_total} pozisyon doldu")
+        market_quota = settings.max_positions_for(market)
+        same_market_count = sum(1 for p in real_all if str(getattr(p, "market", "")).upper() == market)
+        if same_market_count >= market_quota:
+            logger.warning(f"[PORTFÖY KOTASI] {signal.symbol} ({market}) -- {same_market_count}/{market_quota} dolu. Yeni alım reddedildi.")
+            return _strict_rejection(signal, f"CORRELATION_LIMIT: {market} piyasasında max {market_quota} pozisyon doldu")
+        if any(_canon(p.symbol) == _canon(signal.symbol) for p in real_all):
+            return _strict_rejection(signal, "DUPLICATE_POSITION: Bu sembolde zaten açık pozisyon var")
+    except Exception as quota_err:
+        logger.error(f"[PORTFÖY KOTASI HATA] {quota_err}")
+        return _strict_rejection(signal, "QUOTA_CHECK_FAILED_FAIL_CLOSED")   # kota doğrulanamıyorsa GİRME
+
+    # === [ASTRA 6] YÜCE DİVAN KONTROLÜ ===
+    council_verdict = council_engine.convene(signal)
+    council_mode = council_verdict.get("mode", "DIRECTIONAL")
+
+    if council_mode == "FLASH":
+        # Kilit figür tetiklemesi: KONSEY puan barajı atlanır, ancak aşağıdaki piyasa saati,
+        # risk motoru, bütçe, spread ve R:R kapıları YİNE uygulanır.
+        logger.warning(f"🚨 [FLASH OVERRIDE] {signal.symbol} - sosyal tetikleyici; konsey puanı atlandı (diğer kapılar aktif).")
+        if not council_verdict.get("approved", False):
+            return _strict_rejection(signal, council_verdict["reason"])
+    elif council_mode == "GRID":
+        grid_res = _execute_grid_strategy(signal, council_verdict, market)
+        if grid_res.get("status") == "rejected":
+            return grid_res
+        signal.macro_tags.append("REGIME_RANGE_GRID")
+    else:
+        if not council_verdict["approved"]:
+            logger.warning(f"[YÜCE DİVAN VETOSU] {signal.symbol} REDDEDİLDİ. Neden: {council_verdict['reason']}")
+            return _strict_rejection(signal, council_verdict["reason"])
+        logger.info(f"[YÜCE DİVAN ONAYI] {signal.symbol} KONSENSÜS ({council_verdict.get('score', 0):.1f} Puan). YÖNLÜ işleme devam.")
+
+    # 0. VERİ DOĞRULAMA
     if signal.price is None or signal.price <= 0:
-        logger.error(f"[ORDER REJECTED] {signal.symbol} — Geçersiz fiyat: {signal.price}. Emir reddedildi.")
         return {"status": "rejected", "reason": "NULL_OR_INVALID_PRICE", "symbol": signal.symbol, "price": signal.price}
     if signal.quantity is None or signal.quantity <= 0:
-        logger.error(f"[ORDER REJECTED] {signal.symbol} — Geçersiz miktar: {signal.quantity}. Emir reddedildi.")
         return {"status": "rejected", "reason": "NULL_OR_INVALID_QUANTITY", "symbol": signal.symbol, "quantity": signal.quantity}
 
-    # K2 DÜZELTİLDİ: Anomali tespiti — fiyatın 24h yüksekliğinin %15 üzerinde olup olmadığını kontrol et
-    live_high = signal.indicators.get("high_24h", signal.price) if signal.indicators else signal.price
-    if live_high > 0 and signal.price > live_high * 1.15:
-        logger.warning(f"[ANOMALY DETECTED] {signal.symbol} — Fiyat (${signal.price}) 24h yüksek (${live_high}) üzerinde %15+ sapma. MACRO SHOCK filtresi devreye alındı.")
+    live_high = _ind(signal, "high_24h", default=signal.price)
+    if live_high and live_high > 0 and signal.price > live_high * 1.15:
+        logger.warning(f"[ANOMALY DETECTED] {signal.symbol} — Fiyat (${signal.price}) 24h yüksek (${live_high}) üzerinde %15+ sapma.")
 
-    # SOLANA MARKET MAKER - GUARDIAN DROP MODE (ESNETİLDİ)
-    # Eğer fiyat gün içinde %15'ten fazla çöktüyse (Gerçek Kara Kuğu), "Diplerden alım" yapsak bile risk çok yüksektir.
-    if signal.indicators and action_clean in ["BUY", "LONG"]:
-        daily_change = float(signal.indicators.get("change_pct") or 0.0)
-        if daily_change <= -15.0:
-            logger.warning(f"[GUARDIAN DROP MODE] {signal.symbol} gunluk dususu %{daily_change:.1f}. Serbest dususte olan bir bicak (Falling Knife) alinamaz!")
-            return _strict_rejection(signal, "GUARDIAN_DROP_KNIFE")
+    # GUARDIAN DROP: gün içinde %15+ serbest düşüşte bıçak tutulmaz
+    if _ind(signal, "change_pct", default=0.0) <= -15.0:
+        logger.warning(f"[GUARDIAN DROP MODE] {signal.symbol} günlük düşüşü %{_ind(signal, 'change_pct'):.1f}. Falling knife alınmaz!")
+        return _strict_rejection(signal, "GUARDIAN_DROP_KNIFE")
 
-    # 0.5 PİYASA SAATİ KORUMASI (Market Hours Check)
-    # KULLANICI TALEBİ: Piyasa kapalıyken (Örn. NASDAQ Pre-Market) işlemler reddedilmeli
-    from services.risk_engine.market_hours import market_hours_validator
-    is_open, msg, _ = market_hours_validator.is_market_open(signal.symbol)
+    # 0.5 PİYASA SAATİ KORUMASI (yalnızca girişler için politika kapıları)
+    is_open, msg, mkt_details = market_hours_validator.is_market_open(signal.symbol)
     if not is_open:
-        logger.warning(f"[MARKET CLOSED] {signal.symbol} piyasası şu anda kapalı veya seans dışı. Sinyal reddedildi. Mesaj: {msg}")
+        logger.warning(f"[MARKET CLOSED] {signal.symbol} seans dışı / giriş yasağı: {msg}")
         return {"status": "rejected", "reason": "MARKET_CLOSED", "symbol": signal.symbol, "message": msg}
+    session = mkt_details.get("session", "REGULAR")
+    in_extended_hours = session in ("PRE_MARKET", "POST_MARKET")
 
-    # NASDAQ İlk 20 dk Gap Riski -> Doğrudan YZ'ye Gizli Talimatla Gönder
     if market_hours_validator.is_nasdaq_opening_gap_phase(signal.symbol):
-        logger.warning(f"[GAP RISK] {signal.symbol} piyasa açılışının ilk 20 dakikasında (Yüksek Volatilite). Sinyal YZ'ye özel talimatla gönderiliyor.")
-        if signal.macro_tags is None:
-            signal.macro_tags = []
         if "NASDAQ_OPENING_GAP_RISK" not in signal.macro_tags:
             signal.macro_tags.append("NASDAQ_OPENING_GAP_RISK")
 
-    # Koruma: hard_rules.py > Kural 2.5 — ExperienceMemoryEngine (Zaten aşağıda çalışacak)
-    
-    # 0.7 STRICT INDICATOR LAYERS (KULLANICI TALEBİ: EMA200, RSI, MACD, ADX)
-    if signal.indicators:
-        ind = signal.indicators
-        # Trend Katmanı: EMA200 ve Rejim Belirleme (Kazan-Kazan)
-        ema200 = ind.get("ema200")
-        if ema200 is not None and signal.price > 0:
-            if signal.price > ema200:
-                signal.macro_tags.append("REGIME_BULL_TREND")
-            else:
-                signal.macro_tags.append("REGIME_BEAR_TREND")
-                
-            if action_clean in ["BUY", "LONG"] and signal.price < ema200:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} BUY: Price ({signal.price}) < EMA200 ({ema200}). Fiyat trendin altında ama fırsat tespiti için engellenmiyor.")
-                signal.macro_tags.append("EMA200_DOWNTREND_WARNING")
-            elif action_clean in ["SELL", "SHORT"] and signal.price > ema200:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} SELL: Price ({signal.price}) > EMA200 ({ema200}). Fiyat trendin üstünde ama engellenmiyor.")
-                signal.macro_tags.append("EMA200_UPTREND_WARNING")
+    # 0.7 YUMUŞAK İNDİKATÖR KATMANLARI (etiketleme; engellemez)
+    ind = signal.indicators
+    ema200 = ind.get("ema200")
+    if ema200 is not None and signal.price > 0:
+        if signal.price > ema200:
+            signal.macro_tags.append("REGIME_BULL_TREND")
+        else:
+            signal.macro_tags.append("REGIME_BEAR_TREND")
+            signal.macro_tags.append("EMA200_DOWNTREND_WARNING")
+    rsi = ind.get("rsi")
+    if rsi is not None and rsi > 70:
+        signal.macro_tags.append("RSI_OVERBOUGHT_WARNING")
+    adx = ind.get("adx")
+    if adx is not None:
+        if adx < 20:
+            signal.macro_tags.append("REGIME_CHOPPY_RANGING")
+        elif adx > 40:
+            signal.macro_tags.append("REGIME_HIGH_VOLATILITY")
+    macd, macd_signal = ind.get("macd"), ind.get("macd_signal")
+    if macd is not None and macd_signal is not None and (macd - macd_signal) < 0:
+        signal.macro_tags.append("MACD_BEARISH_WARNING")
 
-        # Aşırı Bölge Katmanı: RSI
-        rsi = ind.get("rsi")
-        if rsi is not None:
-            if action_clean in ["BUY", "LONG"] and rsi > 70:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} BUY: RSI ({rsi}) > 70 (Overbought). Cüretkar moda geçildi, işlem engellenmiyor.")
-                signal.macro_tags.append("RSI_OVERBOUGHT_WARNING")
-            elif action_clean in ["SELL", "SHORT"] and rsi < 30:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} SELL: RSI ({rsi}) < 30 (Oversold). Cüretkar moda geçildi, işlem engellenmiyor.")
-                signal.macro_tags.append("RSI_OVERSOLD_WARNING")
-                
-        # Trend Gücü Katmanı: ADX (Yatay Piyasa Tespiti)
-        adx = ind.get("adx")
-        if adx is not None:
-            if adx < 20:
-                signal.macro_tags.append("REGIME_CHOPPY_RANGING") # gpt-6-astra'ya yatay piyasa olduğunu söyle
-                logger.warning(f"[SOFT FILTER] {signal.symbol} {action_clean}: ADX ({adx}) < 20 (Ranging Market). İşlem engellenmiyor.")
-            elif adx > 40:
-                signal.macro_tags.append("REGIME_HIGH_VOLATILITY")
-
-        # Tetikleyici Katmanı: MACD (MACD hist sıfır kesişimi / Pozitif-Negatif bölge)
-        macd = ind.get("macd")
-        macd_signal = ind.get("macd_signal")
-        if macd is not None and macd_signal is not None:
-            hist = macd - macd_signal
-            if action_clean in ["BUY", "LONG"] and hist < 0:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} BUY: MACD Hist ({hist}) < 0. İşlem engellenmiyor.")
-                signal.macro_tags.append("MACD_BEARISH_WARNING")
-            elif action_clean in ["SELL", "SHORT"] and hist > 0:
-                logger.warning(f"[SOFT FILTER] {signal.symbol} SELL: MACD Hist ({hist}) > 0. İşlem engellenmiyor.")
-                signal.macro_tags.append("MACD_BULLISH_WARNING")
-
-
-    # 1. Ajan Analizi ve Dereceli Risk Değerlendirmesi
+    # 1. Ajan analizi ve dereceli risk değerlendirmesi
     decision = analyzer_agent.analyze_and_evaluate(signal)
     decision["orchestration"] = orchestration
     risk_assessment = decision["risk_assessment"]
-    passed = risk_assessment["passed_hard_rules"]
-    final_qty = risk_assessment["adjusted_quantity"]
 
-    # 2. Sert Kural Blokajı Kontrolü
-    if not passed:
-        logger.warning(
-            f"[ORDER BLOCKED] {signal.symbol} ({signal.action}) BLOCKED BY RISK ENGINE! "
-            f"Reasons: {risk_assessment['rejection_reasons']}"
-        )
-        return {
-            "status": "rejected",
-            "reason": "BLOCKED_BY_HARD_RISK_RULES",
-            "decision": decision
-        }
+    # 2. Sert kural blokajı
+    if not risk_assessment["passed_hard_rules"]:
+        logger.warning(f"[ORDER BLOCKED] {signal.symbol} ({signal.action}) RİSK MOTORUNDA ENGELLENDİ! Reasons: {risk_assessment['rejection_reasons']}")
+        return {"status": "rejected", "reason": "BLOCKED_BY_HARD_RISK_RULES", "decision": decision}
 
-    # 3. Canlı Pozisyon Yöneticisi Entegrasyonu (TradingView Sermayesi / Kontratı ile)
+    # Risk motorunun pozisyon çarpanı (RULE_POSITION_DOWNSCALE_* / ödül artışı). Eskiden hesaplanıyor ama
+    # hiçbir yerde uygulanmıyordu: yüksek riskli sinyal de tam boyutla açılıyordu.
+    base_qty = float(signal.quantity) if signal.quantity else 1.0
+    risk_scale = float(risk_assessment["adjusted_quantity"]) / base_qty if base_qty > 0 else 1.0
+    risk_scale = max(0.1, min(risk_scale, 1.25))
+
     confidence_score = 0.5
     if "skills_audit" in decision and "overall_skill_score" in decision["skills_audit"]:
         confidence_score = float(decision["skills_audit"]["overall_skill_score"]) / 100.0
 
-    if signal.account_equity and signal.account_equity > 0:
-        capital_used = signal.account_equity
+    # 3. SPREAD KONTROLÜ (piyasaya göre AYRI limit; makas alınamazsa hisse için bekle, kripto için atla)
+    try:
+        from services.broker.alpaca_client import alpaca_client
+        spread_pct = alpaca_client.get_bid_ask_spread(signal.symbol)
+        limit_pct = spread_limit_for(signal.symbol)
+        if in_extended_hours:
+            limit_pct = limit_pct * 1.5   # genişletilmiş saatte makaslar doğal olarak geniştir ama sınırsız değildir
+        if spread_pct is not None and spread_pct > limit_pct:
+            logger.warning(f"[SPREAD BLOCK] {signal.symbol} ({market}) spread=%{spread_pct:.4f} limit=%{limit_pct:.2f} — reddedildi.")
+            return {"status": "rejected", "reason": "SPREAD_TOO_WIDE", "symbol": signal.symbol}
+    except Exception as exc:
+        logger.debug(f"[SPREAD SKIP] {signal.symbol}: {exc}")
+
+    # 4. FOMO KALKANI (canlı fiyat ile sinyal fiyatı arası kayma)
+    try:
+        live_price = 0.0
+        if market == "CRYPTO":
+            try:
+                bb = get_broker("BINANCE")
+                if bb:
+                    rp = bb.get_realtime_prices([sym_upper])
+                    for k, v in (rp or {}).items():
+                        if _base_asset(k) == _base_asset(sym_upper):
+                            cand = float(v.get("price", 0.0)) if isinstance(v, dict) else float(v)
+                            if str(k).upper().endswith("TRY"):
+                                # TR çifti TRY fiyatı verir; sinyal USDT ölçeğinde -> kurla çevir (eskiden %50 eşiği
+                                # nedeniyle FOMO kalkanı Binance TR'de fiilen kapalıydı).
+                                _r = _usdt_try_rate()
+                                cand = cand / _r if _r > 0 else 0.0
+                            if cand > 0:
+                                live_price = cand
+                                if not str(k).upper().endswith("TRY"):
+                                    break
+            except Exception as bexc:
+                logger.debug(f"[BINANCE LIVE PRICE ERROR] {bexc}")
+        if not live_price or live_price <= 0:
+            live_price = live_trade_manager.market_prices.get(signal.symbol, {}).get("price")
+
+        if live_price and live_price > 0 and signal.price > 0:
+            slippage_pct = ((live_price - signal.price) / signal.price) * 100.0
+            # |sapma| > %50 => para birimi uyuşmazlığı (ör. TRY çifti vs USDT sinyal). Koruma atlanır; sahte red üretme.
+            if abs(slippage_pct) > 50.0:
+                logger.info(f"[FOMO GUARD SKIP] {signal.symbol}: fiyat ölçeği uyuşmuyor (sinyal {signal.price}, canlı {live_price}).")
+            else:
+                atr_for_fomo = _ind(signal, "atr_pct", "volatility", default=1.8)
+                fomo_limit = max(0.8, atr_for_fomo * 0.3)
+                if slippage_pct < -max(3.0, fomo_limit * 2.0):
+                    # Canlı fiyat sinyalin belirgin ALTINDA: sinyal bayat veya haber çöküşü; bayat fiyattan boyutlandırma yapma.
+                    logger.warning(f"🚫 [GAP-DOWN GUARD] {signal.symbol} canlı fiyat sinyalin %{abs(slippage_pct):.2f} altında. Reddedildi!")
+                    return {"status": "rejected", "reason": "STALE_SIGNAL_GAP_DOWN", "symbol": signal.symbol}
+                if slippage_pct > fomo_limit:
+                    logger.warning(f"🚫 [FOMO GUARD] {signal.symbol} slippage %{slippage_pct:.2f} (Limit: %{fomo_limit:.2f}). Reddedildi!")
+                    _thought("🚫 FOMO KALKANI", signal.symbol,
+                             f"Sinyal fiyatı ${signal.price}, Canlı ${live_price} (+%{slippage_pct:.2f}). Uçan koine atlamıyoruz, iptal.", "ERROR")
+                    return {"status": "rejected", "reason": "FOMO_SLIPPAGE", "symbol": signal.symbol}
+    except Exception as e:
+        logger.debug(f"[FOMO GUARD SKIP] {signal.symbol}: {e}")
+
+    # 5. TP/SL — TEK HAT
+    provided = bool(signal.take_profit and signal.stop_loss
+                    and signal.take_profit > signal.price > signal.stop_loss > 0)
+    tp_pct, sl_pct, cost_pct = _resolve_tp_sl(signal, market, decision, provided)
+    rr_net = net_rr(tp_pct, sl_pct, cost_pct)
+    if provided:
+        logger.info(f"[TP/SL SYNC] {signal.symbol} — sinyaldeki hedefler: TP=%{tp_pct:.2f} SL=%{sl_pct:.2f} (net R:R {rr_net:.2f})")
+    if rr_net < HARD_FLOOR_NET_RR:
+        logger.warning(f"[R:R REJECT] {signal.symbol} ({market}) net R:R {rr_net:.2f} < {HARD_FLOOR_NET_RR} "
+                       f"(TP %{tp_pct:.2f} / SL %{sl_pct:.2f} / maliyet %{cost_pct:.2f}). Beklenen değer negatif.")
+        return _strict_rejection(signal, f"NEGATIVE_EDGE_NET_RR_{rr_net:.2f}")
+
+    atr_abs = _ind(signal, "atr", default=0.0)
+    if not atr_abs or atr_abs <= 0:
+        atr_pct_for_abs = _ind(signal, "atr_pct", "volatility", default=profile.default_atr_pct)
+        atr_abs = signal.price * (atr_pct_for_abs / 100.0)
+    signal.take_profit = round(signal.price * (1 + tp_pct / 100.0), 8)
+    signal.stop_loss = round(signal.price * (1 - sl_pct / 100.0), 8)
+
+    # 6. POZİSYON BOYUTLANDIRMA — piyasaya özel yalıtılmış bütçe
+    risk_pct = risk_override * 100.0 if risk_override is not None else 1.0
+    if market == "NASDAQ" and market_hours_validator.is_nasdaq_closing_soon(signal.symbol):
+        risk_pct *= 0.5
+        logger.info(f"[OVERNIGHT SHIELD] {signal.symbol} kapanışa yakın: risk %{risk_pct}'e düşürüldü.")
+    if in_extended_hours:
+        risk_pct *= 0.5   # genişletilmiş saat: ince tahta, broker tarafı stop/bracket yok -> yarı risk
+        logger.info(f"[EXT-HOURS SHIELD] {signal.symbol} {session}: risk yarıya indirildi (%{risk_pct}).")
+
+    max_global_exposure = _market_budget(market)
+    total_exposure = sum(p.nominal_value for p in _real_positions(market))
+    available_budget = max_global_exposure - total_exposure
+
+    if market == "CRYPTO":
+        trade_pct = max(settings.max_capital_per_trade_pct, 15.0)
+        max_per_trade = max(max_global_exposure * (trade_pct / 100.0), 50.0)
+        # ⚖️ VOLATİLİTE PARİTESİ: majörler $250, oynak altcoinler $100-$135
+        if is_major_crypto(signal.symbol):
+            crypto_cap = 250.0
+        else:
+            crypto_cap = 100.0 if _ind(signal, "atr_pct", "volatility", default=2.5) >= 3.5 else 135.0
+        max_per_trade = min(max_per_trade, crypto_cap)
+        logger.info(f"⚖️ [VOLATİLİTE PARİTESİ] {signal.symbol} kripto tavanı: ${max_per_trade:.2f}")
     else:
-        # gpt-6-astra/AI Güven skoruna göre dinamik Kelly kriteri bütçe hesabı
-        capital_used = live_trade_manager.get_dynamic_position_capital(signal.symbol, confidence_score)
-        
-    # KULLANICI TALEBİ: bloklamaları kaldır yumuşat
-    if capital_used > 1000.0:
-        logger.warning(f"[HARD CAP] {signal.symbol} için gelen sermaye talebi (${capital_used}) sınırları aşıyor. $1000'a sabitlendi.")
-        capital_used = 1000.0
-
-
-    if action_clean in ["BUY", "LONG", "SELL", "SHORT"]:
         try:
-            from services.broker.alpaca_client import alpaca_client
-            spread_pct = alpaca_client.get_bid_ask_spread(signal.symbol)
-            is_crypto_sym = signal.symbol.upper().endswith("USDT") or signal.symbol.upper().endswith("USD")
-            
-            # KULLANICI TALEBİ: "makas dinamik açılıp kapatılsın tam otonom öğrenilen bilgi dahilinde"
-            atr_for_spread = signal.indicators.get("volatility", signal.indicators.get("atr_pct", 1.8)) if signal.indicators else 1.8
-            spread_limit_base = 3.0 if is_crypto_sym else 1.5
-            # Dinamik makas: Eğer koin çok hareketliyse (örneğin %10 ATR), makas 3.0'a takılmasın, genişlesin.
-            dynamic_spread_limit = max(spread_limit_base, float(atr_for_spread) * 0.8) 
-            
-            if spread_pct is None:
-                # Quote alınamadı → Sadece uyarı ver, işlemi DURDURMA
-                logger.info(f"[SPREAD INFO] {signal.symbol} için spread alınamadı (piyasa kapalı/API). İşlem devam ediyor.")
-            elif spread_pct > dynamic_spread_limit:
-                logger.warning(f"[SPREAD BLOCK] {signal.symbol} spread=%{spread_pct:.4f} limit=%{dynamic_spread_limit:.2f} (ATR: {atr_for_spread:.2f}) — aşırı makas, reddedildi.")
-                return {"status": "rejected", "reason": "SPREAD_TOO_WIDE", "symbol": signal.symbol}
-            else:
-                logger.debug(f"[SPREAD OK] {signal.symbol} spread=%{spread_pct:.4f} (Limit: %{dynamic_spread_limit:.2f}) ✓")
-        except Exception as exc:
-            # Spread kontrolü exception → Sadece logla, devam et
-            logger.debug(f"[SPREAD SKIP] {signal.symbol}: {exc} — spread kontrolü atlandı, işlem devam ediyor.")
-
-        # === FOMO KALKANI & BİNANCE HİBRİT SLIPPAGE GUARD ===
-        try:
-            from services.market_feed.live_stream import live_trade_manager
-            
-            live_price = 0.0
-            if is_crypto_sym:
-                # KULLANICI EMRİ: Kriptolar için Tetiği Çekmeden Önce BİNANCE Anlık Fiyatını Kullan (Sıfır Slippage)
-                try:
-                    from services.broker.factory import get_broker
-                    binance_broker = get_broker("BINANCE", paper=False)
-                    if binance_broker:
-                        clean_sym = signal.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
-                        realtime_prices = binance_broker.get_realtime_prices([clean_sym])
-                        if clean_sym in realtime_prices:
-                            if isinstance(realtime_prices[clean_sym], dict):
-                                live_price = realtime_prices[clean_sym].get("price", 0.0)
-                            else:
-                                live_price = float(realtime_prices[clean_sym])
-                except Exception as bexc:
-                    logger.debug(f"[BINANCE LIVE PRICE ERROR] Slippage hesabı için fiyat çekilemedi: {bexc}")
-
-            # Kripto değilse veya Binance başarısız olduysa TradingView önbelleğine dön (Fallback)
-            if not live_price or live_price <= 0:
-                live_price = live_trade_manager.market_prices.get(signal.symbol, {}).get("price")
-                
-            if live_price and live_price > 0 and signal.price > 0:
-                slippage_pct = ((live_price - signal.price) / signal.price) * 100.0
-                if action_clean in ["BUY", "LONG"]:
-                    # Dinamik FOMO Limiti — scope güvenli: atr_for_spread yerine signal.indicators'dan oku
-                    _atr_for_fomo = float(signal.indicators.get("atr_pct", signal.indicators.get("volatility", 1.8)) if signal.indicators else 1.8)
-                    fomo_limit = max(0.8, _atr_for_fomo * 0.3)
-                    if slippage_pct > fomo_limit:
-                        logger.warning(f"🚫 [FOMO GUARD] {signal.symbol} için Slippage %{slippage_pct:.2f} (Limit: %{fomo_limit:.2f}). Sinyal: ${signal.price}, Canlı: ${live_price}. Fiyat çoktan fırlamış, reddedildi!")
-                        try:
-                            from services.engine.bot_thought_stream import bot_thought_stream
-                            bot_thought_stream.add("🚫 FOMO KALKANI", signal.symbol, f"Sinyal fiyatı ${signal.price}, Canlı ${live_price} (+%{slippage_pct:.2f}). Uçan koine atlamıyoruz, iptal.", "ERROR")
-                        except Exception:
-                            pass
-                        return {"status": "rejected", "reason": "FOMO_SLIPPAGE", "symbol": signal.symbol}
+            from services.risk_engine.kelly_criterion import kelly_engine
+            kelly_pct = kelly_engine.calculate_allocation_pct(_kelly_trades("NASDAQ"), ai_score=5.0)
+            max_per_trade = max_global_exposure * kelly_pct
         except Exception as e:
-            logger.debug(f"[FOMO GUARD SKIP] {signal.symbol}: {e}")
+            logger.debug(f"[KELLY SKIP] {e}")
+            max_per_trade = max_global_exposure / max(1, settings.quota_nasdaq * 3)
 
-    if action_clean in ["BUY", "LONG"]:
-        from services.ai_agent.system_prompt import RISK_PARAMS
-        
-        # TP/SL Senkronizasyonu: auto_runner veya LLM zaten dinamik hesapladıysa kullan
-        # Böylece Local DB ve Alpaca aynı seviyeleri takip eder (DESYNC önleme)
-        is_crypto = signal.symbol.endswith("USDT") or signal.symbol in ["BTC", "ETH", "SOL", "BNB"]
-        if signal.take_profit and signal.take_profit > signal.price > 0 and signal.stop_loss and 0 < signal.stop_loss < signal.price:
-            tp_pct = round(((signal.take_profit - signal.price) / signal.price) * 100.0, 2)
-            sl_pct = round(((signal.price - signal.stop_loss) / signal.price) * 100.0, 2)
-            logger.info(f"[TP/SL SYNC] {signal.symbol} — Sinyalden gelen dinamik hedefler kullanıldı: TP=%{tp_pct} (${signal.take_profit}) | SL=%{sl_pct} (${signal.stop_loss})")
-        else:
-            from services.risk_engine.dynamic_sl_tp import calculate_atr_based_tp_sl
-            atr_pct = signal.indicators.get("volatility", signal.indicators.get("atr_pct", 2.2 if is_crypto else 1.8)) if signal.indicators else (2.2 if is_crypto else 1.8)
-            vol_spike = signal.indicators.get("volume_spike", signal.indicators.get("volume_ratio", 1.0)) if signal.indicators else 1.0
-            is_breakout = bool("BREAKOUT" in str(signal.macro_tags) or (signal.indicators and signal.indicators.get("squeeze_breakout", False)))
-            tp_pct, sl_pct = calculate_atr_based_tp_sl(
-                entry_price=signal.price,
-                atr_pct=atr_pct,
-                is_crypto=is_crypto,
-                risk_mode=settings.current_risk_mode,
-                symbol=signal.symbol,
-                volume_spike=vol_spike,
-                is_breakout=is_breakout,
-            )
-            signal.take_profit = round(signal.price * (1 + tp_pct / 100.0), 4)
-            signal.stop_loss = round(signal.price * (1 - sl_pct / 100.0), 4)
-            logger.info(f"[DYNAMIC ATR SYNC] {signal.symbol} — Dinamik hesaplanan hedefler: TP=%{tp_pct} (${signal.take_profit}) | SL=%{sl_pct} (${signal.stop_loss}) | VolSpike={vol_spike}x Breakout={is_breakout}")
-        
-        # Strateji tag'ine göre override (HATA DÜZELTME: Artık sinyal'deki TP/SL değil, hesaplanan tp_pct/sl_pct kontrol ediliyor)
-        # HATA: signal.take_profit zaten set edildiği için o koşul hiç True olmuyordu.
-        # Düzeltme: _tp_from_signal flag'i ile signal'dan mı yoksa hesaplandı mı ayrım yap.
-        _tp_from_signal = (signal.take_profit and signal.take_profit > signal.price > 0 and signal.stop_loss and 0 < signal.stop_loss < signal.price)
-        if signal.macro_tags and not _tp_from_signal:  # Sadece sinyal TP'si gelmediyse override yap
-            if "STRATEGY_MEAN_REVERSION" in signal.macro_tags:
-                tp_pct = RISK_PARAMS.get("mean_reversion_tp_pct", 1.5)
-                sl_pct = 1.0
-                logger.info(f"[FINE TUNING] {signal.symbol} Mean Reversion TP (%{tp_pct}) SL (%{sl_pct}).")
-            elif "STRATEGY_STATISTICAL_ARBITRAGE" in signal.macro_tags:
-                tp_pct = 2.0
-                sl_pct = 1.0
-                logger.info(f"[FINE TUNING] {signal.symbol} Arbitraj TP (%{tp_pct}) SL (%{sl_pct}).")
-        
-        # Kripto için ML/Ajan skoru — sadece signal'da TP/SL yoksa devreye girer
-        if (not signal.take_profit) and (signal.symbol.endswith("USDT") or signal.symbol in ["BTC", "ETH", "SOL", "BNB"]):
-            skills_audit = decision.get("skills_audit", {})
-            ml_score = skills_audit.get("overall_skill_score", 50)
-            atr_pct = signal.indicators.get("volatility", signal.indicators.get("atr_pct", 2.0)) if signal.indicators else 2.0
-            volatility_modifier = max(0.5, min(atr_pct / 2.0, 2.5))
-            
-            if ml_score >= 80:
-                tp_pct = round(4.5 * volatility_modifier, 2)
-                sl_pct = 1.5
-                logger.info(f"[LLM/ML HIGH CONF] {signal.symbol} Skor:{ml_score}/100 → TP %{tp_pct} SL %{sl_pct}")
-            elif ml_score >= 60:
-                tp_pct = round(3.0 * volatility_modifier, 2)
-                sl_pct = round(1.8 * volatility_modifier, 2)
-                logger.info(f"[LLM/ML MED CONF] {signal.symbol} Skor:{ml_score}/100 → TP %{tp_pct} SL %{sl_pct}")
+    risk_amount = max_global_exposure * (risk_pct / 100.0)          # AYNI piyasanın bütçesine göre %risk
+    # Gerçek SL, pozisyon yöneticisinde varlık arketipinin yapısal SL'si ile genişleyebilir (ör. NEAR %5).
+    # Boyutlandırma bu NİHAİ mesafeye göre yapılmazsa gerçek risk hedeflenen %1'in üstüne çıkar.
+    effective_sl_pct = sl_pct
+    try:
+        from services.risk_engine.levels import finalize_levels
+        _ftp, effective_sl_pct, _lv = finalize_levels(signal.symbol, market, signal.price, atr_abs, tp_pct, sl_pct)
+        logger.info(f"[LEVELS] {signal.symbol}: nihai TP %{_ftp:.2f} / SL %{effective_sl_pct:.2f} (net R:R {_lv['net_rr']:.2f}, arketip {_lv['archetype']})")
+    except Exception as _ae:
+        logger.debug(f"[SIZING] nihai seviye hesaplanamadı: {_ae}")
+    per_unit_risk = signal.price * (effective_sl_pct / 100.0)
+    if per_unit_risk <= 0:
+        return _strict_rejection(signal, "INVALID_STOP_DISTANCE")
+
+    raw_qty = risk_amount / per_unit_risk
+    desired_capital = raw_qty * signal.price * max(risk_scale, 1.0)   # ödül artışı bütçe tavanından önce
+    desired_capital = min(desired_capital, max_per_trade)
+    desired_capital *= min(risk_scale, 1.0)                           # küçültme tavandan SONRA (tavan baskın olsa da etkili)
+    allowed_capital = min(desired_capital, available_budget)
+
+    if allowed_capital < 10.0:
+        logger.warning(f"[BUDGET REJECT] {signal.symbol} ({market}) bütçe kalmadı. (Açık: ${total_exposure:.2f} / Limit: ${max_global_exposure:.2f})")
+        return _strict_rejection(signal, "INSUFFICIENT_GLOBAL_BUDGET")
+
+    qty_override = allowed_capital / signal.price
+
+    # Genişletilmiş saatte kesirli hisse yok -> tam sayıya in; 1 adet bile tavanı aşıyorsa girme.
+    if market == "NASDAQ" and in_extended_hours:
+        whole = float(int(qty_override))
+        if whole < 1.0:
+            if signal.price <= min(max_per_trade, available_budget):
+                whole = 1.0
             else:
-                tp_pct = RISK_PARAMS.get("crypto_dynamic_tp_base", 4.0)
-                sl_pct = RISK_PARAMS.get("crypto_dynamic_sl_base", 2.0)
-                logger.info(f"[LLM/ML SCALP] {signal.symbol} Skor:{ml_score}/100 → SOTA Makas TP %{tp_pct} SL %{sl_pct}")
-        
-        # Broker Commission & Fees (Alpaca Round-Trip)
-        # Kripto: ~0.50% (alım/satım toplam). Hisse/NASDAQ: ~0.05% (Regülatör kesintileri)
-        is_crypto = signal.symbol.endswith("USDT") or signal.symbol in ["BTC", "ETH", "SOL", "BNB"]
-        commission_buffer_pct = 0.50 if is_crypto else 0.05
-        
-        # NET Kâr ve NET Zarar koruması için komisyonları SL ve TP'ye yansıtıyoruz
-        # Stop'u komisyon kadar erken koyuyoruz ki SL patladığında komisyonla beraber zarar limitimizi aşmasın!
-        # TP'yi komisyon kadar uzağa koyuyoruz ki hedefe vardığımızda komisyon düşünce net kâr cebimize kalsın!
-        tp_pct = tp_pct + commission_buffer_pct
-        sl_pct = max(1.0, sl_pct - commission_buffer_pct) # Güvenlik: SL sıfıra inmesin
+                return _strict_rejection(signal, "EXT_HOURS_CANNOT_AFFORD_WHOLE_SHARE")
+        qty_override = whole
+        allowed_capital = qty_override * signal.price
 
-        # Get actual ATR value if sent, else calculate from atr_pct
-        actual_atr = signal.indicators.get("atr") if signal.indicators else None
-        if actual_atr and actual_atr > 0:
-            calculated_atr = actual_atr
-        else:
-            atr_pct = signal.indicators.get("volatility", signal.indicators.get("atr_pct", 1.5)) if signal.indicators else 1.5
-            calculated_atr = signal.price * (atr_pct / 100.0)
+    logger.info(f"[RISK SIZING] {signal.symbol} ({market}) %{risk_pct:.2f} risk, ölçek x{risk_scale:.2f} -> qty {qty_override:.4f} (${allowed_capital:.2f})")
 
-        # Dynamic Stop Loss via ATR (Hisse: 1.5x, Kripto: 2.0x)
-        atr_multiplier = 2.0 if is_crypto else 1.5
-        if signal.price > 0 and calculated_atr > 0:
-            sl_from_atr = round(((calculated_atr * atr_multiplier) / signal.price) * 100.0, 2)
-            sl_pct = max(sl_from_atr, sl_pct) # Güvenlik: Asla mevcut min SL'den aşağı inme (ATR çok düşükse patlamasın)
-
-        # Risk Based Qty Sizing (%1 Kasa Riski veya Otonom Kelly Kriteri Override'ı)
-        risk_pct = risk_override * 100.0 if risk_override is not None else 1.0
-        
-        # GECE GAP RİSKİ: NASDAQ kapanışına 30 dk kaldıysa riski yarıya indir (Overnight Shield)
-        from services.risk_engine.market_hours import market_hours_validator
-        if market_hours_validator.is_nasdaq_closing_soon(signal.symbol):
-            risk_pct = risk_pct * 0.5
-            logger.info(f"[OVERNIGHT SHIELD] {signal.symbol} piyasa kapanışına yaklaşıldığı için (Overnight Gap Risk) risk katsayısı %{risk_pct}'ye düşürüldü.")
-
-        account_equity = live_trade_manager.total_account_equity
-        risk_amount = account_equity * (risk_pct / 100.0)
-        per_share_risk = signal.price * (sl_pct / 100.0)
-        
-        # PORTFÖY BÜTÇE YÖNETİMİ (Yalıtılmış Bütçe Mimarisi)
-        # KULLANICI EMRİ: Alpaca bütçesi ile Binance bütçesi ASLA karıştırılmayacak.
-        
-        if is_crypto:
-            crypto_realized = sum(float(t.get("net_pnl", 0.0) or 0.0) for t in getattr(live_trade_manager, "trade_history", []) if t.get("market") == "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
-            crypto_comm = sum(float(t.get("alpaca_commission", 0.0) or 0.0) for t in getattr(live_trade_manager, "trade_history", []) if t.get("market") == "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
-            
-            total_exposure = sum(
-                p.nominal_value for p in getattr(live_trade_manager, "positions", {}).values()
-                if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market == "CRYPTO"
-            )
-            base_budget = float(settings.crypto_paper_budget)
-            max_global_exposure = base_budget + crypto_realized - crypto_comm  # Binance Testnet Dinamik Bütçe
-            # Güvenlik: max_global_exposure asla base_budget'in altına düşmesin (realized loss çok büyük olsa bile)
-            max_global_exposure = max(max_global_exposure, base_budget)
-            
-            # TIER-1 YÜKSELTMESİ: KELLY CRITERION DİNAMİK BÜTÇELEME (SADECE HİSSELER/ALPACA İÇİN - Kullanıcı talebi üzerine Kriptoda kapatıldı)
-            try:
-                # KULLANICI EMRİ: Kesinlikle Binance (Kripto) için 4 coin, 1600$ limitine uyulacak.
-                # Bu yüzden Kelly formülünü iptal edip, config'den gelen net yüzdeliği kullanıyoruz (Örn: %25).
-                trade_pct = max(settings.max_capital_per_trade_pct, 15.0)  # Kripto için minimum %15 (aksi halde RISK modunda %5 ile 80$ olur ve reddedilir)
-                max_per_trade = max_global_exposure * (trade_pct / 100.0)
-                max_per_trade = max(max_per_trade, 50.0)  # Mutlak alt tavan: $50 (komik miktarlar engellenir)
-            except Exception as e:
-                max_per_trade = max_global_exposure * (25.0 / 100.0) # Fallback (Kesin %25)
-                
-        else:
-            total_exposure = sum(
-                p.nominal_value for p in getattr(live_trade_manager, "positions", {}).values()
-                if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market != "CRYPTO"
-            )
-            max_global_exposure = 8000.0  # Alpaca (Hisse) Kesin Bütçe Sınırı (8 Bin Dolar)
-            
-            try:
-                from services.risk_engine.kelly_criterion import kelly_engine
-                recent_trades = getattr(live_trade_manager, "trade_history", [])[-20:]
-                kelly_pct = kelly_engine.calculate_allocation_pct(recent_trades, ai_score=signal.ai_score if hasattr(signal, "ai_score") else 5.0)
-                max_per_trade = max_global_exposure * kelly_pct
-            except Exception as e:
-                max_per_trade = 8000.0 / 12.0  # Fallback
-
-        available_budget = max_global_exposure - total_exposure
-        
-        qty_override = None
-        allowed_capital = capital_used
-        if per_share_risk > 0:
-            raw_qty = risk_amount / per_share_risk
-            desired_capital = raw_qty * signal.price
-            
-            # 1. Bireysel Varlık Tavanı
-            desired_capital = min(desired_capital, max_per_trade)
-            
-            # 2. İlgili Pazarın (Crypto veya Stock) Global Portföy Tavanı
-            allowed_capital = min(desired_capital, available_budget)
-            
-            if allowed_capital < 10.0:  # 10$ altı anlamsızdır
-                logger.warning(f"[BUDGET REJECT] {signal.symbol} için bütçe kalmadı. (Açık Toplam: ${total_exposure:.2f} / Limit: ${max_global_exposure:.2f})")
-                return _strict_rejection(signal, "INSUFFICIENT_GLOBAL_BUDGET")
-                
-            qty_override = allowed_capital / signal.price
-            
-            if allowed_capital < desired_capital:
-                logger.warning(f"[BUDGET CAPPED] {signal.symbol} için kalan bütçe (${allowed_capital:.2f}) kullanılıyor. (Normalde ${desired_capital:.2f} basılacaktı)")
-            else:
-                logger.info(f"[RISK SIZING] {signal.symbol} %{risk_pct} Risk bazlı lot hesaplandı: {qty_override:.4f} (Capital: ${allowed_capital:.2f})")
-
-            # KULLANICI EMRİ: Alpaca (NASDAQ) Pre-Market'te fractional (küsuratlı) hisse alımına izin vermez.
-            # Anında infaz için seans dışı ise küsuratı kesip TAM SAYI (int) yapıyoruz.
-            if not is_crypto:
-                from services.risk_engine.market_hours import market_hours_validator
-                is_open, msg, details = market_hours_validator.is_market_open(signal.symbol)
-                if details.get("session") in ["PRE_MARKET", "POST_MARKET"]:
-                    old_qty = qty_override
-                    qty_override = float(int(qty_override))
-                    if qty_override < 1.0:
-                        qty_override = 1.0  # Küsuratlıysa en az 1 lot almaya zorla
-                    logger.info(f"🚀 [PRE-MARKET FRACTIONAL FIX] {signal.symbol} {details.get('session')} aşamasında. Anında infaz (kuyruğa düşmemesi) için miktar {old_qty:.4f} -> {qty_override} olarak tam sayıya yuvarlandı.")
-
-        # MOSS BOT FACTORY ENTEGRASYONU: Yüksek riskli (agresif) tahtalarda iğnelerden korunmak için ATR genişlet (sl_atr_mult >= 2.5)
-        if is_crypto and risk_pct >= 1.5:
-            atr_multiplier = 2.5
-            sl_from_atr = round(((calculated_atr * atr_multiplier) / signal.price) * 100.0, 2)
-            sl_pct = max(sl_from_atr, sl_pct)
-            logger.info(f"[MOSS SHIELD] {signal.symbol} için agresif risk tespit edildi. ATR Çarpanı 2.5'e çıkarıldı. Yeni SL: %{sl_pct}")
-
-        # MOSS BOT FACTORY ENTEGRASYONU: Çift Dilli Gerekçe (Bilingual Reasoning) Logu
-        # Makine öğrenimi için her işlemin (120+ kelimelik) detaylı gerekçesi arşivlenir.
-        import json, os
+    # Gerekçe günlüğü (öğrenme verisi)
+    try:
         reasoning_dir = os.path.join("data", "reasoning_logs")
         os.makedirs(reasoning_dir, exist_ok=True)
-        reasoning_data = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "symbol": signal.symbol,
-            "action": action_clean,
-            "reasoning_tr": f"Yüce Divan ve Otonom Motor, {signal.symbol} tahtasında {action_clean} kararı almıştır. "
-                            f"İşlem bütçesi {allowed_capital:.2f}$ (Global 10.000$ limitine uyumlu) olarak belirlendi. "
-                            f"Kasa risk oranı %{risk_pct:.2f} seviyesindedir. "
-                            f"Volatilite ve iğnelerden korunmak adına Dinamik ATR çarpanı {atr_multiplier} kullanılmış, "
-                            f"Zarar-Kes (SL) %{sl_pct} ve Kâr-Al (TP) %{tp_pct} olarak komisyon payları (Spread) düşülerek net hesaplanmıştır. "
-                            f"Piyasa saatleri, hacimsizlik kalkanları (Dead Zone) ve anomali filtreleri başarılı şekilde geçilmiştir. "
-                            f"Yapay Zeka güven skoru: {confidence_score*100}/100.",
-            "reasoning_en": f"The Council and Autonomous Engine initiated a {action_clean} on {signal.symbol}. "
-                            f"Allocated budget is ${allowed_capital:.2f} strictly following the $10,000 global portfolio cap. "
-                            f"Account risk factor is {risk_pct:.2f}%. "
-                            f"To prevent whale fakeouts and stop-hunts, the Dynamic ATR multiplier is set to {atr_multiplier}, "
-                            f"placing SL at {sl_pct}% and TP at {tp_pct}% (commission and spread adjusted). "
-                            f"All market hour constraints, dead-zone volume filters, and anomaly gates have been cleared. "
-                            f"AI Confidence Score: {confidence_score*100}/100."
-        }
+        with open(os.path.join(reasoning_dir, f"{signal.symbol}_{int(time.time())}.json"), "w", encoding="utf-8") as rf:
+            json.dump({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "symbol": signal.symbol, "market": market, "action": action_clean,
+                "capital_usd": round(allowed_capital, 2), "market_budget_usd": round(max_global_exposure, 2),
+                "risk_pct": round(risk_pct, 3), "risk_scale": round(risk_scale, 3),
+                "tp_pct": tp_pct, "sl_pct": sl_pct, "cost_pct": cost_pct, "net_rr": round(rr_net, 3),
+                "confidence": round(confidence_score * 100.0, 1),
+                "council_score": council_verdict.get("score"), "session": session,
+            }, rf, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+    # 7. YEREL POZİSYON (nihai TP/SL seviyelerini pozisyon yöneticisi üretir)
+    pos = live_trade_manager.open_position(
+        symbol=signal.symbol,
+        capital=allowed_capital,
+        side="BUY",
+        tp_pct=tp_pct,
+        sl_pct=sl_pct,
+        entry_price_override=signal.price,
+        atr_value=atr_abs,
+        use_chandelier_exit=True,
+        qty_override=qty_override,
+        status="PENDING_BROKER" if settings.trading_mode in ["LIVE", "PAPER"] else "OPEN",
+        confidence_score=round(confidence_score * 100.0, 2),
+        entry_indicators=signal.indicators or {},
+    )
+
+    if pos:
+        exec_message = f"TradingView Canlı Alış Tetiklendi: {pos.symbol} @ ${pos.entry_price} (Hedef: ${pos.target_profit_price}, Stop: ${pos.stop_loss_price})"
         try:
-            with open(os.path.join(reasoning_dir, f"{signal.symbol}_{int(datetime.now().timestamp())}.json"), "w", encoding="utf-8") as rf:
-                json.dump(reasoning_data, rf, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-
-
-        # KOMİTE DÜZELTME-1: open_position'a doğru (bütçe kontrollü) seçêm değer verilmeli!
-        # HATA: Eski kodda capital_used kullanılıyordu - bu ham/kontrolsuz değerdi.
-        # YENİ: allowed_capital (bütçe motorundan çıkan, portoï¿½y limit kontrollü değer) kullanılıyor.
-        _final_capital = allowed_capital if per_share_risk > 0 and allowed_capital > 0 else capital_used
-        pos = live_trade_manager.open_position(
-            symbol=signal.symbol,
-            capital=_final_capital,
-            side="BUY",
-            tp_pct=tp_pct,
-            sl_pct=sl_pct,
-            entry_price_override=signal.price,
-            atr_value=calculated_atr,
-            use_chandelier_exit=True,
-            qty_override=qty_override,
-            status="PENDING_BROKER" if settings.trading_mode in ["LIVE", "PAPER"] else "OPEN",
-            confidence_score=round(confidence_score * 100.0, 2),
-            entry_indicators=signal.indicators or {}
-        )
-        if pos:
-            exec_message = f"TradingView Canlı Alış Tetiklendi: {pos.symbol} @ ${pos.entry_price} (Hedef: ${pos.target_profit_price}, Stop: ${pos.stop_loss_price})"
-            # Y1 DÜZELTİLDİ: Trade journal'a kaydet (öğrenme döngüsü için)
-            try:
-                from services.engine.trade_journal_learning import trade_journal_engine
-                trade_journal_engine.record_live_execution(
-                    symbol=pos.symbol,
-                    market=pos.market,
-                    side=pos.side,
-                    entry_price=pos.entry_price,
-                    quantity=pos.quantity,
-                    entry_reasons=[f"Score: {risk_assessment.get('raw_risk_score', 0):.1f} | Verdict: EXECUTE | {action_clean}"],
-                    risk_score=risk_assessment.get("raw_risk_score", 0.0)
-                )
-            except Exception as je:
-                logger.warning(f"[JOURNAL WARN] Trade journal kaydı başarısız: {je}")
-        else:
-            exec_message = f"TradingView Alım Sinyali Alındı ({signal.symbol}) - Kasa Nakdi Dolu / Bütçe Sınırına Ulaşıldı."
-    elif action_clean in ["SELL", "CLOSE", "FLAT"]:
-        # Açık pozisyonu bul ve kapat
-        closed_item = None
-        for pid, p in list(live_trade_manager.positions.items()):
-            if p.symbol.upper() == signal.symbol.upper() and p.status == "OPEN":
-                closed_item = live_trade_manager.close_position(pid, "TRADINGVIEW_WEBHOOK_EXIT")
-                break
-        exec_message = f"TradingView Canlı Çıkış Tetiklendi: {signal.symbol} pozisyonu kapatıldı." if closed_item else f"TradingView Satış/Kapatma Sinyali Alındı ({signal.symbol})"
+            from services.engine.trade_journal_learning import trade_journal_engine
+            trade_journal_engine.record_live_execution(
+                symbol=pos.symbol, market=pos.market, side=pos.side,
+                entry_price=pos.entry_price, quantity=pos.quantity,
+                entry_reasons=[f"Score: {risk_assessment.get('raw_risk_score', 0):.1f} | Verdict: EXECUTE | {action_clean}"],
+                risk_score=risk_assessment.get("raw_risk_score", 0.0),
+            )
+        except Exception as je:
+            logger.warning(f"[JOURNAL WARN] Trade journal kaydı başarısız: {je}")
     else:
-        exec_message = f"TradingView Sinyali İşlendi: {action_clean} {signal.symbol}"
+        exec_message = f"TradingView Alım Sinyali Alındı ({signal.symbol}) - Kasa dolu / pozisyon yöneticisi reddetti."
 
+    # 8. İLETİM MODUNA GÖRE BROKER YÖNLENDİRME
+    if not pos:
+        logger.warning(f"[POSITION] {signal.symbol} yerel pozisyon açılamadı (kasa/kota/cooldown).")
+        return {"status": "rejected", "reason": "LOCAL_POSITION_FAILED", "decision": decision}
 
-    # 4. İletim Moduna Göre Emir Çalıştırma Loglama
     if settings.trading_mode == "SIMULATION":
-        logger.info(
-            f"[SIMULATION EXECUTION] TRADINGVIEW PAPER TRADE: {signal.action} {final_qty} {signal.symbol} "
-            f"at ${signal.price} (Risk Score: {risk_assessment['raw_risk_score']})"
-        )
-        return {
-            "status": "success",
-            "mode": "SIMULATION",
-            "message": exec_message,
-            "decision": decision
-        }
-    elif settings.trading_mode in ["LIVE", "PAPER"]:
-        # Canlı Borsa / Broker API Entegrasyonu (Alpaca)
-        # PAPER modunda paper=True, LIVE modunda paper=False
-        is_paper_mode = settings.trading_mode.upper() != "LIVE"
-        
-        # BIST Koruması: BIST varlıkları sadece analiz edilir, Alpaca'ya gönderilmez!
-        if signal.symbol.startswith("BIST:") or signal.symbol.endswith(".IS"):
-            logger.info(f"[BIST KORUMASI] {signal.symbol} Borsa Istanbul varlığıdır. Alpaca (ABD) yönlendirmesi iptal edildi. Sadece analiz edildi.")
-            return {"status": "success", "mode": "BIST_ANALYSIS_ONLY", "message": f"BIST Analyzed: {signal.symbol}", "decision": decision}
-            
-        # === AKILLI BROKER ROTASYONU (DİNAMİK YÖNLENDİRME) ===
-        # KULLANICI TALEBİ (HYBRID MOD): Kripto varlıklar GERÇEK (LIVE) olarak BINANCE'e, Hisse senetleri SANAL (PAPER) olarak ALPACA'ya gönderilir.
-        symbol_upper = signal.symbol.upper()
-        is_crypto = "USDT" in symbol_upper or "/" in symbol_upper or symbol_upper.endswith("USD") or "BTC" in symbol_upper
+        logger.info(f"[SIMULATION EXECUTION] {signal.action} {qty_override:.4f} {signal.symbol} @ ${signal.price}")
+        return {"status": "success", "mode": "SIMULATION", "message": exec_message, "decision": decision}
 
-        if is_crypto:
-            target_broker_name = "BINANCE"
-            # Kripto: is_paper_mode=False ise GERÇEK Binance'e gönder
-            binance_paper = settings.trading_mode.upper() != "LIVE"
-            logger.info(f"🔄 [HYBRID ROTASYON] {signal.symbol} Kripto varlığı tespit edildi. İnfaz için {target_broker_name} ({'TESTNET/PAPER' if binance_paper else 'LIVE/GERÇEK'}) yönlendiriliyor.")
-            broker = get_broker(target_broker_name, paper=binance_paper)
-            logger.info(f"[BROKER] Mode: {'PAPER/TESTNET' if binance_paper else 'LIVE'} | Active Routed Broker: {target_broker_name}")
-        else:
-            target_broker_name = "ALPACA"
-            logger.info(f"🔄 [HYBRID ROTASYON] {signal.symbol} Hisse Senedi tespit edildi. İnfaz için {target_broker_name} (SANAL/PAPER) yönlendiriliyor.")
-            broker = get_broker(target_broker_name, paper=True)   # Hisse Kesinlikle SANAL (Paper)
-            logger.info(f"[BROKER] Mode: PAPER (HYBRID) | Active Routed Broker: {target_broker_name}")
-        
-        if broker:
-            if action_clean in ["BUY", "LONG"]:
-                if not pos:
-                    logger.warning(f"[BROKER ROTATION] {signal.symbol} bütçe/limit sebebiyle yerel pozisyon açılamadı. Broker emri iptal edildi.")
-                    return {"status": "rejected", "reason": "LOCAL_POSITION_FAILED"}
-                
-                if getattr(pos, "broker_order_id", None):
-                    res = {"status": "success", "order_id": pos.broker_order_id, "details": "Already routed by position manager"}
-                    logger.info(f"[BROKER] {signal.symbol} zaten pozisyon yöneticisi tarafından iletildi; ikinci emir atlanıyor.")
-                else:
-                    # Matematiksel Zaafların Giderilmesi (Dinamik ATR Hedefleme)
-                    # Sabit %3 TP ve %1.5 SL yerine, varlığın anlık gerçek hareket kapasitesine (ATR) göre oransal hedefleme yapılır.
-                    # Bu sayede düşük volatiliteli Asya piyasasında hedef küçültülür, yüksek volatilitede hedef büyütülür.
-                    if signal.take_profit:
-                        tp_price = signal.take_profit
-                    else:
-                        atr = float(signal.indicators.get("atr_pct", 3.0)) if signal.indicators else 3.0
-                        # Hedef = Günlük ATR'nin %70'i (Çok daralan piyasada bile min %0.8, max %5)
-                        dynamic_tp_pct = max(0.8, min(5.0, atr * 0.70))
-                        tp_price = round(signal.price * (1 + (dynamic_tp_pct / 100)), 4)
-                        logger.info(f"[ATR DYNAMIC TARGET] {signal.symbol} ATR: %{atr:.2f} -> Matematiksel Hedef (TP): %{dynamic_tp_pct:.2f}")
-
-                    if signal.stop_loss:
-                        sl_price = signal.stop_loss
-                    else:
-                        atr = float(signal.indicators.get("atr_pct", 3.0)) if signal.indicators else 3.0
-                        # Zarar Kes = Günlük ATR'nin %40'ı (Min %0.5, Max %2.5) -> Hedefe göre Risk/Ödül oranı ~ 1:1.75
-                        dynamic_sl_pct = max(0.5, min(2.5, atr * 0.40))
-                        sl_price = round(signal.price * (1 - (dynamic_sl_pct / 100)), 4)
-                        logger.info(f"[ATR DYNAMIC TARGET] {signal.symbol} ATR: %{atr:.2f} -> Matematiksel Stop (SL): -%{dynamic_sl_pct:.2f}")
-                    
-                    # --- TIER-1 STEALTH TWAP (Zaman Ağırlıklı Gizli İnfaz) ---
-                    # Büyük emirleri (Örn > $500) tek seferde tahtaya vurup Slippage yememek için emri böler.
-                    # Eğer Alpaca Elite VWAP API'si olsaydı doğrudan parametre geçilirdi. Burada kendi Stealth motorumuzu kullanıyoruz.
-                    import random, threading
-                    import time as _twap_time
-                    
-                    def stealth_twap_execution(b, sym, q, tp, sl, lim):
-                        try:
-                            slices = 3 if q * lim > 500 else 1
-                            slice_qty = q / slices
-                            order_ids = []
-                            for i in range(slices):
-                                jitter_ms = random.uniform(0.1, 0.5)
-                                _twap_time.sleep(jitter_ms)
-                                
-                                # Slippage'dan korunmak için küçük lokmalarla (Market Maker'a görünmeden) emri iletiyoruz.
-                                logger.info(f"[STEALTH TWAP] {sym} -> Parça {i+1}/{slices} İletiliyor (Miktar: {slice_qty:.4f})")
-                                twap_res = b.place_bracket_order(sym, "BUY", slice_qty, tp, sl, limit_price=lim)
-                                
-                                if twap_res and twap_res.get("status") == "error":
-                                    logger.error(f"[TWAP ERROR] {sym} İnfazı sırasında ağ/api hatası (Internet Kopması): {twap_res.get('message')}")
-                                    if pos:
-                                        from services.market_feed.live_stream import live_trade_manager
-                                        logger.info(f"[NETWORK RECOVERY] {sym} başarısız oldu. Bütçe geri iade ediliyor (Ghost Trade önlendi).")
-                                        live_trade_manager.close_position(pos.id, "NETWORK_ERROR_ROLLBACK")
-                                        live_trade_manager.positions.pop(pos.id, None)
-                                        live_trade_manager.save_state()
-                                    return # Stop the rest of the slices
-                                
-                                if twap_res and twap_res.get("order_id"):
-                                    order_ids.append(str(twap_res.get("order_id")))
-
-                                if slices > 1 and i < slices - 1:
-                                    # Hacimsiz tahtada fiyatın oturması için 3 saniye bekle
-                                    _twap_time.sleep(3.0) 
-                            
-                            # Eger basarili sekilde tamamladiysa pozisyon statüsünü Guncelle
-                            if pos:
-                                from services.market_feed.live_stream import live_trade_manager
-                                pos.status = "OPEN"
-                                if order_ids:
-                                    pos.broker_order_id = ",".join(order_ids)
-                                live_trade_manager.save_state()
-                                logger.info(f"[TWAP SUCCESS] {sym} Pozisyon OPEN durumuna alindi. Broker IDs: {pos.broker_order_id}")
-
-                        except Exception as e:
-                            logger.error(f"[TWAP EXCEPTION] {sym} İnfazı sırasında hata: {e}")
-                            if pos:
-                                from services.market_feed.live_stream import live_trade_manager
-                                live_trade_manager.close_position(pos.id, "NETWORK_ERROR_ROLLBACK")
-                                live_trade_manager.positions.pop(pos.id, None)
-                                live_trade_manager.save_state()
-                    # === YIRTICI LİKİDİTE AVCISI (PREDATORY LIQUIDITY LIMIT PUSU) ===
-                    # Market fiyatından almak yerine likidite iğnelerini avlamak için fiyatı aşağı çek (BUY)
-                    limit_pusu_price = signal.price
-                    if action_clean in ["BUY", "LONG"] and is_crypto:
-                        atr_pusu_pct = float(signal.indicators.get("atr_pct", 1.5)) if signal.indicators else 1.5
-                        # Fiyatı ATR'nin %30'u kadar aşağı çekip Limit Pusu kur (Örn: Fiyat 100, ATR %2 -> %0.6 aşağıdan pusu kur: 99.4)
-                        pusu_discount = atr_pusu_pct * 0.30
-                        limit_pusu_price = round(signal.price * (1 - (pusu_discount / 100.0)), 6)
-                        logger.info(f"🕸️ [PREDATORY LIQUIDITY] {signal.symbol} için {signal.price} yerine {limit_pusu_price} seviyesine LİMİT PUSU kuruluyor! (%{pusu_discount:.2f} dipten yakalama)")
-
-                    # KOMİTE DÜZELTME-2: TWAP'a qty_override (bütçe hesaplamalı) gönder, final_qty (risk motoru) değil!
-                    # HATA: final_qty = risk_assessment["adjusted_quantity"] — risk motoru değeri, bütçe ile senkronize değildi.
-                    # YENİ: qty_override = allowed_capital / signal.price — bütçe motorunun güvenli, limitli değeri.
-                    _twap_qty = qty_override if qty_override and qty_override > 0 else final_qty
-                    twap_thread = threading.Thread(target=stealth_twap_execution, args=(broker, signal.symbol, _twap_qty, tp_price, sl_price, limit_pusu_price))
-                    twap_thread.start()
-                    
-                    res = {"status": "success", "message": f"TWAP Stealth Execution başlatıldı (Total Qty: {final_qty})"}
-                    
-                if res.get("status") == "error":
-                    logger.error(f"[BROKER REJECTED] Alpaca API error: {res.get('message')}")
-                    return {"status": "rejected", "reason": "BROKER_ORDER_FAILED", "message": res.get("message", "Broker order failed"), "decision": decision}
-            elif action_clean in ["SELL", "CLOSE", "FLAT"]:
-                res = broker.close_position(signal.symbol)
-            else:
-                res = {"status": "ignored"}
-                
-            logger.info(f"[LIVE EXECUTION] {settings.active_broker} ROUTED: {action_clean} {final_qty} {signal.symbol}. Result: {res}")
-            
-        return {
-            "status": "success",
-            "mode": "LIVE",
-            "message": f"[{settings.active_broker} LIVE BROKER ROUTED] {exec_message}",
-            "decision": decision
-        }
-    else:
+    if settings.trading_mode not in ("LIVE", "PAPER"):
+        _rollback_position(pos, "UNKNOWN_TRADING_MODE")
         logger.error(f"Unknown TRADING_MODE: {settings.trading_mode}")
         return {"status": "error", "message": "System configuration error", "decision": decision}
 
+    if not pos:
+        logger.warning(f"[BROKER ROTATION] {signal.symbol} yerel pozisyon açılamadı. Broker emri iptal edildi.")
+        return {"status": "rejected", "reason": "LOCAL_POSITION_FAILED", "decision": decision}
+
+    target_broker_name = "BINANCE" if market == "CRYPTO" else "ALPACA"
+    broker_paper = settings.paper_for(market)
+    logger.info(f"🔄 [ROTASYON] {signal.symbol} ({market}) -> {target_broker_name} "
+                f"({'PAPER/TESTNET' if broker_paper else 'LIVE/GERÇEK'}) | trading_mode={settings.trading_mode}")
+    broker = get_broker(target_broker_name)
+
+    if not broker:
+        _rollback_position(pos, "BROKER_UNAVAILABLE")
+        return {"status": "rejected", "reason": "BROKER_UNAVAILABLE", "decision": decision}
+
+    if getattr(pos, "broker_order_id", None):
+        logger.info(f"[BROKER] {signal.symbol} zaten pozisyon yöneticisi tarafından iletildi; ikinci emir atlanıyor.")
+    else:
+        # Broker emri YEREL POZİSYONUN NİHAİ seviyeleriyle gönderilir (eskiden farklı hesaplanıyor, DESYNC oluşuyordu).
+        res = _submit_entry(broker, pos, qty_override, signal.price)
+        if res.get("status") == "error":
+            logger.error(f"[BROKER REJECTED] {target_broker_name}: {res.get('message')}")
+            return {"status": "rejected", "reason": "BROKER_ORDER_FAILED",
+                    "message": res.get("message", "Broker order failed"), "decision": decision}
+
+    return {
+        "status": "success",
+        "mode": "LIVE" if not broker_paper else "PAPER",
+        "market": market,
+        "message": f"[{target_broker_name} {'LIVE' if not broker_paper else 'PAPER'} BROKER ROUTED] {exec_message}",
+        "decision": decision,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Broker emri
+# ---------------------------------------------------------------------------
+def _rollback_position(pos, reason: str):
+    """Broker emri gönderilemediyse yerel hayalet pozisyonu bütçeyi iade ederek geri al."""
+    try:
+        logger.info(f"[ROLLBACK] {pos.symbol}: {reason}. Bütçe iade ediliyor (hayalet pozisyon önlendi).")
+        live_trade_manager.close_position(pos.id, "NETWORK_ERROR_ROLLBACK")
+        live_trade_manager.positions.pop(pos.id, None)
+        live_trade_manager.save_state()
+    except Exception as e:
+        logger.error(f"[ROLLBACK ERROR] {pos.symbol}: {e}")
+
+
+def _submit_entry(broker, pos, qty: float, signal_price: float) -> Dict[str, Any]:
+    """
+    Giriş emrini gönderir. TP/SL = pozisyonun NİHAİ seviyeleri.
+    Tek dilimli emirler (kripto tavanları gereği fiilen hepsi) SENKRON çalışır: gerçek sonuç çağırana döner.
+    Çok dilimli (>$500) emirler arka plan iş parçacığında dilimlenir.
+    Kısmi başarısızlıkta (en az bir dilim doldu) pozisyon KORUNUR ve gerçekleşen miktara küçültülür;
+    eski kod tamamını geri alıp broker'da sahipsiz (hayalet) bakiye bırakıyordu.
+    """
+    tp_price, sl_price = pos.target_profit_price, pos.stop_loss_price
+    slices = 3 if qty * signal_price > 500 else 1
+    slice_qty = qty / slices
+
+    def _run() -> Dict[str, Any]:
+        order_ids: List[str] = []
+        try:
+            for i in range(slices):
+                if i > 0:
+                    time.sleep(3.0)   # hacimsiz tahtada fiyatın oturması için
+                else:
+                    time.sleep(random.uniform(0.05, 0.2))
+                logger.info(f"[TWAP] {pos.symbol} parça {i+1}/{slices} (miktar {slice_qty:.4f})")
+                r = broker.place_bracket_order(pos.symbol, "BUY", slice_qty, tp_price, sl_price, limit_price=signal_price)
+                if not r or r.get("status") == "error":
+                    msg = (r or {}).get("message", "unknown")
+                    logger.error(f"[TWAP ERROR] {pos.symbol} parça {i+1} hata: {msg}")
+                    if not order_ids:
+                        _rollback_position(pos, f"ilk dilim başarısız: {msg}")
+                        return {"status": "error", "message": msg}
+                    # kısmi doluluk: pozisyonu gerçekleşen miktara indir, koru
+                    done = len(order_ids)
+                    pos.quantity = round(slice_qty * done, 8)
+                    pos.nominal_value = round(pos.quantity * pos.entry_price, 2)
+                    pos.status = "OPEN"
+                    pos.broker_order_id = ",".join(order_ids)
+                    live_trade_manager.save_state()
+                    logger.warning(f"[TWAP PARTIAL] {pos.symbol}: {done}/{slices} dilim doldu; pozisyon kısmi miktarla korundu.")
+                    return {"status": "success", "partial": True, "order_id": pos.broker_order_id}
+                if r.get("order_id"):
+                    order_ids.append(str(r["order_id"]))
+            pos.status = "OPEN"
+            if order_ids:
+                pos.broker_order_id = ",".join(order_ids)
+            if getattr(pos, "exit_requested", False):
+                threading.Timer(0.5, lambda: live_trade_manager.close_position(pos.id, "TRADINGVIEW_WEBHOOK_EXIT")).start()
+            # Kısmi dolum: broker gerçekleşen miktarı bildirdiyse yerel miktarı ona indir (yoksa yerel qty şişik kalır
+            # ve kapatma/PnL/bütçe hesapları gerçeği yansıtmaz).
+            try:
+                ex = r.get("executed_qty")
+                if ex is not None and 0 < float(ex) < slice_qty * slices * 0.999 and slices == 1:
+                    logger.warning(f"[PARTIAL FILL] {pos.symbol}: istenen {slice_qty}, gerçekleşen {ex}. Yerel miktar düşürüldü.")
+                    pos.quantity = float(ex)
+                    pos.nominal_value = round(pos.quantity * pos.entry_price, 2)
+                if r.get("protected") is False:
+                    logger.warning(f"[KORUMASIZ] {pos.symbol}: borsa tarafı TP/SL (OCO) kurulamadı; YEREL stop takibi tek koruma.")
+            except Exception:
+                pass
+            live_trade_manager.save_state()
+            logger.info(f"[TWAP SUCCESS] {pos.symbol} OPEN. Broker IDs: {pos.broker_order_id}")
+            return {"status": "success", "order_id": pos.broker_order_id}
+        except Exception as e:
+            logger.error(f"[TWAP EXCEPTION] {pos.symbol}: {e}")
+            if order_ids:
+                pos.status = "OPEN"
+                pos.broker_order_id = ",".join(order_ids)
+                live_trade_manager.save_state()
+                return {"status": "success", "partial": True, "order_id": pos.broker_order_id}
+            _rollback_position(pos, f"istisna: {e}")
+            return {"status": "error", "message": str(e)}
+
+    if slices == 1:
+        return _run()
+    threading.Thread(target=_run, daemon=True).start()
+    return {"status": "success", "message": f"TWAP başlatıldı ({slices} dilim)"}

@@ -241,24 +241,9 @@ async def start_shadow_scanner():
                 score = audit.get("overall_skill_score", 0)
                 logger.info(f"[SHADOW AI] {symbol} golge analizi tamamlandi (Skor: {score}).")
 
-                if score >= 40 and res["is_open"] and symbol not in live_trade_manager.shadow_positions:
-                    entry_pr = float(item["price"])
-                    new_pos = ActivePosition(
-                        id=f"SHADOW_{uuid.uuid4().hex[:6].upper()}",
-                        symbol=symbol,
-                        market="BIST" if res["mtype"] == "BIST" else "CRYPTO",
-                        side="BUY", entry_price=entry_pr, current_price=entry_pr,
-                        quantity=100.0 / entry_pr if entry_pr > 0 else 0,
-                        nominal_value=100.0,
-                        target_profit_price=entry_pr * 1.05,
-                        stop_loss_price=entry_pr * 0.97,
-                        break_even_trigger_price=entry_pr * 1.015,
-                        opened_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-                        confidence_score=score,
-                        entry_indicators={"score": score}
-                    )
-                    live_trade_manager.shadow_positions[symbol] = new_pos
-                    logger.info(f"[GOLGE ARENA] {symbol} sanal havuza alindi!")
+                # Gölge Arena pozisyon yönetimi merkezi olarak market_router ve live_trade_manager tarafından
+                # sıkı kota ve VCP liyakat süzgeciyle yönetilir; kontrolsüz 100+ varlık yığılması engellendi.
+                pass
 
         except Exception as e:
             logger.error(f"[SHADOW SCANNER] Dongu hatasi: {e}")
@@ -294,6 +279,18 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def startup_event():
     from services.market_feed.live_stream import live_trade_manager
     logger.info("[STARTUP] Başlatılıyor: 7/24 Kesintisiz Otonom Strateji Motoru Arka Planda Aktif Edildi.")
+
+    # Gerçek para riski taşıyan yönlendirme politikası ve zayıf sırlar açılışta GÖRÜNÜR olsun
+    try:
+        from core.security import warn_if_weak_secrets
+        warn_if_weak_secrets()
+    except Exception as _sec_e:
+        logger.warning(f"[STARTUP] Güvenlik denetimi çalıştırılamadı: {_sec_e}")
+    logger.warning(
+        f"[STARTUP] TRADING_MODE={settings.trading_mode} | RISK_MODE={settings.current_risk_mode} | "
+        f"crypto_live_override={settings.crypto_live_override} (True: kripto, PAPER modda bile Binance'e GERÇEK emir) | "
+        f"alpaca_force_paper={settings.alpaca_force_paper}"
+    )
     
     # === KOMUTAN EMRİ: TAM OTONOM GÖLGE ZORLAMASI (FORCE ENABLED) ===
     tv_auto_runner.is_running = True
@@ -396,6 +393,14 @@ async def startup_event():
         logger.info("🏛️ [STARTUP] Tier-2 Otonom YZ Konseyi (The Analytical Council) masaya oturdu.")
     except Exception as e:
         logger.error(f"🔴 [STARTUP] Tier-2 Konsey Başlatılamadı: {e}")
+
+    # --- DARWIN ARENA ROTASYONU: 2s Canlı Podyum + 30dk ekstra dalga (sonsuz döngü) ---
+    try:
+        from services.engine.darwin_arena_rotation import darwin_arena_rotation
+        asyncio.create_task(darwin_arena_rotation.run_loop(lambda: dict(getattr(live_trade_manager, 'market_ticks', {}) or {})))
+        logger.info("🏛️ [STARTUP] Darwin Arena Rotasyonu (2s podyum + 30dk ekstra) başlatıldı.")
+    except Exception as e:
+        logger.error(f"[STARTUP] Darwin Arena Rotasyonu başlatılamadı: {e}")
 
     # Scheduler (BIST ve NASDAQ Zamanlanmış Görevleri)
     start_scheduler()
@@ -675,4 +680,5 @@ app.include_router(ai_chat_router)
 app.include_router(copilot_router)
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    reload_opt = os.getenv("UVICORN_RELOAD", "false").lower() == "true"
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=reload_opt)

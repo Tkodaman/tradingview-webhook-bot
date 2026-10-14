@@ -95,14 +95,14 @@ class MathematicalNetReturnEngine:
             "currency": "$"
         },
         "CRYPTO": {
-            "default_tp_pct": 4.00,
-            "default_sl_pct": 2.00,
+            "default_tp_pct": 6.50,       # +%6.50 Hedef Kâr (Moonbag öncülü)
+            "default_sl_pct": 3.00,       # -%3.00 Geniş Nefes Payı (Stop-hunt ve whipsaw önleyici)
             "commission_rate_pct": 0.10,  # Spot %0.10
             "fixed_fee_usd": 0.0,
             "bsmv_rate_on_comm": 0.0,
             "exchange_fee_pct": 0.0,
             "slippage_pct": 0.09,
-            "be_trigger_pct": 1.50,
+            "be_trigger_pct": 2.00,       # Asgari +%2.00 kâr şartı (Kullanıcı Kuralı: +%2 olmadan başa-baş yok)
             "currency": "$"
         }
     }

@@ -260,3 +260,35 @@ def get_market_regime():
     except Exception as e:
         import traceback
         return {"status": "error", "message": str(e), "trace": traceback.format_exc()}
+
+
+# ---------------------------------------------------------------------------
+# DARWIN ARENA ROTASYONU (2s Canlı Podyum + 30dk ekstra dalga) — telemetri
+# ---------------------------------------------------------------------------
+@router.get("/engine/darwin-arena/status")
+def darwin_arena_status():
+    """Doğruluk karnesi: grup / sıra kutusu / dalga türü / alfa; açık seçimler; aktif genler."""
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    return {
+        "accuracy": arena.accuracy_report(),
+        "open_picks": [
+            {k: p[k] for k in ("symbol", "group", "rank", "kind", "entry", "tp_pct", "sl_pct", "stop_pct", "muazzam", "opened_ts")}
+            for p in arena.open_picks
+        ],
+        "recent_closed": [
+            {k: p.get(k) for k in ("symbol", "group", "rank", "kind", "outcome", "net_pct", "alpha_pct", "win")}
+            for p in arena.closed_picks[-20:]
+        ],
+        "last_error": arena.state.get("last_error", ""),
+    }
+
+
+@router.post("/engine/darwin-arena/cycle")
+def darwin_arena_force_cycle(kind: str = "EXTRA"):
+    """Elle dalga tetikle (ROTATION veya EXTRA)."""
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    from services.market_feed.live_stream import live_trade_manager
+    kind = kind.upper() if kind.upper() in ("ROTATION", "EXTRA") else "EXTRA"
+    res = arena.run_cycle(dict(getattr(live_trade_manager, "market_ticks", {}) or {}), kind)
+    return {"cycle_id": res["cycle_id"], "kind": kind, "count": len(res["picks"]),
+            "symbols": [p["symbol"] for p in res["picks"]]}

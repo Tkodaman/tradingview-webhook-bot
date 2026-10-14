@@ -99,21 +99,17 @@ def calculate_atr_based_tp_sl(
     is_short_term = mode in ["SNIPER", "AGGRESSIVE"]
 
     # ========================================================
-    # 2. DİNAMİK STOP-LOSS (SL) - ATR x 1.8 & TAHTA DERİNLİĞİ
+    # 2. DİNAMİK STOP-LOSS (SL) - AR-GE REFORMU (R:R DÜZELTMESİ)
     # ========================================================
     if is_crypto:
-        # Kriptoda flama/iğne ve doğal solunum payı: ATR x 1.80
-        sl_mult = 1.80 if is_short_term else 2.05
+        # AR-GE REFORMU: Gece -%4.5 çöküş stoplarına son!
+        # Kriptoda makul stop aralığı: %1.80 ile %2.40 bandı (Asimetrik Sermaye Koruma).
+        sl_mult = 1.05 if is_short_term else 1.25
         calculated_sl = eff_atr_pct * sl_mult
 
-        # Tahta Derinliği (Order Book) Uyarlaması:
-        # Eğer tahtada satıcı baskısı yüksekse (depth_ratio < 0.8), balina fitili payı için SL %0.3 esnetilir
-        depth_sl_buffer = 0.35 if (depth_ratio and depth_ratio < 0.8) else 0.0
-
-        # Asgari SL Tabanı: Normal kriptoda asgari %3.5, volatilite yüksekse (ATR >= %2.5) asgari %4.5
-        min_sl = (4.5 if eff_atr_pct >= 2.5 else 3.5) + depth_sl_buffer
-        max_sl = 6.8 if is_short_term else 7.8  # Sermaye koruma üst tavanı
-        sl_pct = max(min_sl, min(calculated_sl + depth_sl_buffer, max_sl))
+        min_sl = 1.80
+        max_sl = 2.40  # Asimetrik sermaye koruma mutlak tavanı: maks -%2.40
+        sl_pct = max(min_sl, min(calculated_sl, max_sl))
     else:
         # Hisse Senetleri (NASDAQ / BIST): ATR çarpanı 1.25x - 1.45x
         sl_mult = 1.25 if is_short_term else 1.45
@@ -148,28 +144,25 @@ def calculate_atr_based_tp_sl(
     except Exception:
         pass
 
-    sl_pct = sl_pct * dyn_sl_modifier * darwin_wick_multiplier
+    sl_pct = min(sl_pct * dyn_sl_modifier * darwin_wick_multiplier, 2.50 if is_crypto else 4.5)
 
     # ========================================================
-    # 🚀 4. DİNAMİK KÂR HEDEFİ (TP) - DİNAMİK %4.0 - %7.0 BANDI
+    # 🚀 4. DİNAMİK KÂR HEDEFİ (TP) - SAĞLIKLI 1.5:1 - 2:1 R:R
     # ========================================================
     if is_crypto:
-        # [KULLANICI DİREKTİFİ - DİNAMİK %4 - %7 BANDI]
-        is_explosive = is_breakout or (volume_spike and volume_spike >= 2.0)
-
-        # Kırılım / Füze modunda hedefler %5.5 - %7.0, standart dalgalanmada %4.0 - %5.5
-        min_tp = 4.0 * dyn_tp_modifier
+        # AR-GE REFORMU: R:R Oranı En Az 1.5 : 1 Lehimize!
+        # Min TP1 hedefi en az +%3.0 - +%4.5, üst tavan %7.0
+        min_tp = max(3.0 * dyn_tp_modifier, sl_pct * 1.50)
         max_tp = 7.0 * dyn_tp_modifier
 
+        is_explosive = is_breakout or (volume_spike and volume_spike >= 2.0)
         if is_explosive:
-            tp_mult = 2.1 if is_short_term else 2.4
-            calculated_tp = max(5.2, eff_atr_pct * tp_mult) * dyn_tp_modifier
+            tp_mult = 2.0 if is_short_term else 2.3
+            calculated_tp = max(4.2, eff_atr_pct * tp_mult) * dyn_tp_modifier
         else:
-            tp_mult = 1.6 if is_short_term else 1.9
-            calculated_tp = max(4.0, eff_atr_pct * tp_mult) * dyn_tp_modifier
+            tp_mult = 1.6 if is_short_term else 1.8
+            calculated_tp = max(3.2, eff_atr_pct * tp_mult) * dyn_tp_modifier
 
-        # R:R Güvencesi: Kâr hedefi en az SL * 1.15 olmalı (üst sınır %7.0 aşılmaz)
-        min_tp = max(min_tp, min(sl_pct * 1.15, max_tp))
         tp_pct = max(min_tp, min(calculated_tp, max_tp))
     else:
         tp_mult = (1.25 if is_short_term else 1.60) * dyn_tp_modifier

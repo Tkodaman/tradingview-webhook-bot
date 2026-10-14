@@ -1,18 +1,173 @@
 """
 Piyasa Çalışma Saatleri & Seans Denetleyicisi (Market Hours Validator)
-Borsa İstanbul (BIST), NASDAQ/NYSE ve Kripto piyasalarının aktif seans saatlerini denetler.
-Piyasa kapalıyken (örneğin BIST akşam/hafta sonu kapalıyken) alım-satım emirlerini ve sahte tetiklemeleri kesin olarak engeller.
+
+Kripto (7/24), NASDAQ/NYSE (ABD seansı) ve Borsa İstanbul (BIST) AYRI AYRI değerlendirilir.
+
+Önceki sürümün hataları (bu dosyada giderildi):
+  * ABD seansı TSİ'ye "3. ay..10. ay = yaz saati" varsayımıyla çevriliyordu. ABD DST'si
+    Mart'ın 2. Pazarı - Kasım'ın 1. Pazarı arasıdır; ayrıca NASDAQ bloğu 16:30-23:00 TSİ'yi
+    kışın da sabit kullanıyordu (kışın gerçek seans 17:30-00:00 TSİ).
+    -> Artık seans doğrudan America/New_York saatiyle hesaplanır (zoneinfo, yoksa elle DST kuralı).
+  * ABD resmi tatilleri ve erken kapanış (13:00 ET) günleri hiç bilinmiyordu.
+  * ".IS" uzantılı BIST sembolleri (THYAO.IS) NASDAQ sanılıyordu.
+  * TRY çiftleri (BTCTRY - Binance TR) NASDAQ sanılıyordu.
+  * "Piyasa kapalı mı?" ile "politika gereği yeni giriş yasak mı?" aynı kavramdı; bu yüzden
+    Alpaca köprüsü, normal seansın ilk 30 dakikasını "genişletilmiş saat" sanıyordu.
+    -> get_us_session() saf seans bilgisini, is_market_open() ise giriş politikasını verir.
+  * Çıkış (SELL/CLOSE) emirleri de aynı kapıdan geçip engelleniyordu -> for_exit=True ile
+    politika kapıları (açılış sakinleşmesi, kapanış kalkanı) çıkışlarda uygulanmaz.
 """
 
-from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, Tuple
+from datetime import datetime, timezone, timedelta, date, time as dtime
+from typing import Dict, Any, Tuple, Optional
 
-class MarketHoursValidator:
-    BIST_SYMBOLS = {
-        "THYAO", "ASELS", "BIMAS", "EREGL", "GARAN", "KCHOL", "TUPRS", "SISE", 
-        "AKBNK", "YKBNK", "ISCTR", "FROTO", "SAHOL", "PGSUS", "TOASO", "ENKAI", 
-        "PETKM", "KOZAL", "SASA", "HEKTS"
+from core.markets import (
+    classify_market,
+    BIST_SYMBOLS as _BIST_SYMBOLS,
+)
+
+# ---------------------------------------------------------------------------
+# ABD zamanı / tatil / seans yardımcıları (modül düzeyinde, test edilebilir)
+# ---------------------------------------------------------------------------
+try:  # tzdata yoksa (Windows'ta sık görülür) elle kurala düşeriz
+    from zoneinfo import ZoneInfo
+    _NY = ZoneInfo("America/New_York")
+except Exception:  # pragma: no cover - ortam bağımlı
+    _NY = None
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    d = date(year, month, 1)
+    offset = (weekday - d.weekday()) % 7
+    return d + timedelta(days=offset + 7 * (n - 1))
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> date:
+    d = date(year + (month == 12), (month % 12) + 1, 1) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _easter(year: int) -> date:
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def _observed(d: date, saturday_to_friday: bool = True) -> Optional[date]:
+    if d.weekday() == 5:
+        return d - timedelta(days=1) if saturday_to_friday else None
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
+def us_market_holidays(year: int) -> set:
+    """NYSE/NASDAQ tam gün tatilleri."""
+    hol = set()
+    ny = _observed(date(year, 1, 1), saturday_to_friday=False)  # Cumartesi'ye denk gelirse tatil YOK
+    if ny:
+        hol.add(ny)
+    hol.add(_nth_weekday(year, 1, 0, 3))            # MLK
+    hol.add(_nth_weekday(year, 2, 0, 3))            # Presidents' Day
+    hol.add(_easter(year) - timedelta(days=2))      # Good Friday
+    hol.add(_last_weekday(year, 5, 0))              # Memorial Day
+    if year >= 2022:
+        jt = _observed(date(year, 6, 19))
+        if jt:
+            hol.add(jt)                             # Juneteenth
+    hol.add(_observed(date(year, 7, 4)))            # Independence Day
+    hol.add(_nth_weekday(year, 9, 0, 1))            # Labor Day
+    hol.add(_nth_weekday(year, 11, 3, 4))           # Thanksgiving
+    hol.add(_observed(date(year, 12, 25)))          # Christmas
+    return {h for h in hol if h}
+
+
+def us_early_close_days(year: int) -> set:
+    """13:00 ET kapanış günleri (tatil değilse)."""
+    hol = us_market_holidays(year)
+    days = set()
+    days.add(_nth_weekday(year, 11, 3, 4) + timedelta(days=1))   # Thanksgiving ertesi
+    j3 = date(year, 7, 3)
+    if j3.weekday() < 5 and date(year, 7, 4).weekday() < 5:
+        days.add(j3)
+    d24 = date(year, 12, 24)
+    if d24.weekday() < 5:
+        days.add(d24)
+    return {d for d in days if d not in hol and d.weekday() < 5}
+
+
+def _et_offset_hours_fallback(utc_dt: datetime) -> int:
+    """tzdata yoksa: ABD DST kuralı (Mart 2. Pazar 02:00 -> Kasım 1. Pazar 02:00 yerel)."""
+    y = utc_dt.year
+    start_local = datetime.combine(_nth_weekday(y, 3, 6, 2), dtime(2, 0))
+    end_local = datetime.combine(_nth_weekday(y, 11, 6, 1), dtime(2, 0))
+    start_utc = start_local + timedelta(hours=5)   # EST -> UTC
+    end_utc = end_local + timedelta(hours=4)       # EDT -> UTC
+    naive = utc_dt.replace(tzinfo=None)
+    return -4 if start_utc <= naive < end_utc else -5
+
+
+def to_eastern(now_utc: datetime) -> datetime:
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    now_utc = now_utc.astimezone(timezone.utc)
+    if _NY is not None:
+        return now_utc.astimezone(_NY)
+    off = _et_offset_hours_fallback(now_utc)
+    return (now_utc + timedelta(hours=off)).replace(tzinfo=timezone(timedelta(hours=off)))
+
+
+def get_us_session(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+    """
+    Saf ABD hisse seansı bilgisi (POLİTİKA İÇERMEZ).
+    session: PRE (04:00-09:30 ET) | REGULAR (09:30-16:00 ET) | POST (16:00-20:00 ET) | CLOSED
+    Erken kapanış günlerinde REGULAR 13:00'te biter, POST 13:00-17:00 ET'dir.
+    """
+    now_utc = now_utc or datetime.now(timezone.utc)
+    et = to_eastern(now_utc)
+    d = et.date()
+    minute = et.hour * 60 + et.minute
+    info: Dict[str, Any] = {
+        "session": "CLOSED", "reason": "OUTSIDE_HOURS", "holiday": False, "early_close": False,
+        "et_time": et.strftime("%H:%M"), "et_date": d.isoformat(),
+        "minutes_since_open": None, "minutes_to_close": None,
     }
+    if d.weekday() >= 5:
+        info["reason"] = "WEEKEND"
+        return info
+    if d in us_market_holidays(d.year):
+        info["holiday"] = True
+        info["reason"] = "HOLIDAY"
+        return info
+
+    early = d in us_early_close_days(d.year)
+    info["early_close"] = early
+    open_m = 9 * 60 + 30
+    close_m = (13 * 60) if early else (16 * 60)
+    pre_m = 4 * 60
+    post_end = (17 * 60) if early else (20 * 60)
+
+    if open_m <= minute < close_m:
+        info.update(session="REGULAR", reason="", minutes_since_open=minute - open_m,
+                    minutes_to_close=close_m - minute)
+    elif pre_m <= minute < open_m:
+        info.update(session="PRE", reason="")
+    elif close_m <= minute < post_end:
+        info.update(session="POST", reason="")
+    return info
+
+
+# ---------------------------------------------------------------------------
+class MarketHoursValidator:
+    BIST_SYMBOLS = set(_BIST_SYMBOLS)
 
     US_SYMBOLS = {
         "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "GOOG", "META", "TSLA", "AVGO", "AMD",
@@ -29,29 +184,27 @@ class MarketHoursValidator:
         "INJUSDT", "APTUSDT", "TAOUSDT", "ARBUSDT", "BTC", "ETH", "SOL", "BNB", "XRP"
     }
 
+    # Politika sabitleri (yalnızca YENİ GİRİŞLER için)
+    OPEN_COOLDOWN_MIN = 30      # seans açılışından sonraki "fırtına kalkanı"
+    CLOSING_GUARD_MIN = 30      # kapanıştan önceki overnight-gap kalkanı
+
     @staticmethod
     def get_turkey_time() -> datetime:
-        # UTC + 3
+        # UTC + 3 (Türkiye yıl boyu UTC+3)
         return datetime.now(timezone.utc) + timedelta(hours=3)
 
     @classmethod
     def get_market_type(cls, symbol: str) -> str:
-        s = symbol.upper()
-        if s in ['BIST', 'NASDAQ', 'CRYPTO']:
-            return s
-        if s.startswith("BIST:") or s in cls.BIST_SYMBOLS:
-            return "BIST"
-        if s.startswith("BINANCE:") or s.startswith("CRYPTO:") or s.endswith("USDT") or (s.endswith("USD") and s != "USD") or s in cls.CRYPTO_SYMBOLS:
+        """Tek doğru kaynak: core.markets.classify_market"""
+        if symbol and symbol.upper() in cls.CRYPTO_SYMBOLS:
             return "CRYPTO"
-        clean = s.replace("BIST:", "").replace("NASDAQ:", "").replace("NYSE:", "").replace("BINANCE:", "").replace("USDT", "")
-        if clean in cls.BIST_SYMBOLS:
-            return "BIST"
-        if clean in cls.US_SYMBOLS or s.startswith("NASDAQ:"):
-            return "NASDAQ"
-        if clean in cls.CRYPTO_SYMBOLS:
-            return "CRYPTO"
-        return "NASDAQ"
+        return classify_market(symbol)
 
+    @staticmethod
+    def get_us_session(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+        return get_us_session(now_utc)
+
+    # -- Genel bakış (UI) ----------------------------------------------------
     @classmethod
     def get_market_overview(cls) -> Dict[str, Dict[str, Any]]:
         """Tüm piyasaların (CRYPTO, BIST, NASDAQ) anlık durumunu döndürür"""
@@ -61,189 +214,141 @@ class MarketHoursValidator:
         current_minute = trt.hour * 60 + trt.minute
         is_weekend = weekday >= 5
 
-        # BIST: Hafta içi 10:00 - 18:05
         bist_open = not is_weekend and (10 * 60 <= current_minute <= 18 * 60 + 5)
-        # NASDAQ: Hafta içi 16:30 - 23:00
-        nasdaq_open = not is_weekend and (16 * 60 + 30 <= current_minute <= 23 * 60)
-        # NASDAQ Pre-Market: 11:00 - 16:30 TSİ
-        nasdaq_pre = not is_weekend and (11 * 60 <= current_minute < 16 * 60 + 30)
-        # NASDAQ Post-Market: 23:00 - 03:00 TSİ (Geceyarısını geçer)
-        nasdaq_post = ((0 <= weekday <= 4) and current_minute > 23 * 60) or ((1 <= weekday <= 5) and current_minute < 3 * 60)
 
-        # Extended hours config check
         from core.config import settings
         ext_enabled = getattr(settings, "alpaca_extended_hours", True)
-        
+        us = get_us_session()
+        nasdaq_open = us["session"] == "REGULAR"
+        nasdaq_pre = us["session"] == "PRE"
+        nasdaq_post = us["session"] == "POST"
         nasdaq_is_active = nasdaq_open or (ext_enabled and (nasdaq_pre or nasdaq_post))
+
+        if nasdaq_open:
+            badge, text = "🟢 CANLI SEANS AÇIK", "ABD Normal Seans (Wall Street)"
+        elif nasdaq_pre and ext_enabled:
+            badge, text = "🟡 PRE-MARKET AKTİF", "Piyasa Öncesi İşlemler (Pre-Market)"
+        elif nasdaq_post and ext_enabled:
+            badge, text = "🟣 POST-MARKET AKTİF", "Piyasa Sonrası İşlemler (Post-Market)"
+        else:
+            reason = {"WEEKEND": "Hafta sonu", "HOLIDAY": "ABD resmi tatili"}.get(us["reason"], "Seans dışı")
+            badge, text = "🔴 PİYASA KAPALI", reason
 
         return {
             "CRYPTO": {
-                "market": "CRYPTO",
-                "is_open": True,
+                "market": "CRYPTO", "is_open": True,
                 "status_badge": "🟢 7/24 PİYASA AÇIK",
-                "session_text": "7/24 Kesintisiz Canlı Seans",
-                "hours": "7/24",
-                "trt_time": current_time_str
+                "session_text": "7/24 Kesintisiz Canlı Seans", "hours": "7/24",
+                "trt_time": current_time_str,
             },
             "BIST": {
-                "market": "BIST",
-                "is_open": bist_open,
+                "market": "BIST", "is_open": bist_open,
                 "status_badge": "🟢 CANLI SEANS AÇIK" if bist_open else "🔴 PİYASA KAPALI",
                 "session_text": "Hafta İçi 10:00 - 18:05 TSİ" if bist_open else "Seans Dışı (Hafta İçi 10:00 - 18:05 TSİ)",
-                "hours": "10:00 - 18:05 TSİ",
-                "trt_time": current_time_str
+                "hours": "10:00 - 18:05 TSİ", "trt_time": current_time_str,
             },
             "NASDAQ": {
-                "market": "NASDAQ",
-                "is_open": nasdaq_is_active,
-                "is_pre_market": nasdaq_pre,
-                "is_post_market": nasdaq_post,
-                "status_badge": "🟢 CANLI SEANS AÇIK" if nasdaq_open else ("🟡 PRE-MARKET AKTİF" if (nasdaq_pre and ext_enabled) else ("🟣 POST-MARKET AKTİF" if (nasdaq_post and ext_enabled) else "🔴 PİYASA KAPALI")),
-                "session_text": "Hafta İçi 16:30 - 23:00 TSİ (Wall Street)" if nasdaq_open else ("Piyasa Öncesi İşlemler (Pre-Market)" if nasdaq_pre else ("Piyasa Sonrası İşlemler (Post-Market)" if nasdaq_post else "Seans Dışı")),
-                "hours": "16:30 - 23:00 TSİ",
-                "trt_time": current_time_str
-            }
+                "market": "NASDAQ", "is_open": nasdaq_is_active,
+                "is_pre_market": nasdaq_pre, "is_post_market": nasdaq_post,
+                "status_badge": badge, "session_text": text,
+                "hours": "09:30 - 16:00 ET (TSİ karşılığı DST'ye göre 16:30-23:00 / 17:30-00:00)",
+                "et_time": us["et_time"], "early_close": us["early_close"], "trt_time": current_time_str,
+            },
         }
 
     @classmethod
-    def is_nasdaq_opening_gap_phase(cls, symbol: str) -> bool:
-        """
-        NASDAQ açılışındaki ilk 20 dakikalık yüksek volatilite/gap sürecini tespit eder.
-        """
+    def is_nasdaq_opening_gap_phase(cls, symbol: str, now: Optional[datetime] = None) -> bool:
+        """Normal seansın ilk 20 dakikası (yüksek volatilite/gap)."""
         if cls.get_market_type(symbol) != "NASDAQ":
             return False
-            
-        trt = cls.get_turkey_time()
-        if trt.weekday() >= 5:
-            return False
-            
-        current_minute = trt.hour * 60 + trt.minute
-        # US Summer Time: 16:30 - 23:00 TRT
-        # US Winter Time: 17:30 - 00:00 TRT (Basitlik için 16:30 veya 17:30 açılış kabul edilir, datetime ile dinamik)
-        
-        # Dinamik hesaplama: ABD piyasaları genelde TR saati ile 16:30 (Yaz) veya 17:30 (Kış) açılır.
-        # Biz burada güncel saati dikkate alacağız.
-        is_summer_time = (3 <= trt.month <= 10) # Basit yaz saati
-        market_open_minute = 16 * 60 + 30 if is_summer_time else 17 * 60 + 30
-        
-        # İlk 20 dakika
-        if market_open_minute <= current_minute <= (market_open_minute + 20):
-            return True
-        return False
+        s = get_us_session(now)
+        return s["session"] == "REGULAR" and s["minutes_since_open"] is not None and s["minutes_since_open"] <= 20
 
     @classmethod
-    def is_nasdaq_closing_soon(cls, symbol: str) -> bool:
-        """
-        NASDAQ kapanışına 30 dakika kaldığını tespit eder.
-        """
+    def is_nasdaq_closing_soon(cls, symbol: str, now: Optional[datetime] = None) -> bool:
+        """Kapanışa 30 dk ve altı kaldı (overnight gap riski)."""
         if cls.get_market_type(symbol) != "NASDAQ":
             return False
-            
-        trt = cls.get_turkey_time()
-        if trt.weekday() >= 5:
-            return False
-            
-        current_minute = trt.hour * 60 + trt.minute
-        is_summer_time = (3 <= trt.month <= 10)
-        market_close_minute = 23 * 60 if is_summer_time else 24 * 60
-        
-        # Kapanışa 30 dk kala
-        if (market_close_minute - 30) <= current_minute < market_close_minute:
-            return True
-        return False
+        s = get_us_session(now)
+        return s["session"] == "REGULAR" and s["minutes_to_close"] is not None and s["minutes_to_close"] <= cls.CLOSING_GUARD_MIN
 
+    # -- Ana kapı -------------------------------------------------------------
     @classmethod
-    def is_market_open(cls, symbol: str) -> Tuple[bool, str, Dict[str, Any]]:
+    def is_market_open(cls, symbol: str, now: Optional[datetime] = None,
+                       for_exit: bool = False) -> Tuple[bool, str, Dict[str, Any]]:
         """
-        Dönüş:
-        - is_open: bool (Piyasa şu anda aktif işlem saatinde mi?)
-        - status_message: str (Piyasa durumu ve çalışma saatleri açıklaması)
-        - details: Dict (Seans detayları)
+        Dönüş: (is_open, mesaj, detay)
+          is_open  : bu sembol için ŞU AN işlem gönderilebilir mi?
+          for_exit : True ise (SELL/CLOSE) giriş politikası kapıları uygulanmaz; yalnızca
+                     piyasa hiç açık değilse False döner (Alpaca emri açılışa kuyruklar).
         """
         market = cls.get_market_type(symbol)
-        trt = cls.get_turkey_time()
-        weekday = trt.weekday()  # 0: Pazartesi, ..., 4: Cuma, 5: Cumartesi, 6: Pazar
+        now_utc = (now or datetime.now(timezone.utc))
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        trt = now_utc.astimezone(timezone.utc) + timedelta(hours=3)
+        weekday = trt.weekday()
         current_time_str = trt.strftime("%H:%M")
         current_minute = trt.hour * 60 + trt.minute
 
-        # 1. KRİPTO (7/24 KESİNTİSİZ AÇIK - ASLA KİLİTLENMEZ)
+        # 1. KRİPTO — 7/24
         if market == "CRYPTO":
             return True, "🟢 Kripto Piyasası 7/24 Açık", {
-                "market": "CRYPTO", "is_open": True, "trt_time": current_time_str
-            }
+                "market": "CRYPTO", "is_open": True, "session": "REGULAR", "trt_time": current_time_str}
 
-        # 2. HİSSE SENETLERİ İÇİN AÇILIŞ FIRTINA KALKANI (Sadece İlgili Piyasaya Uygulanır)
-        is_summer_time = (3 <= trt.month <= 10)
-        us_open_minute = 16 * 60 + 30 if is_summer_time else 17 * 60 + 30
-        
-        if market == "BIST" and (10 * 60 <= current_minute < 10 * 60 + 30) and weekday < 5:
-            remaining_mins = (10 * 60 + 30) - current_minute
-            return False, f"🛑 FIRTINA KALKANI: Borsa İstanbul açılışının ilk 30 dakikasındayız (Yön Teyidi Bekleniyor). Kalan süre: {remaining_mins} dk.", {
-                "market": "BIST", "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "trt_time": current_time_str
-            }
-            
-        if market == "NASDAQ" and (us_open_minute <= current_minute < us_open_minute + 30) and weekday < 5:
-            remaining_mins = (us_open_minute + 30) - current_minute
-            return False, f"🛑 FIRTINA KALKANI: ABD Piyasası (Wall Street) açılışının ilk 30 dakikasındayız (Yön Teyidi Bekleniyor). Kalan süre: {remaining_mins} dk.", {
-                "market": "NASDAQ", "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "trt_time": current_time_str
-            }
-
-        # Hafta Sonu Kontrolü (Cumartesi & Pazar)
-        if weekday >= 5:
-            day_name = "Cumartesi" if weekday == 5 else "Pazar"
-            return False, f"🔴 PİYASA KAPALI: Hafta sonu ({day_name}). İşlem saatleri dışındadır.", {
-                "market": market, "is_open": False, "reason": "WEEKEND", "trt_time": current_time_str
-            }
-
-        # 2. BORSA İSTANBUL (BIST)
-        # Hafta içi 10:00 - 18:05 TRT
+        # 2. BIST — hafta içi 10:00-18:05 TSİ (yalnızca simülasyon)
         if market == "BIST":
-            bist_open_minute = 10 * 60       # 10:00
-            bist_close_minute = 18 * 60 + 5  # 18:05
-            current_minute = trt.hour * 60 + trt.minute
+            if weekday >= 5:
+                return False, "🔴 PİYASA KAPALI: Hafta sonu.", {
+                    "market": "BIST", "is_open": False, "reason": "WEEKEND", "trt_time": current_time_str}
+            if not (10 * 60 <= current_minute <= 18 * 60 + 5):
+                return False, f"🔴 BIST KAPALI: Seans dışı (10:00-18:05 TSİ). Şu an: {current_time_str} TSİ", {
+                    "market": "BIST", "is_open": False, "reason": "OUTSIDE_HOURS", "trt_time": current_time_str}
+            if not for_exit and current_minute < 10 * 60 + 30:
+                rem = (10 * 60 + 30) - current_minute
+                return False, f"🛑 FIRTINA KALKANI: BIST açılışının ilk 30 dakikası. Kalan: {rem} dk.", {
+                    "market": "BIST", "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "trt_time": current_time_str}
+            return True, f"🟢 BIST Seansı Açık ({current_time_str} TSİ)", {
+                "market": "BIST", "is_open": True, "session": "REGULAR", "trt_time": current_time_str}
 
-            if bist_open_minute <= current_minute <= bist_close_minute:
-                return True, f"🟢 BIST Seansı Açık ({current_time_str} TRT)", {
-                    "market": "BIST", "is_open": True, "trt_time": current_time_str, "hours": "10:00 - 18:05 TRT"
-                }
-            else:
-                return False, f"🔴 BIST KAPALI: Seans saatleri dışındadır (İşlem Saatleri: Hafta İçi 10:00 - 18:05 TRT). Şu an: {current_time_str} TRT", {
-                    "market": "BIST", "is_open": False, "reason": "OUTSIDE_HOURS", "trt_time": current_time_str, "hours": "10:00 - 18:05 TRT"
-                }
+        # 3. ABD (NASDAQ/NYSE) — America/New_York saatiyle
+        us = get_us_session(now_utc)
+        base = {"market": "NASDAQ", "trt_time": current_time_str, "et_time": us["et_time"],
+                "early_close": us["early_close"]}
+        sess = us["session"]
 
-        # 3. ABD BORSALARI (NASDAQ / NYSE)
-        # Düzenli Seans: 16:30 - 23:00 TRT (09:30 - 16:00 ET)
-        # Pre-Market: 11:00 - 16:30 TRT
-        if market == "NASDAQ":
-            us_open_minute = 16 * 60 + 30    # 16:30 TRT
-            us_close_minute = 23 * 60        # 23:00 TRT
-            current_minute = trt.hour * 60 + trt.minute
-            
-            from core.config import settings
-            ext_enabled = getattr(settings, "alpaca_extended_hours", True)
+        if sess == "CLOSED":
+            reason = us["reason"] or "OUTSIDE_HOURS"
+            label = {"WEEKEND": "Hafta sonu", "HOLIDAY": "ABD resmi tatili"}.get(reason, "Seans dışı")
+            return False, f"🔴 NASDAQ KAPALI: {label}. ET: {us['et_time']} / TSİ: {current_time_str}", {
+                **base, "is_open": False, "reason": reason, "session": "CLOSED"}
 
-            if us_open_minute <= current_minute <= us_close_minute:
-                return True, f"🟢 NASDAQ / ABD Seansı Açık ({current_time_str} TRT)", {
-                    "market": "NASDAQ", "is_open": True, "trt_time": current_time_str, "hours": "16:30 - 23:00 TRT"
-                }
-            elif (11 * 60) <= current_minute < us_open_minute:
-                if ext_enabled:
-                    return True, f"🟡 NASDAQ Pre-Market (Otonom İşlemlere Açık) ({current_time_str} TRT)", {
-                        "market": "NASDAQ", "is_open": True, "session": "PRE_MARKET", "trt_time": current_time_str
-                    }
-                else:
-                    return False, f"🟡 NASDAQ Pre-Market Açık Ancak Otonom İşlemlere Kapalı ({current_time_str} TRT)", {
-                        "market": "NASDAQ", "is_open": False, "session": "PRE_MARKET", "trt_time": current_time_str
-                    }
-            else:
-                if ext_enabled and ((current_minute > us_close_minute and weekday in [0, 1, 2, 3, 4]) or (current_minute < 3 * 60 and weekday in [1, 2, 3, 4, 5])):
-                    return True, f"🟣 NASDAQ Post-Market (Otonom İşlemlere Açık) ({current_time_str} TRT)", {
-                        "market": "NASDAQ", "is_open": True, "session": "POST_MARKET", "trt_time": current_time_str
-                    }
-                return False, f"🔴 NASDAQ KAPALI: Seans saatleri dışındadır. Şu an: {current_time_str} TRT", {
-                    "market": "NASDAQ", "is_open": False, "reason": "OUTSIDE_HOURS", "trt_time": current_time_str, "hours": "16:30 - 23:00 TRT"
-                }
+        if sess == "REGULAR":
+            if not for_exit:
+                since = us["minutes_since_open"]
+                if since < cls.OPEN_COOLDOWN_MIN:
+                    rem = cls.OPEN_COOLDOWN_MIN - since
+                    return False, (f"🛑 FIRTINA KALKANI: ABD açılışının ilk {cls.OPEN_COOLDOWN_MIN} dakikası "
+                                   f"(yön teyidi bekleniyor). Kalan: {rem} dk."), {
+                        **base, "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "session": "REGULAR"}
+                to_close = us["minutes_to_close"]
+                if to_close <= cls.CLOSING_GUARD_MIN:
+                    return False, (f"[KAPANIŞ GAP KALKANI] Kapanışa {to_close} dk kaldı. "
+                                   f"Overnight gap riskine karşı yeni alım yasak."), {
+                        **base, "is_open": False, "reason": "CLOSING_GAP_PROTECTION", "session": "REGULAR",
+                        "minutes_to_close": to_close}
+            return True, f"🟢 NASDAQ / ABD Seansı Açık ({current_time_str} TSİ)", {
+                **base, "is_open": True, "session": "REGULAR"}
 
-        return True, "🟢 Piyasa Açık", {"market": market, "is_open": True}
+        # PRE / POST
+        from core.config import settings
+        ext_enabled = getattr(settings, "alpaca_extended_hours", True)
+        label = "Pre-Market" if sess == "PRE" else "Post-Market"
+        if ext_enabled or for_exit:
+            return True, f"🟡 NASDAQ {label} (genişletilmiş saat işlemlerine açık) ({current_time_str} TSİ)", {
+                **base, "is_open": True, "session": f"{sess}_MARKET"}
+        return False, f"🟡 NASDAQ {label} açık ancak otonom işlemlere kapalı ({current_time_str} TSİ)", {
+            **base, "is_open": False, "reason": "EXTENDED_HOURS_DISABLED", "session": f"{sess}_MARKET"}
+
 
 market_hours_validator = MarketHoursValidator()

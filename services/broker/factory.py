@@ -1,3 +1,4 @@
+from typing import Optional
 from core.logger import logger
 from services.broker.base import BaseBroker
 
@@ -7,16 +8,22 @@ _alpaca_live_instance = None
 _binance_paper_instance = None
 _binance_live_instance = None
 
-def get_broker(broker_name: str = "ALPACA", paper: bool = True) -> BaseBroker:
+def get_broker(broker_name: str = "ALPACA", paper: Optional[bool] = None) -> BaseBroker:
     """
     Factory function to get the appropriate broker bridge instance.
     Paper ve Live modları birbirinden izole tutulur — mod geçişinde
     yanlış broker kullanılması önlenir.
+
+    paper=None  -> ayarlardan TEK KARARLA çözülür (settings.alpaca_paper / settings.binance_paper).
+    (Eski varsayılan paper=True idi: `get_broker(name)` çağıran ~8 yer LIVE modda bile PAPER hesabı
+     kullanıyordu; ör. trailing-stop güncellemeleri paper hesaba gidip canlı emri hiç güncellemiyordu.)
     """
+    from core.config import settings
+    broker_name = broker_name.upper()
+    if paper is None:
+        paper = settings.binance_paper if broker_name == "BINANCE" else settings.alpaca_paper
     global _alpaca_paper_instance, _alpaca_live_instance
     global _binance_paper_instance, _binance_live_instance
-
-    broker_name = broker_name.upper()
 
     if broker_name == "ALPACA":
         from services.broker.alpaca_bridge import AlpacaBroker
@@ -32,7 +39,10 @@ def get_broker(broker_name: str = "ALPACA", paper: bool = True) -> BaseBroker:
             return _alpaca_live_instance
     elif broker_name == "BINANCE":
         from services.broker.binance_bridge import BinanceBroker
-        if paper:
+        # Binance TR'de testnet yok: crypto_live_override=True (varsayılan, kullanıcının HYBRID kararı) iken
+        # TR her zaman canlıdır; False yapılırsa PAPER modda gerçekten simülasyona düşer.
+        is_live = (not paper) or (bool(getattr(settings, "binance_is_tr", False)) and bool(settings.crypto_live_override))
+        if not is_live:
             if _binance_paper_instance is None:
                 logger.info("[BROKER FACTORY] BinanceBroker PAPER (Testnet) instance oluşturuldu.")
                 _binance_paper_instance = BinanceBroker(paper=True)

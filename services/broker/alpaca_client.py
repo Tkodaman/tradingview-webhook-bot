@@ -168,10 +168,12 @@ class AlpacaClient:
             return {"status": "error", "reason": str(e)}
 
     def sync_open_positions(self) -> list:
+        # Hata durumları [] DEĞİL None döner: [] 'broker'da pozisyon yok' demektir ve çağıran hayalet temizliği
+        # gerçek pozisyonu silebilirdi (anahtar yok / devre kesici / 401-403-429).
         if not self.api_key or not self.api_secret:
-            return []
+            return None
         if not self._check_circuit_breaker():
-            return []
+            return None
             
         try:
             import requests
@@ -189,7 +191,7 @@ class AlpacaClient:
             elif response.status_code in [401, 403, 429]:
                 self._register_api_result(False)
                 logger.error(f"❌ [ALPACA SYNC ERROR] {response.status_code} - {response.text}")
-                return []
+                return None
             else:
                 self._register_api_result(False)
                 logger.error(f"❌ [ALPACA SYNC ERROR] {response.status_code} - {response.text}")

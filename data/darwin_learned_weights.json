@@ -1,0 +1,88 @@
+{
+  "proven_winners": {
+    "PENDLEUSDT": {
+      "score_bonus": 3.5,
+      "max_gain": 2.36,
+      "target_runway": 5.2,
+      "updated_at": "2026-10-14 16:47",
+      "expires_at": 1792007223.6853747,
+      "reason": "2 Saatlik Darwin Döngüsünde Hedefe Ulaştı (+%2.36)"
+    },
+    "HON": {
+      "score_bonus": 3.5,
+      "max_gain": 1.54,
+      "target_runway": 0.7,
+      "updated_at": "2026-10-14 16:50",
+      "expires_at": 1792007440.3382926,
+      "reason": "2 Saatlik Darwin Döngüsünde Hedefe Ulaştı (+%1.54)"
+    },
+    "WDAY": {
+      "score_bonus": 3.5,
+      "max_gain": 1.67,
+      "target_runway": 1.1,
+      "updated_at": "2026-10-14 16:50",
+      "expires_at": 1792007440.3382926,
+      "reason": "2 Saatlik Darwin Döngüsünde Hedefe Ulaştı (+%1.67)"
+    },
+    "CSCO": {
+      "score_bonus": 3.5,
+      "max_gain": 0.72,
+      "target_runway": 0.7,
+      "updated_at": "2026-10-14 17:03",
+      "expires_at": 1792008217.1600046,
+      "reason": "2 Saatlik Darwin Döngüsünde Hedefe Ulaştı (+%0.72)"
+    },
+    "TMUS": {
+      "score_bonus": 3.5,
+      "max_gain": 0.97,
+      "target_runway": 1.1,
+      "updated_at": "2026-10-14 19:04",
+      "expires_at": 1792015468.3147235,
+      "reason": "2 Saatlik Darwin Döngüsünde Hedefe Ulaştı (+%0.97)"
+    }
+  },
+  "penalized_symbols": {
+    "NEARUSDT": {
+      "score_penalty": -7.0,
+      "loss_pct": -1.8,
+      "updated_at": "2026-10-14 16:21",
+      "expires_at": 1792005684.7850714,
+      "reason": "2 Saatlik Darwin Döngüsünde Sahte Kırılım / Kayıp (%-1.80)"
+    },
+    "ARUSDT": {
+      "score_penalty": -7.0,
+      "loss_pct": -1.81,
+      "updated_at": "2026-10-14 16:21",
+      "expires_at": 1792005684.7850714,
+      "reason": "2 Saatlik Darwin Döngüsünde Sahte Kırılım / Kayıp (%-1.81)"
+    },
+    "NXPI": {
+      "score_penalty": -7.0,
+      "loss_pct": -1.94,
+      "updated_at": "2026-10-14 16:47",
+      "expires_at": 1792007223.6853747,
+      "reason": "2 Saatlik Darwin Döngüsünde Sahte Kırılım / Kayıp (%-1.94)"
+    }
+  },
+  "last_updated": "2026-10-14 21:04",
+  "regime_group_adaptations": {
+    "CRYPTO": {
+      "group_score_boost": -2.0,
+      "status": "DEFENSIVE (-2.0p, WinRate %0.0)",
+      "regime": "STABLE_TREND",
+      "updated_at": "2026-10-14 21:04"
+    },
+    "NASDAQ": {
+      "group_score_boost": 0.0,
+      "status": "BALANCED (%50.0)",
+      "regime": "STABLE_TREND",
+      "updated_at": "2026-10-14 21:04"
+    },
+    "BIST": {
+      "group_score_boost": -2.0,
+      "status": "DEFENSIVE (-2.0p, WinRate %0.0)",
+      "regime": "STABLE_TREND",
+      "updated_at": "2026-10-14 21:04"
+    }
+  }
+}

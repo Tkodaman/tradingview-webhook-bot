@@ -344,6 +344,10 @@ async def job_active_trade_reporter(context: ContextTypes.DEFAULT_TYPE):
                 sym = r.get("symbol", "BİLİNMİYOR")
                 content = r.get("content", "")
                 
+                # Çöp / Quota / 429 hata çıktılarını ASLA Telegram'a atma
+                if not content or "Rapor Hazırlanamadı" in content or "429" in content or "quota" in content.lower():
+                    continue
+                
                 clean_content = content.replace("**", "*")
                 msg = f"🎖️ *KESİNLEŞMİŞ SAVAŞ EMRİ ({sym})*\n\n{clean_content}"
                 
@@ -373,55 +377,10 @@ async def job_active_trade_reporter(context: ContextTypes.DEFAULT_TYPE):
         logger.warning(f"Active Trade Reporter Hatası: {e}")
 
 async def job_thought_stream_reporter(context: ContextTypes.DEFAULT_TYPE):
-    # 🛡️ SEYRELTME KURALI: Telegram'ı rutin düşünce/hacim akışlarıyla spama boğma!
-    # Sadece ve sadece seviyesi 'ERROR' olan kritik acil durumlar iletilir.
-    if not ALLOWED_CHAT_ID or is_flood_limited(): return
-    try:
-        import os
-        import requests
-        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
-        url = f"{api_url}/api/analytics/thought-stream"
-        res = await asyncio.to_thread(requests.get, url, timeout=15)
-        if res.status_code == 200:
-            data = res.json()
-            thoughts = data.get("thoughts", [])
-            
-            if "sent_thoughts" not in context.bot_data:
-                context.bot_data["sent_thoughts"] = []
-                
-            for t in reversed(thoughts):
-                uid = str(t.get("id"))
-                if uid not in context.bot_data["sent_thoughts"]:
-                    context.bot_data["sent_thoughts"].append(uid)
-                    
-                    if len(context.bot_data["sent_thoughts"]) > 30:
-                        context.bot_data["sent_thoughts"].pop(0)
-                        
-                    level = t.get("level", "INFO")
-                    # SADECE KRİTİK ALARMLARI İLET (ERROR), RUTİN İÇ SESLERİ TELEGRAM'A ATMA!
-                    if level != "ERROR":
-                        continue
-                        
-                    sym = t.get("symbol", "")
-                    title = t.get("category", "KRİTİK UYARI")
-                    content = t.get("message", "")
-                    
-                    msg = f"🚨 *{title}*\n\n*{sym}* - {content}"
-                    try:
-                        await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
-                    except Exception as exc:
-                        exc_str = str(exc)
-                        if "Flood control" in exc_str or "Retry in" in exc_str or "429" in exc_str:
-                            m = re.search(r"Retry in (\d+)", exc_str)
-                            sec = int(m.group(1)) if m else 300
-                            register_flood_cooldown(sec)
-                            break
-                        try:
-                            await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
-                        except Exception:
-                            pass
-    except Exception as e:
-        logger.warning(f"Thought Stream Reporter Hatası: {e}")
+    # 🛡️ TELEGRAM ÇÖP MESAJ ENGELLEYİCİ:
+    # Rutin tarayıcı redleri (SPOOF TESPİTİ, hacimli satış filtreleri vb.) iç ses havuzunda (Web Dashboard) kalır.
+    # Kullanıcı direktifi doğrultusunda Telegram bildirim kirliliğini önlemek için tamamen susturuldu.
+    return
 
 async def job_15m_quarterly_report(context: ContextTypes.DEFAULT_TYPE):
     """

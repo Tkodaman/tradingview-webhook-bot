@@ -28,6 +28,9 @@ class YuceDivanOracle:
         veto_reason = ""
         veto_agent = ""
         
+        # Skor ölçeği normalizasyonu (auto_runner skoru 0-15 iken 0-100 ölçeğine çekilir)
+        score_100 = (current_score * 10.0) if current_score <= 20.0 else current_score
+
         # 1. Savcı İncelemesi (Aşırı Şişme veya Tuzak)
         if rsi > 75:
             approved = False
@@ -41,10 +44,10 @@ class YuceDivanOracle:
             veto_reason = f"Hacim çok cılız ({volume_ratio:.2f}x). Karanlık Havuzda para girişi teyidi YOK!"
             
         # 3. Kriz Mühendisi İncelemesi (Bıçak Yakalama)
-        elif rsi < 30 and current_score < 60:
+        elif rsi < 30 and score_100 < 45.0:
             approved = False
             veto_agent = "☣️ Kriz Mühendisi"
-            veto_reason = "Bıçak düşüyor! Stress testi negatif, bu seviyeden dönme ihtimali bütçeyi tehdit eder."
+            veto_reason = f"Bıçak düşüyor! Zayıf skor ({score_100:.1f}), bu seviyeden dönme ihtimali bütçeyi tehdit eder."
 
         if approved:
             admin_msg = f"Komutanım, {symbol} için 7'li Konsey [ONAY] verdi! 🎯 Keskin Nişancı füzeyi ateşliyor (Skor: {current_score:.1f})"

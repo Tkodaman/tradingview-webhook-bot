@@ -51,14 +51,18 @@ class SocialFomoAgent:
     """Anlık Sosyal Medya FOMO ve Haber Akışı Dedektifi (Yürütme Birimi)"""
     def evaluate(self, signal: Any) -> Dict[str, Any]:
         indicators = getattr(signal, 'indicators', {}) or {}
-        # Yavaş LLM sorguları (Donukluk) yerine anlık hesaplanmış kantitatif FOMO verisi kullanılır
+        # Yavaş LLM sorguları yerine anlık hesaplanmış kantitatif FOMO / Sentiment verisi kullanılır
         fomo_score = int(indicators.get("fomo_score", indicators.get("fear_greed", 50)))
         
         if fomo_score > 80:
             return {"approved": True, "score": 100, "reason": f"AŞIRI FOMO! Sosyal Medya Coşkusu (Skor: {fomo_score}) - Bütçe Esnetilebilir."}
-        elif fomo_score < 30:
-            return {"approved": False, "score": 10, "reason": f"RİSK: Toksik Akış / Kötü Haber Korkusu (Skor: {fomo_score})"}
-        return {"approved": True, "score": fomo_score, "reason": f"Sosyal Duyarlılık Nötr (Skor: {fomo_score})"}
+        elif fomo_score < 15:
+            # Sadece ekstrem krizde temkinli dip skoru ver, felç yaratma
+            return {"approved": True, "score": 45, "reason": f"EKSTREM KORKU (Skor: {fomo_score}) - Temkinli Dip Tepki Fırsatı."}
+        elif fomo_score < 35:
+            # Korku ve Şüphe = Akıllı Para Akümülasyonu
+            return {"approved": True, "score": 65, "reason": f"Korku/Şüphe Dönemi (Skor: {fomo_score}) - Akıllı Para Akümülasyonu."}
+        return {"approved": True, "score": max(55, fomo_score), "reason": f"Sosyal Duyarlılık Dengeli (Skor: {fomo_score})"}
 
 class MarketRegimeAgent:
     """Piyasa Trendi ve Rejim Analisti (Hummingbot Konsepti Entegreli)"""
@@ -192,8 +196,10 @@ class AutonomousCouncil:
             or indicators.get("is_missile", False)
             or any("MISSILE" in str(tag).upper() or "FÜZE" in str(tag).upper() for tag in macro_tags)
         )
-
-        min_pass_score = 65.0 if is_missile_candidate else 75.0
+        # 🚀 AKICI VE SONUÇ ODAKLI BARAJ DÜZENLEMESİ (ANALİZ FELCİ KIRILDI)
+        # Katı 75 barajı ortalama 63-70 alan yüksek potansiyelli işlemleri gereksiz eliyordu.
+        # Yeni Eşik: Standart varlıklar için 60.0, FÜZE ADAYLARI için 52.0
+        min_pass_score = 52.0 if is_missile_candidate else 60.0
 
         # HUMMINGBOT GRID MODE KONTROLÜ
         if results["REGIME"].get("mode") == "GRID" and total_score >= min_pass_score:

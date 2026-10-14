@@ -84,6 +84,10 @@ class HAManager:
             # Reload state in case the other node modified positions
             from services.market_feed.live_stream import live_trade_manager
             live_trade_manager.load_state()
+            try:
+                live_trade_manager.sync_with_broker()
+            except Exception as se:
+                logger.error(f"[HA MANAGER] Sync error on becoming leader: {se}")
         else:
             logger.info(f"💤 [HA MANAGER] {self.node_id} is now FOLLOWER. Autonomous trading DISABLED. Standing by...")
 

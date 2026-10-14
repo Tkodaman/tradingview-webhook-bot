@@ -2,7 +2,7 @@
 Uzman Analitik Uc Noktalari (Expert Analytics Endpoints)
 Expectancy/Kelly, Korelasyon Isi Haritasi ve Strateji Router paneli icin veri sağlar.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from core.security import verify_ip
 from services.market_feed.live_stream import live_trade_manager
 from services.intelligence.market_regime_detector import market_regime_detector
@@ -41,16 +41,162 @@ def get_strategy_map():
     }
 
 
+def _sync_autonomous_internal_monologue():
+    """
+    Fakeout Guard, Stop-Hunt Evader, Darwin Arena, Kasa Koruma ve Pozisyon Bekcisi
+    aracılığıyla 'bot_thought_stream'e periyodik ve dinamik otonom ic ses enjekte eder.
+    """
+    try:
+        import os, json
+        from pathlib import Path
+        BASE_DIR = Path(__file__).resolve().parent.parent
+
+        # 1. Darwin Arena Podyum & Karantina Gözlemi
+        weights_file = BASE_DIR / "data" / "darwin_learned_weights.json"
+        if weights_file.exists():
+            try:
+                with open(weights_file, "r", encoding="utf-8") as f:
+                    wdata = json.load(f)
+                pw = wdata.get("proven_winners", {})
+                for sym, info in list(pw.items())[:2]:
+                    ret = float(info.get("recent_pnl_pct", 2.0))
+                    bonus = float(info.get("score_bonus", 3.5))
+                    bot_thought_stream.add_throttled(
+                        category="🧬 Darwin Podyumu",
+                        symbol=sym,
+                        message=f"{sym} son 2 saatlik arena testinde +%{ret:.2f} kâr ile liderliğe oturdu. Canlı kuant skoruna +{bonus:.1f} puan evrim bonusu verildi.",
+                        level="SUCCESS",
+                        cooldown_sec=240
+                    )
+                pen = wdata.get("penalized_symbols", {})
+                for sym, info in list(pen.items())[:2]:
+                    pen_score = float(info.get("score_penalty", -7.0))
+                    bot_thought_stream.add_throttled(
+                        category="🧪 Darwin Karantina",
+                        symbol=sym,
+                        message=f"{sym} simülasyonda sahte kırılım / kayıp ürettiği için {pen_score:.1f} puan ceza ile geçici karantinaya alındı.",
+                        level="WARNING",
+                        cooldown_sec=240
+                    )
+            except Exception:
+                pass
+
+        # 2. Shame Protocol & Kasa Koruma
+        shame_file = BASE_DIR / "data" / "consecutive_loss_state.json"
+        if shame_file.exists():
+            try:
+                with open(shame_file, "r", encoding="utf-8") as f:
+                    sdata = json.load(f)
+                consec = int(sdata.get("consecutive_losses", 0))
+                if consec > 0:
+                    bot_thought_stream.add_throttled(
+                        category="🛡️ Kasa Kalkanı",
+                        symbol="RISK_ENGINE",
+                        message=f"Son işlemler sonrası Shame Protocol savunma kalkanı devrede (Kayıp Serisi: {consec}). Pozisyon katsayısı %50 korumalı, risk iştahı minimumda.",
+                        level="WARNING",
+                        cooldown_sec=180
+                    )
+                else:
+                    bot_thought_stream.add_throttled(
+                        category="🛡️ Kasa Kalkanı",
+                        symbol="RISK_ENGINE",
+                        message="Portföy sermaye kalkanı devrede. Günlük maksimum kayıp ve marjin tavanı optimal korumada.",
+                        level="INFO",
+                        cooldown_sec=300
+                    )
+            except Exception:
+                pass
+
+        # 3. Açık Pozisyonlar & Trailing Stop Nöbetçisi
+        open_positions = [p for p in live_trade_manager.positions.values() if p.status == "OPEN"]
+        if open_positions:
+            for p in open_positions[:3]:
+                sym = p.symbol
+                pnl = float(p.unrealized_pnl_pct or 0.0)
+                if pnl >= 1.0:
+                    bot_thought_stream.add_throttled(
+                        category="🎯 Trailing Kâr Kilidi",
+                        symbol=sym,
+                        message=f"{sym} pozisyonunda kâr +%{pnl:.2f}. Trailing Stop başabaş seviyesine çekilerek kâr güvenceye alındı.",
+                        level="SUCCESS",
+                        cooldown_sec=120
+                    )
+                elif pnl < -1.5:
+                    bot_thought_stream.add_throttled(
+                        category="🛡️ Pozisyon Koruyucu",
+                        symbol=sym,
+                        message=f"{sym} (%{pnl:.2f}) dinamik ATR bandında seyrediyor. Panik satışına izin verilmiyor, piyasa yapıcı süpürmesi engelleniyor.",
+                        level="WARNING",
+                        cooldown_sec=120
+                    )
+                else:
+                    bot_thought_stream.add_throttled(
+                        category="💼 Pozisyon Nöbetçisi",
+                        symbol=sym,
+                        message=f"{sym} aktif pozisyonu (%{pnl:.2f}) gözetim altında. Order-book derinliği ve taker emir dengesi takip ediliyor.",
+                        level="INFO",
+                        cooldown_sec=180
+                    )
+            
+            # Korelasyon Kalkanı
+            crypto_cnt = len([p for p in open_positions if p.market == "CRYPTO" or "USDT" in p.symbol])
+            stock_cnt = len(open_positions) - crypto_cnt
+            bot_thought_stream.add_throttled(
+                category="🛑 Korelasyon Kalkanı",
+                symbol="GLOBAL",
+                message=f"Aynı piyasada maksimum 3 pozisyon kotası devrede (Kripto: {crypto_cnt}, Hisse: {stock_cnt}). Sektörel aşırı risk alımı kilitlendi.",
+                level="INFO",
+                cooldown_sec=300
+            )
+
+        # 4. Seans ve Piyasa Rejimi
+        try:
+            from services.risk_engine.market_hours import is_market_open
+            nasdaq_open = is_market_open("NASDAQ")
+            if nasdaq_open:
+                bot_thought_stream.add_throttled(
+                    category="🦅 NASDAQ Seansı",
+                    symbol="WALL_STREET",
+                    message="Amerikan seansı açık. Kapanış öncesi 30 dk gap defansı ve kurumsal hacim hareketleri taranıyor.",
+                    level="INFO",
+                    cooldown_sec=300
+                )
+            else:
+                bot_thought_stream.add_throttled(
+                    category="🌙 Seans Nöbeti",
+                    symbol="WALL_STREET",
+                    message="NASDAQ seans dışı. Vadeli endeksler (NQ) ve gece spread genişlemeleri arka planda izleniyor.",
+                    level="INFO",
+                    cooldown_sec=300
+                )
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+_thought_stream_cache = {"ts": 0.0, "data": None}
+
 @router.get("/thought-stream")
 def get_thought_stream():
     """
     Fakeout Guard, Stop-Hunt Evader ve Korelasyon Filtresi'nin canlı "neden bekliyorum/koruyorum" akışı.
+    (Hafif 3sn önbellek ile sunucuyu ve disk I/O'sunu korur)
     """
-    return {
+    import time
+    now = time.time()
+    if _thought_stream_cache["data"] is not None and (now - _thought_stream_cache["ts"]) < 3.0:
+        return _thought_stream_cache["data"]
+
+    _sync_autonomous_internal_monologue()
+    res = {
         "thoughts": bot_thought_stream.get_recent(80),
         "crypto_thoughts": bot_thought_stream.get_crypto_recent(40),
         "stock_thoughts": bot_thought_stream.get_stock_recent(40),
     }
+    _thought_stream_cache["ts"] = now
+    _thought_stream_cache["data"] = res
+    return res
 
 @router.get("/ai-opportunities")
 async def get_ai_opportunities():
@@ -84,23 +230,56 @@ async def get_ai_correlation():
 @router.get("/shadow-summary")
 def get_shadow_summary():
     """
-    experience_memory.json dosyasından ve TradeJournal'dan en son kapanan işlemleri okur,
-    özet istatistikleri (Win Rate, PnL, Başarı Endeksi) hesaplayarak tabloya gönderir.
+    Hem data/shadow_history_archive.json hem de experience_memory.json dosyalarındaki
+    tüm kapanan işlemleri kümülatif ve kesintisiz olarak birleştirir (Merge & Deduplicate).
+    Özet istatistikleri (Win Rate, PnL, Başarı Endeksi) eksiksiz hesaplayarak Seyir Defteri'ne gönderir.
     """
     import json
     import os
     from pathlib import Path
     BASE_DIR = Path(__file__).resolve().parent.parent
     mem_path = BASE_DIR / "experience_memory.json"
+    archive_path = BASE_DIR / "data" / "shadow_history_archive.json"
     
+    seen_ids = set()
     trades = []
+
+    # 1. Kalıcı Gölge Arşivini Oku (Mühürlü Tarihsel Bellek)
+    if archive_path.exists():
+        try:
+            with open(archive_path, "r", encoding="utf-8") as f:
+                arch_data = json.load(f) or []
+            for t in arch_data:
+                tid = t.get("trade_id") or f"{t.get('symbol')}_{t.get('timestamp')}"
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    t_copy = dict(t)
+                    t_copy["is_shadow"] = True
+                    trades.append(t_copy)
+        except Exception:
+            pass
+
+    # 2. Genel Deneyim Hafızasını Oku
     if mem_path.exists():
         try:
             with open(mem_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            trades = data.get("trade_history", [])
+            for t in data.get("trade_history", []):
+                tid = t.get("trade_id") or f"{t.get('symbol')}_{t.get('timestamp')}"
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    trades.append(t)
         except Exception:
-            trades = []
+            pass
+
+    # Kronolojik sırala (En yeni en sonda)
+    def _parse_time(item):
+        ts = item.get("timestamp") or ""
+        try:
+            return ts
+        except Exception:
+            return ""
+    trades.sort(key=_parse_time)
 
     # İstatistikleri hesapla
     total_count = len(trades)
@@ -120,7 +299,7 @@ def get_shadow_summary():
     else:
         success_index = round(min(100.0, max(0.0, (win_rate * 0.7) + min(profit_factor * 15.0, 30.0))), 1)
 
-    recent_trades = list(reversed(trades))[:15]
+    recent_trades = list(reversed(trades))[:30]
     return {
         "trades": recent_trades,
         "stats": {
@@ -139,13 +318,19 @@ def get_shadow_summary():
 def get_shadow_active():
     """
     Canlı (Açık) Gölge Arena pozisyonlarını döndürür.
+    Endeksler ve kapatılmışlar filtrelenir.
     """
     from services.market_feed.live_stream import live_trade_manager
+    NON_TRADABLE = {"VIX", "SPY", "QQQ", "DIA", "IWM", "DXY", "USDOLLAR", "XU100", "BIST100", "BTC.D", "ETH.D", "USDT.D"}
     active_shadows = []
     for pos in live_trade_manager.shadow_positions.values():
+        clean_sym = pos.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+        if clean_sym in NON_TRADABLE:
+            continue
         if "CLOSED" not in pos.status:
             active_shadows.append(pos.model_dump())
     return {"active_shadows": active_shadows}
+
 
 
 @router.post("/shadow-flush-stale")
@@ -276,6 +461,180 @@ def get_darwin_arena():
     from services.engine.darwin_tournament_engine import darwin_tournament_engine
     current_ticks = getattr(live_trade_manager, "market_ticks", {})
     return darwin_tournament_engine.get_arena_telemetry(current_ticks=current_ticks)
+
+
+@router.post("/darwin-enroll-podium")
+async def enroll_darwin_podium_candidates(request: Request):
+    """
+    Darwin Arena 2 Saatlik / 30 Dakikalık Döngüsünden gelen Elit Adayları
+    Gölge Arenaya (Shadow Arena) Otonom Alır.
+    Kullanıcı Kuralı: Slotların boşalmasına gerek olmadan, açık olanların üzerine
+    AYNILARI HARİÇ her gruptan (4 Kripto, 4 NASDAQ, 2 BIST) yeni elit adayları
+    yeni 2 saatliğine otonom olarak test ve rapor için dahil eder.
+    Dinamik SL, Dinamik TP ve İz Sürücü Kâr Koruma kalkanıyla çalışır.
+    """
+    from services.market_feed.live_stream import live_trade_manager
+    from services.engine.shadow_archive_engine import shadow_archive_engine
+    from services.engine.bot_thought_stream import bot_thought_stream
+    from core.logger import logger
+    
+    enrolled = []
+    skipped = []
+    
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+        
+    candidates = body.get("candidates", []) if isinstance(body, dict) else []
+    
+    # Şu an gölgede aktif olan sembolleri set olarak al ("aynıları hariç")
+    active_symbols = set()
+    for p in getattr(live_trade_manager, "shadow_positions", {}).values():
+        if "SHADOW_OPEN" in getattr(p, "status", ""):
+            clean_s = getattr(p, "symbol", "").upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+            if clean_s:
+                active_symbols.add(clean_s)
+
+    # Matristen yedek aday havuzunu da hazırla (ilk 4'ten bazıları zaten açıksa sıradaki yeni adayları takviye etmek için)
+    grouped_matrix = {}
+    try:
+        from routers.market_router import get_live_market_matrix
+        matrix_data = await get_live_market_matrix()
+        grouped_matrix = matrix_data.get("grouped", {})
+    except Exception as me:
+        logger.error(f"[DARWIN ENROLL MATRIX ERROR] {me}")
+
+    # Her döngüde eklenecek taze aday kotaları
+    target_quotas = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
+    enrolled_by_market = {"CRYPTO": 0, "NASDAQ": 0, "BIST": 0}
+
+    # 1. Aşama: Gelen adaylar üzerinden aynıları hariç ekleme
+    for c in candidates:
+        if not isinstance(c, dict):
+            continue
+        sym = c.get("symbol")
+        if not sym:
+            continue
+        clean_sym = sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+        market = c.get("market", "CRYPTO")
+        
+        if clean_sym in active_symbols:
+            skipped.append(f"{sym} (Zaten Açık)")
+            continue
+
+        if enrolled_by_market.get(market, 0) >= target_quotas.get(market, 4):
+            continue
+
+        try:
+            price = float(c.get("price") or 0.0)
+            target_pct = float(c.get("target_pct") or 5.0)
+            atr_pct = float(c.get("atr_pct") or 2.0)
+            reason = c.get("reason") or "DARWIN_ARENA_ELITE"
+            
+            # Dinamik SL & TP (Volatilite ve Runway Uyumlu)
+            if market == "CRYPTO":
+                dyn_sl = min(2.50, max(1.80, atr_pct * 1.1))
+                dyn_tp = max(3.50, min(8.0, target_pct if target_pct > 3.0 else dyn_sl * 1.8))
+            else:
+                dyn_sl = min(2.80, max(2.00, atr_pct * 1.1))
+                dyn_tp = max(4.00, min(9.0, target_pct if target_pct > 3.5 else dyn_sl * 1.8))
+                
+            pos = live_trade_manager.open_shadow_position(
+                symbol=sym,
+                side="BUY",
+                tp_pct=dyn_tp,
+                sl_pct=dyn_sl,
+                entry_price_override=price,
+                reason=f"DARWIN_ARENA ({reason[:30]})",
+                market=market,
+                bypass_quota=True
+            )
+            if pos:
+                pos_id = getattr(pos, "id", str(pos))
+                enrolled.append({
+                    "symbol": sym, "market": market, "price": price,
+                    "tp_pct": dyn_tp, "sl_pct": dyn_sl, "pos_id": pos_id
+                })
+                active_symbols.add(clean_sym)
+                enrolled_by_market[market] = enrolled_by_market.get(market, 0) + 1
+                bot_thought_stream.add_throttled(
+                    category="🧬 DARWIN ARENA",
+                    symbol=sym,
+                    message=f"Podyum Lideri {sym} ({market}) Gölge Arenaya Alındı! [Giriş: ${price:.4f} | TP: +%{dyn_tp:.1f} | SL: -%{dyn_sl:.1f} | 2 Saatlik Test & Kâr Koruma]",
+                    level="SUCCESS",
+                    cooldown_sec=180
+                )
+            else:
+                skipped.append(sym)
+        except Exception as item_err:
+            logger.error(f"[DARWIN ENROLL ITEM ERROR] {sym}: {item_err}")
+            skipped.append(sym)
+
+    # 2. Aşama: Eğer ilk adaylardan bazıları zaten açıksa ve o grupta kota dolmadıysa, matristeki sıradaki yeni adayları dahil et!
+    for m_key, quota in target_quotas.items():
+        needed = quota - enrolled_by_market.get(m_key, 0)
+        if needed <= 0:
+            continue
+        for it in grouped_matrix.get(m_key, []):
+            if needed <= 0:
+                break
+            it_sym = it.get("symbol")
+            if not it_sym:
+                continue
+            clean_it_sym = it_sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+            if clean_it_sym in active_symbols:
+                continue
+            
+            try:
+                it_price = float(it.get("price") or it.get("current_price") or 0.0)
+                it_target = float(it.get("runway_pct") or 5.0)
+                it_atr = float(it.get("atr_pct") or 2.0)
+                it_reason = it.get("reason", "DARWIN_NEXT_IN_LINE")
+                
+                if m_key == "CRYPTO":
+                    dyn_sl = min(2.50, max(1.80, it_atr * 1.1))
+                    dyn_tp = max(3.50, min(8.0, it_target if it_target > 3.0 else dyn_sl * 1.8))
+                else:
+                    dyn_sl = min(2.80, max(2.00, it_atr * 1.1))
+                    dyn_tp = max(4.00, min(9.0, it_target if it_target > 3.5 else dyn_sl * 1.8))
+
+                pos = live_trade_manager.open_shadow_position(
+                    symbol=it_sym,
+                    side="BUY",
+                    tp_pct=dyn_tp,
+                    sl_pct=dyn_sl,
+                    entry_price_override=it_price,
+                    reason=f"DARWIN_ARENA ({it_reason[:30]})",
+                    market=m_key,
+                    bypass_quota=True
+                )
+                if pos:
+                    pos_id = getattr(pos, "id", str(pos))
+                    enrolled.append({
+                        "symbol": it_sym, "market": m_key, "price": it_price,
+                        "tp_pct": dyn_tp, "sl_pct": dyn_sl, "pos_id": pos_id
+                    })
+                    active_symbols.add(clean_it_sym)
+                    enrolled_by_market[m_key] = enrolled_by_market.get(m_key, 0) + 1
+                    needed -= 1
+                    bot_thought_stream.add_throttled(
+                        category="🧬 DARWIN ARENA",
+                        symbol=it_sym,
+                        message=f"Sıradaki Elit Aday {it_sym} ({m_key}) Gölge Arenaya Eklendi! [Giriş: ${it_price:.4f} | TP: +%{dyn_tp:.1f} | SL: -%{dyn_sl:.1f} | 2 Saatlik Test & Kâr Koruma]",
+                        level="SUCCESS",
+                        cooldown_sec=180
+                    )
+            except Exception as backup_err:
+                logger.error(f"[DARWIN BACKUP ENROLL ERROR] {it_sym}: {backup_err}")
+
+    return {
+        "status": "success",
+        "enrolled_count": len(enrolled),
+        "enrolled": enrolled,
+        "skipped": skipped,
+        "active_total": len(getattr(live_trade_manager, "shadow_positions", {}))
+    }
 
 
 

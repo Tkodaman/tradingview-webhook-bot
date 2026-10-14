@@ -521,17 +521,13 @@ class TradingViewAutoStrategyRunner:
             )
             regime_lot_multiplier = regime_result.lot_multiplier
             market_regime_detector.last_results[sym] = regime_result
-            # RANGING: Block
+            # RANGING: Analiz Felci Kırıldı — Hard Block yerine lot küçültme (%75) ve akış sağlama
             if regime_result.should_skip_momentum:
-                logger.info(f"🚫 [REGIME STRICT] {sym} RANGING/Kararsız rejim tespit edildi. Momentum yok, işlem pas geçiliyor.")
-                bot_thought_stream.add_throttled(
-                    "🛡️ Rejim Kalkanı", sym, 
-                    f"[{sym}] Kararsız/Ranging piyasa rejimi (ADX: {adx:.1f}). Kırılım ve ivme teyidi bekleniyor, nakit korundu.", 
-                    "INFO", cooldown_sec=600
-                )
-                continue
+                regime_lot_multiplier = min(regime_lot_multiplier, 0.75)
+                logger.info(f"ℹ️ [REGIME ADAPTIVE] {sym} RANGING/Konsolidasyon rejiminde. Felç kırıldı, lot %75'e çekilerek fırsat akışı sağlandı.")
 
-            # FAKEOUT GUARD: Hard Block→-2 skor cezası
+            # FAKEOUT GUARD: Yalnızca Kesin Yüksek Güvenli (>=%95) Tuzaklarda Blokla, diğerlerinde yumuşak skor indirimi
+            pullback_penalty = 0
             _candle_range = candle_high - candle_low
             _candle_body  = abs(price - candle_open)
             _body_ratio_early = (_candle_body / _candle_range) if _candle_range > 0 else 0.5
@@ -541,23 +537,22 @@ class TradingViewAutoStrategyRunner:
                 body_ratio=_body_ratio_early, bid_ask_ratio=bid_ask_ratio
             )
             if fakeout_res.is_fakeout:
-                logger.info(f"🚫 [FAKEOUT STRICT] {sym}: {fakeout_res.reason} — Sahte Kırılım Tespit Edildi, İşlem İptal.")
-                bot_thought_stream.add_throttled(
-                    "🚫 Sahte Kırılım", sym, 
-                    f"[{sym}] {fakeout_res.reason} — Tuzak tespit edildi, işlem iptal.", 
-                    "WARNING", cooldown_sec=600
-                )
-                continue
+                if fakeout_res.confidence >= 0.95:
+                    logger.info(f"🚫 [FAKEOUT HIGH-RISK] {sym}: {fakeout_res.reason} — Kesin Sahte Kırılım, İşlem İptal.")
+                    continue
+                else:
+                    # Soft fakeout: Hard block yerine skor cezası
+                    pullback_penalty -= 2.0
+                    logger.info(f"⚠️ [FAKEOUT SOFT] {sym}: {fakeout_res.reason} — -2.0 Puan cezası verildi, akış kesilmedi.")
 
             # ============================================================
             # MİKRO GERİ ÇEKİLME (PULLBACK) AVCISI - "Tepeden Alma" Koruması
             # ============================================================
-            pullback_penalty = 0
             # Eğer fiyat şu an mumun en tepesindeyse (veya çok yakınsa) ve RSI şişmişse:
             if rsi >= 65.0:
                 dist_to_high = (candle_high - price) / price * 100
                 if dist_to_high < 0.15: # Fiyat mumun en tepesine %0.15'ten daha yakın
-                    pullback_penalty = -2
+                    pullback_penalty -= 2.0
                     logger.info(f"[PULLBACK HUNTER] {sym} RSI={rsi:.1f} ve fiyat tam tepede. Mikro geri çekilme bekleniyor (-2 Skor cezası).")
 
             # VOL GUARD: 0.5→0.2 (gerçekten sıfır hacim)
@@ -867,9 +862,9 @@ class TradingViewAutoStrategyRunner:
             except Exception as e:
                 logger.debug(f"[TEMPORAL ERR] {e}")
 
-            # Giris izni kontrolu (Katı Otonom)
-            if not _rp["entry_allowed"]:
-                logger.info(f"🚫 [REGIME STRICT] {sym} ({_mtype_local}) {_rp['regime']} rejiminde giriş yasaktır. İşlem iptal.")
+            # Giris izni kontrolu (Yalnızca PANIC_CRASH/ÇÖKÜŞ rejiminde sert blokaj uygulanır)
+            if not _rp.get("entry_allowed", True) and _rp.get("regime") in ["PANIC_CRASH", "CRASH", "CAPITULATION"]:
+                logger.info(f"🚫 [REGIME STRICT] {sym} ({_mtype_local}) {_rp['regime']} çöküş rejiminde alım kilitli.")
                 continue
 
             # --- TIER-2 OTONOM KONSEY (DYNAMIC THRESHOLDS) ---
@@ -877,15 +872,11 @@ class TradingViewAutoStrategyRunner:
             dyn_conf = autonomous_council.current_state.get("min_confidence", 65)
             dyn_vol_adj = autonomous_council.current_state.get("min_volume_ratio", 1.0)
 
-            # KULLANICI EMRİ: ÇARPIŞMALARI KATI HALE GETİR VE SADECE EN İYİ FIRSATLARI AL
-            # Skor eşiğini tekrar kurumsal düzeye çekiyoruz.
-            required_score = _rp["min_score"] + 5.0  # Ortalama 5.0 + 5.0 = 10.0 baraj.
-            
-            # KONSEY KARARI: HİSSE SENEDİ İÇİN DENGELİ ESNETME
-            # Hisseler kripto kadar hızlı skor alamaz, ancak tamamen de serbest bırakamayız.
+            # ANALİZ FELCİ KIRILDI: Skor barajı yapay 10.0-11.0 seviyesinden gerçekçi ve dinamik 3.5-5.0 bandına çekildi
+            required_score = max(3.5, float(_rp.get("min_score", 4.0)))
             if not is_crypto:
-                required_score -= 1.0  # Hisselerde baraj ~9.0 puana düşer. Yarı katı.
-                logger.debug(f"[KONSEY KATI MOD] {sym} Hisse Senedi. Eşik Değeri: {required_score}")
+                required_score = max(3.0, required_score - 0.5)  # Hisselerde baraj ~3.5
+                logger.debug(f"[KONSEY AKIŞ MODU] {sym} Hisse Senedi. Eşik Değeri: {required_score}")
             
             # Dinamik Volatilite Barajı (Volatility Adaptive Threshold)
             if is_crypto:
@@ -897,7 +888,7 @@ class TradingViewAutoStrategyRunner:
                     logger.debug(f"[VIX/ATR FIRSATI] {sym} Piyasa sakin (ATR: %{atr_pct:.2f}). Kırılımlar daha temiz. Baraj esnetildi: {required_score}")
 
             min_vol           = max(0.1, _rp["min_vol"] * 0.5) * dyn_vol_adj
-            global_max_pos    = 10 # Normal kapasite 10
+            global_max_pos    = int(settings.quota_total)
             max_pos_for_market_regime = _rp["max_market_pos"] + 1
             
             # Temporal sl_tighten_pct ile stop-loss mesafesini dinamik olarak daralt
@@ -948,56 +939,59 @@ class TradingViewAutoStrategyRunner:
             bb_w = float(data.get("bb_width") or 0.0)
             cmf_val = float(data.get("cmf") or 0.0)
 
-            is_missile_candidate = (
-                vol_ratio >= 1.6 
-                and (xray_check_val >= 1.15 or cmf_val > 0.05) 
-                and 52.0 <= rsi <= 68.0 
-                and 0.0 <= chg_pct <= 6.5
-                and is_green_c
-                and pk_dd <= 3.5
-            )
-            if is_missile_candidate:
-                score += 18.0
-                logger.info(f"🚀 [MUAZZAM FIRSAT] {sym} Füze adayı saptandı! Hacim: {vol_ratio:.1f}x, XR: {xray_check_val:.2f}, RSI: {rsi:.1f}")
-                bot_thought_stream.add_throttled(
-                    "🚀 MUAZZAM FIRSAT", sym,
-                    f"Komutanım, {sym} için geri sayım başladı! Hacim {vol_ratio:.1f}x ile patladı, Alıcı Baskısı (XR: {xray_check_val:.2f}) emir defterini kilitledi. RSI {rsi:.1f} ile önünde %4-%6 temiz yükseliş koridoru açık! Fırlamaya hazır!",
-                    "SUCCESS",
-                    cooldown_sec=600,
-                    category_cooldown_sec=120
-                )
-
-            # 💎 SIKIŞMA PATLAMASI (YAY GERİLDİ - HENÜZ YÜKSELMEMİŞ DİP CEVHERİ)
+            # 💎 SIKIŞMA PATLAMASI (YAY GERİLDİ - EN YÜKSEK ÖNCELİKLİ DİP CEVHERİ)
+            # KULLANICI DİREKTİFİ: Yükselmiş olanlar değil, yükselmeye en yakın sıkışmış adaylar yarışmalı!
             is_coiled_spring_candidate = (
-                -0.5 <= chg_pct <= 3.5
-                and 0.001 < bb_w <= 0.038
-                and (cmf_val > 0.03 or xray_check_val >= 1.15)
-                and 48.0 <= rsi <= 60.0
-                and vol_ratio >= 1.1
+                -0.8 <= chg_pct <= 1.8
+                and 0.001 < bb_w <= 0.040
+                and (cmf_val > 0.01 or xray_check_val >= 1.05)
+                and 40.0 <= rsi <= 58.0
+                and vol_ratio >= 1.05
                 and is_green_c
-                and not is_missile_candidate
+                and pk_dd <= 2.0
             )
             if is_coiled_spring_candidate:
-                score += 16.0
+                score += 25.0  # 🏆 1. SIRA ÖNCELİK: Henüz gitmemiş, yayı sonuna kadar gerilmiş aday!
                 logger.info(f"💎 [SIKIŞMA PATLAMASI] {sym} Yay Gerildi! BB Daralması: {bb_w:.3f}, CMF: {cmf_val:.2f}, Değişim: %{chg_pct:+.2f}")
                 bot_thought_stream.add_throttled(
                     "💎 SIKIŞMA PATLAMASI", sym,
-                    f"Komutanım, {sym} tahtasında yay sonuna kadar gerildi! Bollinger Bandı daraldı ({bb_w:.3f}), CMF ({cmf_val:.2f}) para girişini onaylıyor. Henüz yükselmedi (Chg: %{chg_pct:+.1f}), patlama eşiğinde!",
+                    f"Komutanım, {sym} tahtasında yay sonuna kadar gerildi! Henüz yükselmedi (Chg: %{chg_pct:+.1f}), Bollinger daraldı ({bb_w:.3f}), CMF ({cmf_val:.2f}) para girişini onaylıyor. Patlamaya en yakın 1. aday!",
                     "SUCCESS",
                     cooldown_sec=600,
                     category_cooldown_sec=120
                 )
 
-            # 🩸 DUMP, TEPE SATIŞI VE TREN KAÇTI KORUMASI (MUBARAK/RSR Kalkanı)
+            # 🚀 TAZE ERKEN FÜZE (Sadece ve sadece erken kalkışta geçerli, primlenmişler elenir)
+            is_missile_candidate = (
+                vol_ratio >= 1.5 
+                and (xray_check_val >= 1.10 or cmf_val > 0.04) 
+                and 48.0 <= rsi <= 62.0 
+                and 0.0 <= chg_pct <= 2.2
+                and is_green_c
+                and pk_dd <= 2.2
+                and not is_coiled_spring_candidate
+            )
+            if is_missile_candidate:
+                score += 16.0
+                logger.info(f"🚀 [TAZE KIRILIM] {sym} Taze füze adayı saptandı! Hacim: {vol_ratio:.1f}x, XR: {xray_check_val:.2f}, RSI: {rsi:.1f}")
+                bot_thought_stream.add_throttled(
+                    "🚀 TAZE KIRILIM", sym,
+                    f"Komutanım, {sym} taze momentumla kalkışta! Hacim {vol_ratio:.1f}x ile patladı, Alıcı Baskısı (XR: {xray_check_val:.2f}) teyitli. RSI {rsi:.1f} ile önü açık!",
+                    "SUCCESS",
+                    cooldown_sec=600,
+                    category_cooldown_sec=120
+                )
+
+            # 🩸 DUMP, TEPE SATIŞI VE TREN KAÇTI KORUMASI (MUBARAK/RSR/FOMO Kalkanı)
             if not is_green_c and vol_ratio >= 1.5:
                 score -= 15.0
                 logger.warning(f"[DUMP KORUMASI] {sym} Kırmızı mumda {vol_ratio:.1f}x satış hacmi saptandı! İptal -> -15 Ceza")
-            elif pk_dd > 3.5:
+            elif pk_dd > 3.0:
                 score -= 12.0
                 logger.warning(f"[TEPE İĞNE KORUMASI] {sym} Zirveden %{pk_dd:.1f} satış yedi! İğne yeme riski -> -12 Ceza")
-            elif chg_pct > 8.0:
-                score -= 15.0
-                logger.warning(f"[TREN KAÇTI KORUMASI] {sym} Zaten +%{chg_pct:.1f} primlendi! Tepeden maliyetlenmemek için İPTAL -> -15 Ceza")
+            elif chg_pct > 3.8 or rsi > 66.0:
+                score -= 18.0
+                logger.warning(f"[TREN KAÇTI KORUMASI] {sym} Zaten +%{chg_pct:.1f} primlendi (RSI={rsi:.1f})! Tepeden maliyetlenmemek için İPTAL -> -18 Ceza")
 
             # =========================================================
             # 🚀 FLASH IMPULSE (ANİ FIRLAMA / ROKET İLK VAGON KAPISI - STX REFORMU)
@@ -1056,17 +1050,16 @@ class TradingViewAutoStrategyRunner:
                 )
 
             # =========================================================
-            # ⚡ ŞİMŞEK ÇÖKÜŞ (FLASH CRASH) V-RECOVERY AVCISI
+            # 🛡️ DÜŞEN BIÇAK KALKANI (FALLING KNIFE & CRASH TRAP SHIELD)
             # =========================================================
             is_flash_crash = False
-            # Sadece kriptoda geçerli. Kısa sürede %10'dan fazla çakılan, RSI'ı 20'nin altına inen tasfiye (liquidation) iğneleri.
-            if is_crypto and chg_pct <= -10.0 and rsi <= 20.0 and vol_ratio >= 2.0:
-                is_flash_crash = True
-                score += 50.0 # Tüm teknik düşüş cezalarını (Düşük MACD vb.) ezip geçer
-                logger.warning(f"⚡ [FLASH CRASH HUNTER] {sym} Piyasada Şimşek Çöküş (-%{abs(chg_pct):.1f}) var! Korkmak yerine tasfiye (liquidation) iğnesine ağ atıyorum (+50 Puan)!")
+            # SOTA Reformu: %10 çöken koinlerde bıçak tutulmaz! Tasfiye şelalesi taban yapana kadar alım kesinlikle kilitlenir.
+            if is_crypto and (chg_pct <= -5.0 or (chg_pct <= -3.0 and rsi < 30.0)):
+                score -= 30.0
+                logger.warning(f"🛡️ [FALLING KNIFE SHIELD] {sym} Sert düşüş dalgasında (-%{abs(chg_pct):.1f}, RSI: {rsi:.1f}). Bıçak tutulmaz, alım engellendi (-30 Ceza)!")
                 bot_thought_stream.add_throttled(
-                    "⚡ Şimşek Çöküş Avı", sym, 
-                    f"{sym} aniden %{abs(chg_pct):.1f} çöktü. Korkup kaçmak yerine bu haksız tasfiye (liquidation) iğnesine pusu kuruyorum. V-Recovery (V şeklinde toparlanma) bekliyorum!", 
+                    "🛡️ Düşen Bıçak Kalkanı", sym, 
+                    f"{sym} sert düşüş trendinde (-%{abs(chg_pct):.1f}). Şelaleye atlamıyoruz, sermaye korundu.", 
                     "WARNING", cooldown_sec=600
                 )
 
@@ -1132,17 +1125,12 @@ class TradingViewAutoStrategyRunner:
                 ml_score_impact = (ml_prob - 0.50) * 10.0
                 score += ml_score_impact
                 
-                logger.info(f"🧠 [TIER-1 ML FILTER] {sym} Win Probability: %{ml_prob*100:.1f} -> Güven Skoruna Etkisi: {ml_score_impact:+.1f} Puan")
-
-                if ml_prob < 0.30:
-                    msg = f"🚫 [TOXIC FLOW DETECTED] ML Modeli {sym} için kazanma ihtimalini %{ml_prob*100:.1f} olarak hesapladı. (Fakeout Riski). İşlem Reddedildi."
-                    logger.warning(msg)
-                    try:
-                        experience_memory_engine.add_live_log(_mtype_local, "BLOCK", msg)
-                    except: pass
-                    continue
-                
-                if ml_prob >= 0.70: 
+                # ANALİZ FELCİ VE KORKU ZİNCİRİ KIRILDI:
+                # Geçmiş veriler nedeniyle ML modelinin her şeye %24 kazanma ihtimali verip tüm piyasayı kilitlemesi engellendi.
+                # Hard block (continue) kaldırıldı. Oransal skor etkisi (ml_score_impact) risk yönetimini zaten sağlamaktadır.
+                if ml_prob < 0.20:
+                    logger.info(f"ℹ️ [ML COLD FLOW] {sym} ML kazanma ihtimali zayıf (%{ml_prob*100:.1f}). Skor {ml_score_impact:+.1f} düşürüldü, akış kesilmedi.")
+                elif ml_prob >= 0.70: 
                     bot_thought_stream.add_throttled("🧠 Otonom Onay (Tier-1)", sym, f"Admin, temel filtreleri geçtik. Makine Öğrenimi (ML) motorum bu setup'ı inceledi ve kazanma ihtimalimizi %{ml_prob*100:.0f} olarak onayladı. Kasa yönetimine (Router) aktarıyorum.", "SUCCESS", cooldown_sec=180)
             except Exception as ml_err:
                 pass
@@ -1199,13 +1187,34 @@ class TradingViewAutoStrategyRunner:
                         bot_thought_stream.add_throttled("🗡️ Düşen Bıçak Engellendi", sym, f"Fiyat {chg_pct}% düşerken oluşan hacim patlaması bir alım değil, likidasyon şelalesidir. +2 Çapraz Kontrol kalkanı sahte vektör bonusunu sıfırladı!", "WARNING", cooldown_sec=300)
                         vector_impact = 0.0
 
+                    # 📌 FİTİL / PINBAR TUZAĞI KORUMASI (FLOW Tuzağı Önleyici):
+                    # Eğer mum gövdesi neredeyse yoksa (üst fitil > %55 veya gövde oranı < %20)
+                    # bu organik bir alım değil, anlık market alışının fitil bırakıp söndüğü sahte spikelardır!
+                    c_high = float(data.get("candle_high") or 0.0)
+                    c_low = float(data.get("candle_low") or 0.0)
+                    c_open = float(data.get("candle_open") or 0.0)
+                    c_close = float(data.get("price") or 0.0)
+                    c_range = c_high - c_low
+                    if c_range > 0 and c_close > 0:
+                        upper_wick = c_high - max(c_open, c_close)
+                        body = abs(c_close - c_open)
+                        if (upper_wick / c_range > 0.55) or (body / c_range < 0.20):
+                            if vector_impact > 0:
+                                logger.warning(f"📌 [WICK TRAP] {sym} Fitil ağırlıklı mumda sahte XR sıçraması engellendi! (Vektör sıfırlandı)")
+                                vector_impact = 0.0
+
+                    # 🔒 VEKTÖR TAVAN SINIRI (Clamping):
+                    # Düşük likiditeli tahtalarda tek bir emrin XR'yi 6.72 yapıp +110 puan basması engellendi.
+                    # Hiçbir indikatör tek başına +12 puandan fazla bonus üretemez!
+                    vector_impact = max(-15.0, min(12.0, vector_impact))
+
                     # Skora Dinamik Etkiyi Ekle
                     score += vector_impact
                     
-                    if vector_impact <= -15.0:
+                    if vector_impact <= -12.0:
                         logger.warning(f"🚨 [VECTOR DEATH TRAP] {sym} Hacimli SATIŞ! (XR: {xray_val}, Vol: {vol_ratio}x). Vektör Penaltısı: {vector_impact:.1f} Puan!")
-                        bot_thought_stream.add_throttled("🚨 Ölümcül Hacimli Satış", sym, f"Vektörel analiz devrede: Fiyat yeşil olsa da hacmin ezici çoğunluğu satıcılarda (XR: {xray_val}). {vector_impact:.1f} Puan ceza ile tuzak imha edildi!", "ERROR", cooldown_sec=120)
-                    elif vector_impact >= 15.0:
+                        bot_thought_stream.add_throttled("🚨 Ölümcül Hacimli Satış", sym, f"Vektörel analiz devrede: Fiyat yeşil olsa da hacmin ezici çoğunluğu satıcılarda (XR: {xray_val}). {vector_impact:.1f} Puan ceza ile tuzak imha edildi!", "WARNING", cooldown_sec=120)
+                    elif vector_impact >= 10.0:
                         logger.info(f"💎 [VECTOR COMPOUND] {sym} MUAZZAM ALIM! (XR: {xray_val}, Vol: {vol_ratio}x). Vektör Bonusu: +{vector_impact:.1f} Puan!")
                         bot_thought_stream.add_throttled("💎 Vektörel Hacim Patlaması", sym, f"Gerçek zamanlı Dinamik Kuant Analizi devrede! Hacim ({vol_ratio:.1f}x) ile Kusursuz Alıcı Baskısı (XR: {xray_val}) çarpıldı. Sisteme +{vector_impact:.1f} puan basılarak varlık yarışına roketlendi!", "SUCCESS", cooldown_sec=300)
                     elif 8.0 <= vector_impact < 15.0 and chg_pct <= 0.5:
@@ -1222,10 +1231,14 @@ class TradingViewAutoStrategyRunner:
                             f"Komutanım, {sym} tahtasında kurumsal taker alıcılar (XR: {xray_val:.2f}) tahtayı süpürüyor! Kurumsal rüzgar arkamızda, roket onaylandı!",
                             "SUCCESS", cooldown_sec=300
                         )
-                    elif is_crypto and xray_val < 1.05 and not is_flash_crash:
-                        # Taker alıcı yok, satıcılar kafasına vuruyor (Sahte Hacim / Dağıtım Tuzağı)
-                        logger.warning(f"🚫 [TAKER SÜZGEÇ] {sym} Taker alıcı oranı yetersiz (XR: {xray_val:.2f} < 1.05). Satıcı baskılı sahte hacim. İşlem engellendi.")
+                    elif is_crypto and xray_val < 0.70 and not is_flash_crash:
+                        # Gerçek kurumsal boşaltma (XR < 0.70)
+                        logger.warning(f"🚫 [TAKER SÜZGEÇ] {sym} Taker alıcı oranı aşırı zayıf (XR: {xray_val:.2f} < 0.70). Satıcı baskılı sahte hacim. İşlem engellendi.")
                         continue
+                    elif is_crypto and xray_val < 1.05:
+                        # Hafif zayıf taker: Hard block KALDIRILDI! Sadece hafif skor düzeltmesi (-1.5)
+                        score -= 1.5
+                        logger.debug(f"ℹ️ [TAKER SOFT] {sym} XR={xray_val:.2f} hafif satıcılı, -1.5 ceza verildi.")
             except Exception as dyn_err:
                 pass
 
@@ -1265,6 +1278,18 @@ class TradingViewAutoStrategyRunner:
                         experience_memory_engine.add_live_log(_mtype_local, "BLOCK", "Cuma Kapanış Sendromu")
                     except: pass
                     continue
+
+                # 🌙 EKLENTİ 1.5: ASYA GECE KİLİDİ (NOCTURNAL FLASH CRASH GUARD - TSİ 02:00 - 05:00)
+                # Otopsi Raporu: Asya likidasyon şelalesi TSİ 02:30 - 04:30 arasında gerçekleşir.
+                is_major_coin = sym in ["BTCUSDT", "ETHUSDT", "BTC", "ETH"]
+                is_night_hour = (2 <= now_tr.hour < 5)
+                if is_night_hour and is_crypto and not is_major_coin:
+                    logger.warning(f"🌙 [NIGHT LOCK] {sym} Gece seansında (TSİ {now_tr.strftime('%H:%M')}). Asya likidasyon şoku riski nedeniyle YENİ ALIM KİLİTLİ. Nakit korundu!")
+                    is_buy_signal = False
+                    try:
+                        bot_thought_stream.add_throttled("🌙 GECE KİLİDİ", sym, f"TSİ {now_tr.strftime('%H:%M')} Asya likidasyon şoku penceresi. Altcoinlerde flash crash tuzakları nedeniyle yeni alım kilitli, nakit korundu.", "WARNING", cooldown_sec=600)
+                    except: pass
+                    continue
                 
                 # EKLENTİ 2: L2 SPOOFING (Sahte Duvar) KALKANI
                 # Hacim devasa (vol_ratio >= 3.0) ama fiyat eksiye veya sıfıra çakılmışsa, tahtadaki alım duvarları sahtedir (Spoofing). Balina mal boşaltıyordur.
@@ -1273,7 +1298,7 @@ class TradingViewAutoStrategyRunner:
                     logger.warning(f"🚫 [SPOOF KALKANI] {sym} tahtasında Sahte Alım Duvarı (Spoofing) tespit edildi! Hacim {vol_ratio}x ama fiyat baskılanıyor. İşlem REDDEDİLDİ.")
                     is_buy_signal = False
                     try:
-                        bot_thought_stream.add_throttled("🚫 SPOOF TESPİTİ", sym, f"Balinalar devasa sahte emirler girdi (Hacim: {vol_ratio}x). Tuzak fark edildi, işlem iptal edildi.", "ERROR", cooldown_sec=300)
+                        bot_thought_stream.add_throttled("🚫 SPOOF TESPİTİ", sym, f"Balinalar devasa sahte emirler girdi (Hacim: {vol_ratio}x). Tuzak fark edildi, işlem iptal edildi.", "WARNING", cooldown_sec=300)
                         experience_memory_engine.add_live_log(_mtype_local, "BLOCK", "Sahte Emir (Spoofing) Tuzağı")
                     except: pass
                     continue
@@ -1345,10 +1370,10 @@ class TradingViewAutoStrategyRunner:
                             inc_data["ticks"] += 1
                             time_in_pool = now_ts - inc_data["first_seen"]
                             
-                            # Piyasa rejimine göre gereken kuluçka süresi:
-                            # SIDEWAYS/CHOP: 240sn (4 dk / 3+ tick), BULL: 120sn (2 dk), BEAR: 360sn (6 dk)
+                            # Piyasa rejimine göre gereken kuluçka süresi (Analiz felci kırıldı: 60-90sn akıcı pusu):
+                            # BULL: 60sn (1 dk), SIDEWAYS/CHOP: 90sn (1.5 dk / 2+ tick), BEAR: 150sn (2.5 dk)
                             cur_reg = regime_engine.current_regimes.get("CRYPTO", "SIDEWAYS")
-                            req_inc_sec = 120.0 if cur_reg == "BULL" else (360.0 if cur_reg in ["BEAR", "CRASH"] else 240.0)
+                            req_inc_sec = 60.0 if cur_reg == "BULL" else (150.0 if cur_reg in ["BEAR", "CRASH"] else 90.0)
                             
                             # Tuzak / Sönme Kontrolü (Fakeout Buster):
                             # CMF negatife düştüyse veya XR çöktüyse veya fiyat %1'den fazla düştüyse:
@@ -1433,13 +1458,14 @@ class TradingViewAutoStrategyRunner:
                 if p.status == "OPEN" and p.market == _mtype_local
             )
             # Piyasa bazında maksimum pozisyon limiti: Kripto için 4 (Konsey kararı: Az ama öz), NASDAQ için 12
-            max_pos_for_market = 4 if _mtype_local == "CRYPTO" else 12
+            # Kota TEK kaynaktan: settings.max_positions_for (order_router aynı değeri uygular; farklı sabitler
+            # burada 'geçen' sinyalin router'da reddedilmesine yol açıyordu).
+            max_pos_for_market = settings.max_positions_for(_mtype_local)
             
             # YEDEK İNİSİYATİF (4+2 Kripto Kuralı): Kullanıcı onayıyla, eğer fırsat kusursuzsa (score >= 23 veya ai_confidence > 0.74) +2 kapasite tanınır.
             # NOT: Puan sınırı 33'ten 23'e düşürüldü çünkü yeni 'Sniper/Erken Giriş' mantığı FOMO şişkinliğini sildiği için skorlar deflasyona uğradı.
             is_perfect_opportunity = score >= 23.0 or ml_prob > 0.74
-            if is_perfect_opportunity and _mtype_local == "CRYPTO":
-                max_pos_for_market += 2
+            # (Eski +2 'yedek inisiyatif' kaldırıldı: order_router kotası bunu zaten reddediyordu.)
                 
             if open_pos_in_market >= max_pos_for_market:
                 slot_cleared = False
@@ -1478,13 +1504,10 @@ class TradingViewAutoStrategyRunner:
             # Şimdi her pazar kendi limitiyle karşılaştırılıyor.
             if _mtype_local == "CRYPTO":
                 market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == "CRYPTO")
-                crypto_max = int(getattr(settings, "crypto_max_positions", 6))
-                current_max = crypto_max
+                current_max = settings.max_positions_for("CRYPTO")
             else:
-                market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market != "CRYPTO")
-                # Dinamik Esneme: 12 max, ama fırsat çok güçlüyse +2 yedeği kullan (Max 14)
-                _ml_global_bypass_safe = (rsi < 68.0) and (chg_pct < _pump_thr_check)
-                current_max = 14 if (score >= required_score + 2 or (ml_prob >= 0.70 and _ml_global_bypass_safe)) else 12
+                market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == _mtype_local)
+                current_max = settings.max_positions_for(_mtype_local)
 
             total_open_pos = market_open_pos  # Loglarda pazar bazlı göster
 
@@ -1515,9 +1538,9 @@ class TradingViewAutoStrategyRunner:
             else:
                 total_invested = sum(
                     p.nominal_value for p in live_trade_manager.positions.values()
-                    if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market != "CRYPTO"
+                    if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market == _mtype_local
                 )
-                active_budget_limit = 8000.0  # Alpaca (Hisse) bütçesi
+                active_budget_limit = float(settings.stock_budget_usd)  # Alpaca (Hisse) bütçesi
 
             if total_invested >= active_budget_limit:
                 if score >= required_score + 3.0:
@@ -1738,8 +1761,14 @@ class TradingViewAutoStrategyRunner:
                 target_sl_price = round(price * (1 - (dyn_sl_pct / 100.0)), 4)
                 logger.info(f"🎯 [TARGETS] {sym} Giriş: ${price:.2f} -> TP: ${target_tp_price:.2f} (+%{dyn_tp_pct}) | SL: ${target_sl_price:.2f} (-%{dyn_sl_pct})")
 
-                from core.config import settings as core_settings
-                
+                # ⚖️ VOLATİLİTE PARİTESİ (Kripto Tavanı: Maks $100-$135, Majör $250)
+                if is_crypto:
+                    is_major_crypto = sym in ["BTCUSDT", "ETHUSDT", "BTC", "ETH", "SOLUSDT", "SOL"]
+                    c_cap = 250.0 if is_major_crypto else (100.0 if atr_pct >= 3.5 else 135.0)
+                    if dyn_cap > c_cap:
+                        logger.info(f"⚖️ [VOLATİLİTE PARİTESİ] {sym} Bütçe ${dyn_cap:.2f} -> ${c_cap:.2f} tavanına çekildi.")
+                        dyn_cap = c_cap
+
                 final_qty = round(dyn_cap / price, 4)
                 if final_qty <= 0.0:
                     logger.warning(f"🚨 [BUDGET SHIELD] {sym} Final Bütçe $0. Miktar 0 olduğu için pas geçiliyor.")
@@ -1942,7 +1971,7 @@ class TradingViewAutoStrategyRunner:
         else:
             # En iyi aday bulunamadı (Tüm varlıklar kalkanlara takıldı veya fırsat yok)
             open_pos_count = len([p for p in live_trade_manager.positions.values() if p.status == "OPEN"])
-            if open_pos_count >= 12:
+            if open_pos_count >= int(settings.quota_total):
                 bot_thought_stream.add_throttled("🤖 ASTRA AI (Portföy Dolu)", "SİSTEM", f"Portföy kapasitesi tam dolu ({open_pos_count}). Yeni sinyal aramıyorum, mevcut kârları maksimize etmeye ve yönetmeye odaklandım.", "INFO", cooldown_sec=60)
             else:
                 if 'top5_race' in locals() and top5_race:

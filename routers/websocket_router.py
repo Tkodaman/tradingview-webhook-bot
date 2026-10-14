@@ -39,6 +39,8 @@ manager = ConnectionManager()
 
 # Background task to send live updates
 async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
+    from datetime import datetime as _dt, timezone as _tz
+    from core.config import settings
     last_multiplier = None
     while True:
         try:
@@ -67,12 +69,52 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                 real_available_cash = live_trade_manager.available_cash
                 
                 # Dashboard'a gönderilecek pozisyon listesi
-                # live_trade_manager arka planda zaten Alpaca ile senkronize edildiği için (Ghost Cleanup dahil),
-                # burada tekrar tekrar her milisaniyede internet üzerinden Alpaca'ya HTTP isteği atmak 
-                # (blocking request) tüm sunucuyu kitler ve gecikme yaratır. Doğrudan yerel belleği kullanıyoruz.
-                positions_for_dashboard = [
-                    p.model_dump() for p in live_trade_manager.positions.values() if p.status in ["OPEN", "SHADOW_OPEN"]
-                ]
+                # [BLINK FIX] position_router önbelleğinde broker'dan gelen pozisyonlar varsa onu kullan,
+                # böylece WebSocket yayını ile REST API (/api/positions/active) %100 senkronize olur.
+                try:
+                    from routers.position_router import _pos_cache
+                    cached_data = _pos_cache.get("data")
+                    if cached_data and "active_positions" in cached_data and cached_data["active_positions"]:
+                        positions_for_dashboard = cached_data["active_positions"]
+                    else:
+                        positions_for_dashboard = [
+                            p.model_dump() for p in live_trade_manager.positions.values() if p.status in ["OPEN", "SHADOW_OPEN"]
+                        ]
+                except Exception:
+                    positions_for_dashboard = [
+                        p.model_dump() for p in live_trade_manager.positions.values() if p.status in ["OPEN", "SHADOW_OPEN"]
+                    ]
+
+                # [BinanceTR & TRY Entegrasyonu]: WebSocket üzerinden giden tüm açık pozisyonlarda 
+                # BinanceTR / TRY para birimi ve broker etiketlerinin %100 eksiksiz ve tutarlı olmasını garanti et
+                for pos_item in positions_for_dashboard:
+                    sym_u = str(pos_item.get("symbol", "")).upper()
+                    mkt_u = str(pos_item.get("market", "")).upper()
+                    id_l = str(pos_item.get("id", "")).lower()
+                    b_u = str(pos_item.get("broker", "")).upper()
+                    is_btr = (
+                        pos_item.get("is_binance_tr") is True or
+                        "BINANCETR" in b_u or "BINANCE_TR" in b_u or
+                        "TRY" in sym_u or
+                        "binance_tr" in id_l or
+                        (getattr(settings, "binance_is_tr", False) and (mkt_u == "CRYPTO" or "USDT" in sym_u))
+                    )
+                    if is_btr:
+                        pos_item["is_binance_tr"] = True
+                        pos_item["broker"] = "BinanceTR"
+                        pos_item["broker_badge"] = "🇹🇷 BinanceTR"
+                        pos_item["currency"] = "TRY"
+                        pos_item["currency_symbol"] = "₺"
+                    else:
+                        if not pos_item.get("broker"):
+                            pos_item["broker"] = "BINANCE" if mkt_u == "CRYPTO" else "ALPACA"
+                        if not pos_item.get("broker_badge"):
+                            pos_item["broker_badge"] = "🪙 Binance" if mkt_u == "CRYPTO" else "🦙 Alpaca"
+                        if not pos_item.get("currency"):
+                            pos_item["currency"] = "USD"
+                        if not pos_item.get("currency_symbol"):
+                            pos_item["currency_symbol"] = "$"
+
 
 
                 # Bot uptime hesapla
@@ -81,7 +123,7 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                 m = (elapsed % 3600) // 60
                 s = elapsed % 60
                 bot_uptime_str = f"{h:02d}:{m:02d}:{s:02d}"
-                last_scan_str = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                last_scan_str = _dt.now(_tz.utc).strftime("%H:%M:%S")
 
                 total_open_comm = sum(p.commission_fees for p in live_trade_manager.positions.values() if p.status == "OPEN")
                 crypto_realized = sum(float(t.get("net_pnl", 0.0) or 0.0) for t in live_trade_manager.trade_history if t.get("market") == "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
@@ -89,8 +131,8 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                 alpaca_comm = sum(float(t.get("alpaca_commission", 0.0) or 0.0) for t in live_trade_manager.trade_history if t.get("market") != "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
                 from core.config import settings
                 binance_budget_limit = float(getattr(settings, "crypto_paper_budget", 1600.0)) + crypto_realized - crypto_comm
-                crypto_invested = sum(p.nominal_value for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == "CRYPTO")
-                binance_cash = max(0.0, binance_budget_limit - crypto_invested)
+                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in positions_for_dashboard if p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT")))
+                binance_cash = max(0.0, round(binance_budget_limit - crypto_invested, 2))
 
                 try:
                     from services.engine.ha_manager import ha_manager
@@ -144,7 +186,7 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
             from core.logger import logger
             logger.error(f"Broadcaster error: {e}")
         
-        await asyncio.sleep(0.4)  # 0.4 saniyelik ultra hızlı yayın periyodu
+        await asyncio.sleep(0.8)  # 0.8 saniyelik ultra akıcı, CPU ve I/O dostu yayın periyodu
 
 @router.websocket("/live")
 async def websocket_endpoint(websocket: WebSocket):

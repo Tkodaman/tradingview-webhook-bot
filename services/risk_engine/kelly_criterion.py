@@ -9,8 +9,10 @@ class KellyEngine:
     sermaye koruması ve agresif büyüme arasındaki mükemmel dengeyi hesaplar.
     """
     def __init__(self):
-        self.default_win_rate = 0.55
-        self.default_reward_risk = 2.0
+        # Geçmişi olmayan sistem için TUTUCU başlangıç (eski: %55 / 2.0R). Sistemin gerçek net R:R hedefi
+        # ~1.2-1.5 olduğundan 2.0R varsayımı Kelly payını şişiriyordu (ilk 5 işlemde %16 kasa).
+        self.default_win_rate = 0.50
+        self.default_reward_risk = 1.3
         self.fraction = 0.5  # Half-Kelly (Daha güvenli, volatility'i azaltır)
         self.max_allocation_pct = 0.20  # Bir işleme kasanın max %20'si
         self.min_allocation_pct = 0.05  # En az %5
@@ -26,21 +28,35 @@ class KellyEngine:
         """
         win_rate = self.default_win_rate
         reward_risk = self.default_reward_risk
-        
+
+        def _pnl(t: Dict[str, Any]) -> float:
+            # İşlem günlüğü anahtarı "net_pnl"dir. Eski kod 'pnl' okuyordu -> her değer 0 çıkıyor,
+            # 5+ işlemden sonra kazanma oranı %0 sanılıp sistem sonsuza kadar "soğuk seri" (min %5) modunda kalıyordu.
+            try:
+                return float(t.get("net_pnl", t.get("pnl", 0.0)) or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        # Gölge işlemler hariç; sıfır PnL'li işlem ne kazanç ne zarar sayılır.
+        real = [t for t in (recent_trades or []) if not t.get("is_shadow")]
+        pnls = [_pnl(t) for t in real]
+        decided = [p for p in pnls if p != 0.0]
+
         # Son işlemlere göre dinamik hesaplama (Geçmiş veri varsa)
-        if recent_trades and len(recent_trades) >= 5:
-            wins = sum(1 for t in recent_trades if t.get('pnl', 0) > 0)
-            losses = len(recent_trades) - wins
-            
-            # Güncel win rate (Son 20-50 işlem)
-            win_rate = wins / len(recent_trades)
-            
-            # Ortalama R/R (Risk Ödül) hesaplama
-            avg_win = sum(t.get('pnl', 0) for t in recent_trades if t.get('pnl', 0) > 0) / max(1, wins)
-            avg_loss = abs(sum(t.get('pnl', 0) for t in recent_trades if t.get('pnl', 0) < 0) / max(1, losses))
-            
-            if avg_loss > 0:
+        if len(decided) >= 5:
+            win_list = [p for p in decided if p > 0]
+            loss_list = [abs(p) for p in decided if p < 0]
+            wins, losses = len(win_list), len(loss_list)
+
+            win_rate = wins / len(decided)
+
+            avg_win = (sum(win_list) / wins) if wins else 0.0
+            avg_loss = (sum(loss_list) / losses) if losses else 0.0
+
+            if avg_loss > 0 and avg_win > 0:
                 reward_risk = avg_win / avg_loss
+            elif avg_loss == 0 and avg_win > 0:
+                reward_risk = self.default_reward_risk
 
         # Hot Streak / Cold Streak Kontrolü
         if win_rate < 0.35:

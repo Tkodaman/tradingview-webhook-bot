@@ -12,7 +12,7 @@ router = APIRouter(dependencies=[Depends(verify_ip)])
 
 # 3 saniyelik pozisyon cache
 _pos_cache = {"data": None, "ts": 0}
-_POS_CACHE_TTL = 3
+_POS_CACHE_TTL = 5.0  # 5 saniyelik ultra hızlı ve stabil bellek önbelleği
 
 _ai_summary_cache = {"text": "Veri sentezleniyor... İlk 10 işlemden sonra aktifleşecek.", "ts": 0}
 _AI_SUMMARY_TTL = 600  # 10 dakikada bir güncelle
@@ -79,7 +79,7 @@ def get_active_positions():
 
     if settings.trading_mode in ["LIVE", "PAPER"]:
         from services.broker.factory import get_broker
-        broker = get_broker(settings.active_broker, paper=(settings.trading_mode == "PAPER"))
+        broker = get_broker(settings.active_broker)
         if broker and broker.api:
             try:
 
@@ -105,7 +105,7 @@ def get_active_positions():
                 binance_live_prices = {}
                 try:
                     from services.broker.factory import get_broker
-                    b_broker = get_broker("BINANCE", paper=(settings.trading_mode == "PAPER"))
+                    b_broker = get_broker("BINANCE")
                     if b_broker and getattr(b_broker, "client", None) is not None:
                         api_health["binance"] = True
                         
@@ -141,10 +141,12 @@ def get_active_positions():
                     is_ghost_stock = (lp.market != "CRYPTO") and api_health.get("alpaca", False) and (local_sym not in alpaca_symbols)
                     if lp.status == "OPEN" and not is_alpaca_overlap and not is_ghost_stock:
                         # Yerel pozisyonu Alpaca formatında hazırla (Paper Trading)
+                        is_btr_local = (getattr(settings, "binance_is_tr", False) and lp.market == "CRYPTO") or "binance_tr" in pos_id.lower() or "TRY" in local_sym
                         local_p = {
                             "id": lp.id,
                             "symbol": lp.symbol,
                             "asset_class": lp.market,
+                            "broker": "BinanceTR" if is_btr_local else ("BINANCE" if lp.market == "CRYPTO" else "ALPACA"),
                             "side": "long" if lp.side == "BUY" else "short",
                             "avg_entry_price": str(lp.entry_price),
                             "qty": str(lp.quantity),
@@ -180,6 +182,33 @@ def get_active_positions():
                     else:
                         from datetime import datetime, timezone
                         opened_at_val = datetime.now(timezone.utc).isoformat()
+                        # [BLINK FIX] Broker'da açık olan varlık yerel hafızada yoksa anında kaydet
+                        try:
+                            from services.market_feed.live_stream import ActivePosition
+                            sync_pid = f"alpaca_{sym.replace('/', '_')}"
+                            entry_p = float(p.get("avg_entry_price") or 0.0)
+                            curr_p = float(p.get("current_price") or entry_p)
+                            q_val = float(p.get("qty") or 0.0)
+                            local_pos = ActivePosition(
+                                id=sync_pid,
+                                symbol=sym,
+                                market="NASDAQ" if p.get("asset_class") != "crypto" else "CRYPTO",
+                                side="BUY" if p.get("side") == "long" else "SELL",
+                                entry_price=entry_p,
+                                current_price=curr_p,
+                                quantity=q_val,
+                                nominal_value=entry_p * q_val,
+                                target_profit_price=entry_p * 1.05,
+                                stop_loss_price=entry_p * 0.95,
+                                break_even_trigger_price=entry_p * 1.02,
+                                status="OPEN",
+                                opened_at=opened_at_val,
+                                unrealized_pnl=float(p.get("unrealized_pl") or 0.0),
+                                unrealized_pnl_pct=float(p.get("unrealized_plpc") or 0.0) * 100.0
+                            )
+                            live_trade_manager.positions[sync_pid] = local_pos
+                        except Exception:
+                            pass
 
                     entry_price = float(p.get("avg_entry_price") or 0.0)
                     side = "BUY" if p.get("side") == "long" else "SELL"
@@ -285,11 +314,30 @@ def get_active_positions():
                         elif not _is_open:
                             session_badge = "KAPALI"
                             
-                    pos_id_to_send = local_pos.id if local_pos else f"POS-{sym}"
+                    pos_id_to_send = local_pos.id if local_pos else (p.get("id") or f"POS-{sym}")
+                    
+                    # BinanceTR tespiti (Admin takibi ve UI için)
+                    is_binance_tr = False
+                    clean_sym_upper = sym.upper()
+                    if (
+                        getattr(settings, "binance_is_tr", False) and (market_class == "CRYPTO" or "TRY" in clean_sym_upper)
+                    ) or "binance_tr" in str(pos_id_to_send).lower() or "_TRY" in clean_sym_upper or clean_sym_upper.endswith("TRY") or (local_pos and getattr(local_pos, "broker", "") in ["BINANCE_TR", "BinanceTR"]) or p.get("broker") == "BinanceTR":
+                        is_binance_tr = True
+
+                    broker_name = "BinanceTR" if is_binance_tr else ("BINANCE" if market_class == "CRYPTO" else "ALPACA")
+                    broker_badge = "🇹🇷 BinanceTR" if is_binance_tr else ("🪙 Binance" if market_class == "CRYPTO" else "🦙 Alpaca")
+                    currency_code = "TRY" if is_binance_tr else "USD"
+                    currency_symbol = "₺" if is_binance_tr else "$"
+
                     active_list.append({
                         "id": pos_id_to_send,
                         "symbol": sym,
                         "market": market_class,
+                        "broker": broker_name,
+                        "broker_badge": broker_badge,
+                        "is_binance_tr": is_binance_tr,
+                        "currency": currency_code,
+                        "currency_symbol": currency_symbol,
                         "side": side,
                         "entry_price": entry_price,
                         "current_price": final_current_price,
@@ -307,6 +355,7 @@ def get_active_positions():
                         # Trailing / Break-Even durumu (dashboard göstergesi için)
                         "trailing_stop_activated": trailing_active,
                         "break_even_activated": break_even_active,
+                        "break_even_trigger_price": round(float(getattr(local_pos, "break_even_trigger_price", 0.0) or 0.0), 4),
                         "highest_price_seen": round(highest_seen, 5)
                     })
                 
@@ -318,8 +367,8 @@ def get_active_positions():
                 alpaca_comm = sum(float(t.get("alpaca_commission", 0.0) or 0.0) for t in live_trade_manager.trade_history if t.get("market") != "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
                 
                 binance_budget_limit = float(getattr(settings, "crypto_paper_budget", 1600.0)) + crypto_realized - crypto_comm
-                crypto_invested = sum(p.nominal_value for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == "CRYPTO")
-                binance_cash = max(0.0, binance_budget_limit - crypto_invested)
+                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in active_list if p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT")))
+                binance_cash = max(0.0, round(binance_budget_limit - crypto_invested, 2))
                 
                 result = {
                     "account_balance": round(effective_balance, 2),
@@ -343,7 +392,20 @@ def get_active_positions():
 
     # Fallback (Simülasyon Modu)
     live_trade_manager.get_live_prices()
-    active_list = [p for p in live_trade_manager.positions.values() if p.status == "OPEN"]
+    active_list = []
+    for p in live_trade_manager.positions.values():
+        if p.status == "OPEN":
+            p_dict = p.model_dump() if hasattr(p, "model_dump") else p.__dict__.copy()
+            clean_sym_upper = str(p.symbol).upper()
+            is_binance_tr = (
+                getattr(settings, "binance_is_tr", False) and (p.market == "CRYPTO" or "TRY" in clean_sym_upper)
+            ) or "binance_tr" in str(p.id).lower() or "_TRY" in clean_sym_upper or clean_sym_upper.endswith("TRY") or getattr(p, "broker", "") in ["BINANCE_TR", "BinanceTR"]
+            p_dict["broker"] = "BinanceTR" if is_binance_tr else ("BINANCE" if p.market == "CRYPTO" else "ALPACA")
+            p_dict["broker_badge"] = "🇹🇷 BinanceTR" if is_binance_tr else ("🪙 Binance" if p.market == "CRYPTO" else "🦙 Alpaca")
+            p_dict["is_binance_tr"] = is_binance_tr
+            p_dict["currency"] = "TRY" if is_binance_tr else "USD"
+            p_dict["currency_symbol"] = "₺" if is_binance_tr else "$"
+            active_list.append(p_dict)
     result = {
         "account_balance": round(live_trade_manager.account_balance, 2),
         "available_cash": round(live_trade_manager.available_cash, 2),
@@ -579,7 +641,7 @@ def get_alpaca_clock():
     """
     if settings.trading_mode in ["LIVE", "PAPER"]:
         from services.broker.factory import get_broker
-        broker = get_broker(settings.active_broker, paper=(settings.trading_mode == "PAPER"))
+        broker = get_broker(settings.active_broker)
         if broker and broker.api:
             try:
                 clock = broker.api.get_clock()
@@ -627,20 +689,30 @@ def get_history_summary():
     }
     
     # Calculate stats
-    for trade in history:
+    USD_TRY_RATE = 34.2  # TRY varlıkları USD başlık toplamına normalize etmek için yaklaşık kur
+    recent_formatted = []
+    for idx, trade in enumerate(history):
         pnl = float(trade.get("net_pnl", 0.0))
         reason = trade.get("reason", "")
+        symbol = str(trade.get("symbol", ""))
+        is_try = symbol.endswith("_TRY") or symbol.endswith("TRY") or trade.get("currency") == "TRY"
+        pnl_usd = (pnl / USD_TRY_RATE) if is_try else pnl
         
         is_manual = reason in manual_reasons
         
         if not is_manual:
             total_virtual += 1
-            pnl_virtual += pnl
+            pnl_virtual += pnl_usd
             if pnl > 0: winning_virtual += 1
         else:
             total_real += 1
-            pnl_real += pnl
+            pnl_real += pnl_usd
             if pnl > 0: winning_real += 1
+            
+        if idx < 30:
+            t_copy = dict(trade)
+            t_copy["currency_symbol"] = "₺" if is_try else "$"
+            recent_formatted.append(t_copy)
             
     win_rate_real = (winning_real / total_real * 100) if total_real > 0 else 0.0
     win_rate_virtual = (winning_virtual / total_virtual * 100) if total_virtual > 0 else 0.0
@@ -661,6 +733,6 @@ def get_history_summary():
         "win_rate": win_rate_str,
         "pnl_real": round(pnl_real, 2),
         "pnl_virtual": round(pnl_virtual, 2),
-        "recent_trades": history[:30],
+        "recent_trades": recent_formatted,
         "ai_summary": _ai_summary_cache["text"]
     }

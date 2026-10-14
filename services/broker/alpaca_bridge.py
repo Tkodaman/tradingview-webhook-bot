@@ -124,7 +124,8 @@ class AlpacaBroker(BaseBroker):
             ext_hours = getattr(settings, "alpaca_extended_hours", True)
             
             # GAP FIX (+2 Adım): Pre-market'te Market order atılamaz.
-            if limit_price is None and not is_crypto and ext_hours:
+            in_ext = (not is_crypto) and ext_hours and self._in_extended_session(alpaca_sym)
+            if limit_price is None and in_ext:
                 rt_prices = self.get_realtime_prices([alpaca_sym])
                 if alpaca_sym in rt_prices and rt_prices[alpaca_sym].get("price", 0) > 0:
                     current_p = rt_prices[alpaca_sym]["price"]
@@ -142,7 +143,7 @@ class AlpacaBroker(BaseBroker):
             if limit_price is not None:
                 kwargs["limit_price"] = limit_price
                 from core.config import settings
-                if getattr(settings, "alpaca_extended_hours", True) and not is_crypto:
+                if in_ext:
                     kwargs["extended_hours"] = True
                     kwargs["time_in_force"] = "day"
                 
@@ -153,10 +154,23 @@ class AlpacaBroker(BaseBroker):
             logger.error(f"Alpaca Market Order Failed for {symbol}: {e}")
             return {"status": "error", "message": str(e)}
 
+    @staticmethod
+    def _in_extended_session(alpaca_sym: str) -> bool:
+        """Gerçekten PRE/POST seansında mıyız? (Giriş-cooldown'ı 'kapalı' sayılmaz.)"""
+        try:
+            from services.risk_engine.market_hours import get_us_session
+            from datetime import datetime, timezone
+            return get_us_session(datetime.now(timezone.utc)).get("session") in ("PRE", "POST", "PRE_MARKET", "POST_MARKET")
+        except Exception:
+            return False
+
     def place_bracket_order(self, symbol: str, side: str, qty: float, 
                             take_profit_price: float, stop_loss_price: float, limit_price: float = None) -> Dict[str, Any]:
         if not self.api:
             return {"status": "error", "message": "API not initialized"}
+        # except bloğunda kullanılan değişkenler try öncesi güvenli başlatılır (NameError önlemi)
+        is_crypto = False
+        is_actually_ext_hours = False
             
         try:
             alpaca_sym = self._format_symbol(symbol)
@@ -169,11 +183,9 @@ class AlpacaBroker(BaseBroker):
             ext_hours_setting = getattr(settings, "alpaca_extended_hours", True)
             
             # Piyasalarin su an GERCEKTEN acik olup olmadigini kontrol et
-            from services.risk_engine.market_hours import MarketHoursValidator
-            is_currently_open, _, _ = MarketHoursValidator.is_market_open(alpaca_sym)
-            
-            # Eger ayar acikca VE piyasa su an KAPALIYSA (yani gercekten mesai disindaysak)
-            is_actually_ext_hours = ext_hours_setting and not is_currently_open
+            # Gerçek seans (PRE/POST) kontrolü: giriş-cooldown/closing-guard "kapalı" sayılmamalı,
+            # aksi halde regular seansta kesirli lot yanlışlıkla tam sayıya yuvarlanırdı.
+            is_actually_ext_hours = bool(ext_hours_setting) and (not is_crypto) and self._in_extended_session(alpaca_sym)
             
             # GAP FIX (+1 Adım): Piyasa öncesi/sonrası Market Emirler (Market Order) Alpaca tarafından REDDEDİLİR.
             # Eğer limit fiyat verilmemişse ve kripto değilse, güncel canlı fiyatı çekip emir tipini Limit'e çeviriyoruz.
@@ -254,7 +266,7 @@ class AlpacaBroker(BaseBroker):
                     "symbol": alpaca_sym,
                     "qty": qty,
                     "side": side.lower(),
-                    "type": 'limit' if (limit_price is not None and ext_hours and not is_crypto) else 'market',
+                    "type": 'limit' if (limit_price is not None and is_actually_ext_hours) else 'market',
                     "time_in_force": tif,
                     "order_class": 'bracket',
                     "take_profit": dict(
@@ -265,7 +277,7 @@ class AlpacaBroker(BaseBroker):
                     )
                 }
                 
-                if limit_price is not None and ext_hours and not is_crypto:
+                if limit_price is not None and is_actually_ext_hours:
                     kwargs["limit_price"] = limit_price
                     kwargs["extended_hours"] = True
 
@@ -278,7 +290,7 @@ class AlpacaBroker(BaseBroker):
                 logger.warning(f"Alpaca rejected bracket order for {symbol} ({err_str}). Falling back to simple entry order.")
                 try:
                     # Genişletilmiş saatlerde market yerine limit emri gönderilmesi şarttır
-                    fallback_type = 'limit' if (limit_price is not None and ext_hours and not is_crypto) else 'market'
+                    fallback_type = 'limit' if (limit_price is not None and is_actually_ext_hours) else 'market'
                     
                     fallback_kwargs = {
                         "symbol": self._format_symbol(symbol),
@@ -294,7 +306,8 @@ class AlpacaBroker(BaseBroker):
 
                     order = self.api.submit_order(**fallback_kwargs)
                     logger.info(f"Alpaca Simple Order Fallback Placed: {side} {qty} {symbol} ({fallback_type}) - OrderID: {order.id}")
-                    return {"status": "success", "order_id": order.id, "details": order._raw}
+                    # Yedek düz emirde broker tarafı TP/SL YOK: çağıran bunu bilmeli (yerel stop tek koruma).
+                    return {"status": "success", "order_id": order.id, "details": order._raw, "unprotected": True, "protected": False}
                 except Exception as fb_err:
                     logger.error(f"Alpaca Fallback Order also failed: {fb_err}")
                     return {"status": "error", "message": f"{str(e)} -> Fallback error: {str(fb_err)}"}

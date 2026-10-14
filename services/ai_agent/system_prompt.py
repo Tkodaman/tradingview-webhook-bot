@@ -96,7 +96,7 @@ RISK_PARAMS = {
     # Kasa
     "base_portfolio_size_usd": settings.base_portfolio_size,
     "max_capital_per_trade_pct": settings.max_capital_per_trade_pct,
-    "max_concurrent_positions": 15,
+    "max_concurrent_positions": settings.quota_total,   # tek kaynak: core.config (eskiden 15 yazılıydı)
 
     # Stop / Take-Profit
     "default_stop_loss_pct": 1.50,           # Giriş fiyatının -%1.50
@@ -117,15 +117,16 @@ RISK_PARAMS = {
     "fomo_rsi_limit": 75.0,                 # RSI > 75 = GİRME
 
     # Çeşitlendirme Limitleri
+    # Tek kaynak: core.config kotaları (eskiden NASDAQ=8/BIST=4 yazılıydı, gerçek kota 4/2 idi)
     "max_positions_per_market": {
-        "NASDAQ": 8,
-        "BIST": 4,
-        "CRYPTO": 4,
+        "NASDAQ": settings.quota_nasdaq,
+        "BIST": settings.quota_bist,
+        "CRYPTO": settings.quota_crypto,
         "DEFAULT": 4,
     },
 
     # Dönemsel / Sezonluk Dinamik Risk Parametreleri (LLM tarafından güncellenir)
-    "dynamic_spread_pct": 2.0,               # Piyasa riskine göre değişen makas
+    "dynamic_spread_pct": settings.crypto_max_spread_pct,   # (eskiden 2.0: gerçek makas limitleriyle çelişiyordu)
     "wait_penalty_minutes": 0,               # Varlık onayı bekletme süresi (şok durumlarında artar)
 
     # İleri Düzey Stratejiler (Mean Reversion & Arbitrage)

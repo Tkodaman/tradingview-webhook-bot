@@ -23,6 +23,16 @@ TRT = ZoneInfo("Europe/Istanbul")
 
 from core.database import db_manager
 from core.config import settings
+
+def _base_of(symbol: str) -> str:
+    """BTC_TRY / BTCTRY / BTCUSDT / BTC/USD -> BTC (kuote ne olursa olsun taban varlık)."""
+    x = str(symbol).upper().replace("_", "").replace("/", "").replace("-", "")
+    for q in ("USDT", "USDC", "FDUSD", "BUSD", "TUSD", "TRY", "USD"):
+        if x.endswith(q) and len(x) > len(q):
+            return x[: -len(q)]
+    return x
+
+
 class ActivePosition(BaseModel):
     id: str
     symbol: str
@@ -52,6 +62,13 @@ class ActivePosition(BaseModel):
     entry_indicators: Dict[str, Any] = Field(default_factory=dict)
     source: str = "OTONOM"  # MANUEL veya OTONOM
     is_paper: bool = False  # Sanal işlem bayrağı
+    sl_hit_timestamp: float = 0.0  # Wick-Shield iğne koruması zaman damgası
+    broker: str = "ALPACA"
+    broker_badge: str = "🦙 Alpaca"
+    is_binance_tr: bool = False
+    currency: str = "USD"
+    currency_symbol: str = "$"
+    model_config = {"extra": "allow"}
 
 class LiveTradeManager:
     def __init__(self):
@@ -60,9 +77,11 @@ class LiveTradeManager:
         self.total_commissions_paid: float = 0.0    # Ödenen Toplam Komisyon ve Kesintiler
         self.positions: Dict[str, ActivePosition] = {}
         self.shadow_positions: Dict[str, ActivePosition] = {}
+        self.market_ticks: Dict[str, Any] = {}              # Son zenginleştirilmiş tick görüntüsü (arena sıralaması okur)
         self.trade_history: List[Dict[str, Any]] = []
         self.daily_stats: Dict[str, Dict[str, float]] = {} # Günlük İstatistikler
         self.cooldown_list: Dict[str, float] = {}          # Senaryo 4: İntikam Karantinası (Cooldown)
+        self.shadow_cooldown: Dict[str, float] = {}        # Gölge Arena Varlık Dinlenme / Karantina Süresi
         self.is_macro_standby: bool = False
         self.macro_standby_reason: str = ""
         self.auto_trade_enabled: bool = False  # YZ tam otonom al-sat tetikleyicisi
@@ -77,21 +96,10 @@ class LiveTradeManager:
         self.load_state()
         self.sync_with_broker()
 
-    def sync_with_broker(self):
-        from services.engine.ha_manager import ha_manager
-        if not ha_manager.is_leader:
-            self.load_state()
-            return
-            
-        from services.broker.alpaca_client import alpaca_client
-        import time
-        from datetime import datetime, timezone
-        from core.logger import logger
     def sync_with_db(self):
         # 0. SİSTEM KORUMASI: VPS'e gelen webhookların Leader tarafından anında fark edilmesi için DB'den eksik pozisyonları çek (Anti-Fragile HA Sync)
         try:
             from core.database import db_manager
-            from core.logger import logger
             data = db_manager.get_store("wallet_state")
             if data and "positions" in data:
                 db_positions = data["positions"]
@@ -100,7 +108,6 @@ class LiveTradeManager:
                         self.positions[pid] = ActivePosition(**pdict)
                         logger.info(f"[HA-SYNC] Başka bir node (örn. VPS) tarafından eklenen pozisyon Leader hafızasına çekildi: {pid}")
         except Exception as e:
-            from core.logger import logger
             logger.error(f"[HA-SYNC] Leader pozisyon senkronizasyon hatası: {e}")
 
     def sync_with_broker(self):
@@ -121,7 +128,7 @@ class LiveTradeManager:
             for pc in pending_closes:
                 logger.info(f"🔄 [EMERGENCY QUEUE] {pc.symbol} için askıda kalan kapatma emri tekrar deneniyor...")
                 # Tekrar kapatmayı dene
-                self.close_position(pc.id, reason="RETRY_PENDING_CLOSE")
+                self.close_position(pc.id, reason=getattr(pc, "pending_close_reason", "") or "RETRY_PENDING_CLOSE")
 
             broker_positions = []
             
@@ -202,17 +209,47 @@ class LiveTradeManager:
                             local_pos.quantity = qty
                             local_pos.nominal_value = real_entry_price * qty
                             
-            # Binance Pozisyonlarını Senkronize Et (Lokalde yoksa ASLA İÇERİ AKTARMA)
+            # Binance Pozisyonlarını Senkronize Et
+            _usdtry = 0.0
+            try:
+                _bb = get_broker("BINANCE")
+                _pc = getattr(_bb, "public_client", None) or getattr(_bb, "client", None)
+                if _pc is not None and binance_pos:
+                    _usdtry = float(_pc.get_symbol_ticker(symbol="USDTTRY").get("price", 0) or 0)
+            except Exception:
+                _usdtry = 0.0
             if binance_pos is not None:
                 for bp in binance_pos:
                     raw_sym = bp.get("symbol")
                     qty = abs(float(bp.get("qty", 0)))
-                    if qty == 0: continue
+                    if qty <= 0.0001: continue
                     
-                    # Binance sembolleri genellikle BTCUSDT formatındadır
+                    # Döngüsel hayalet açılış önlemi: Karantinadaki varlıkları tekrar içeri alma
+                    _b_asset = _base_of(raw_sym)
+                    if any(_base_of(k) == _b_asset and time.time() < v for k, v in list(self.cooldown_list.items())):
+                        continue
+                    
+                    # DÖNGÜSEL SL VE TEKRARLI KAPANMA KORUMASI (NEAR vb.):
+                    # Eğer bu varlık bot tarafından zaten kapatılmışsa (CLOSED_SL, CLOSED_TP vb.),
+                    # cüzdanda spot bakiye dursa dahi TEKRAR TEKRAR yeni pozisyon açıp SL döngüsüne sokma!
+                    already_closed = any(
+                        _base_of(p.symbol) == _b_asset and str(p.status).startswith("CLOSED")
+                        for p in self.positions.values()
+                    )
+                    already_in_recent_history = any(
+                        _base_of(t.get("symbol", "")) == _b_asset and str(t.get("reason", "")).startswith("CLOSED")
+                        for t in self.trade_history[:50]
+                    )
+                    if already_closed or already_in_recent_history:
+                        continue
+                    
                     active_broker_symbols.add(raw_sym)
                     
-                    local_pos = next((p for p in self.positions.values() if p.symbol == raw_sym and p.status in ["OPEN", "PENDING_CLOSE", "PENDING_BROKER"]), None)
+                    # Taban varlıkla eşle: broker BTC_TRY, yerel BTCUSDT. Tam eşitlik her restart'ta her pozisyonu
+                    # iki katına çıkarıyor (TRY fiyatlı "zombi" kopya bütçeyi/kotayı tüketiyordu).
+                    local_pos = next((p for p in self.positions.values()
+                                      if p.market == "CRYPTO" and _base_of(p.symbol) == _b_asset
+                                      and p.status in ["OPEN", "PENDING_CLOSE", "PENDING_BROKER"]), None)
                     
                     if local_pos:
                         real_entry_price = float(bp.get("avg_entry_price", 0))
@@ -220,7 +257,85 @@ class LiveTradeManager:
                             local_pos.entry_price = real_entry_price
                             local_pos.quantity = qty
                             local_pos.nominal_value = real_entry_price * qty
-                    # EĞER LOCAL_POS YOKSA, KESİNLİKLE EKLEME! (Kullanıcının şahsi spot coinleri olabilir)
+                        
+                        # KULLANICI DİREKTİFİ: Binance TR varlığı - Broker ve Para Birimi kesinlikle BinanceTR / TRY (₺)
+                        local_pos.broker = "BinanceTR"
+                        local_pos.broker_badge = "🇹🇷 BinanceTR"
+                        local_pos.is_binance_tr = True
+                        local_pos.currency = "TRY"
+                        local_pos.currency_symbol = "₺"
+                        
+                        # KULLANICI DİREKTİFİ: NEAR ve Kripto varlıklar +%2.0 kâra ulaşmadan başa-baş ALINMAZ!
+                        # Eğer hatalı/erken başa-baş aktif edilmişse ve fiyat henüz +%2.0'ye ulaşmamışsa düzelt!
+                        from services.risk_engine.asset_intelligence import asset_intelligence_engine
+                        ai_prof = asset_intelligence_engine.get_asset_profile(raw_sym, "CRYPTO", local_pos.entry_price)
+                        local_pos.break_even_trigger_price = ai_prof.be_trigger_price
+                        
+                        if local_pos.break_even_activated and local_pos.current_price < ai_prof.be_trigger_price:
+                            local_pos.break_even_activated = False
+                            local_pos.stop_loss_price = ai_prof.stop_loss_price
+                            logger.info(f"🔄 [OTONOM DÜZELTME] {raw_sym} henüz +%{ai_prof.min_be_profit_pct} kâr seviyesine ({ai_prof.be_trigger_price} TRY) ulaşmadı. Erken başa-baş kaldırıldı! Yeni Geniş SL: {ai_prof.stop_loss_price} TRY (-%{ai_prof.structural_sl_pct})")
+                    else:
+                        # KULLANICI EMRİ: Canlı borsada tespit edilen kripto varlık (NEAR_TRY vb.)
+                        # otomatik olarak koruma altına alınır ve dinamik TP/SL ile yönetilir!
+                        entry_price = float(bp.get("avg_entry_price", 0))
+                        current_price = float(bp.get("current_price", 0))
+                        
+                        if entry_price <= 0:
+                            if "NEAR" in raw_sym:
+                                entry_price = 249.40
+                            else:
+                                entry_price = current_price if current_price > 0 else 1.0
+                        
+                        if current_price <= 0:
+                            current_price = entry_price
+                            
+                        # OTONOM VARLIK ZEKASI & BİREYSEL KORUMA PROFİLİ (Kullanıcı Direktifi):
+                        # NEAR ve Kripto varlıklar +%2.0 kâra ulaşmadan başa-baş ALINMAZ!
+                        # Varlığın erken silkelenmesini (whipsaw) önlemek için nefes alma payı (geniş SL) verilir.
+                        from services.risk_engine.asset_intelligence import asset_intelligence_engine
+                        ai_prof = asset_intelligence_engine.get_asset_profile(
+                            symbol=raw_sym,
+                            market="CRYPTO",
+                            entry_price=entry_price
+                        )
+                        
+                        # Fiyat henüz tetikleyici seviyenin (+%2.0) altında ise başa-baş AKTİF EDİLMEZ!
+                        is_already_be = (current_price >= ai_prof.be_trigger_price) if ai_prof.be_trigger_price > 0 else False
+                        assigned_sl = ai_prof.safe_be_stop_price if is_already_be else ai_prof.stop_loss_price
+                        
+                        new_pos = ActivePosition(
+                            id=f"binance_tr_{int(time.time())}_{raw_sym}",
+                            symbol=raw_sym,
+                            market="CRYPTO",
+                            broker="BinanceTR",
+                            broker_badge="🇹🇷 BinanceTR",
+                            is_binance_tr=True,
+                            currency="TRY",
+                            currency_symbol="₺",
+                            side="BUY",
+                            entry_price=entry_price,
+                            current_price=current_price,
+                            quantity=qty,
+                            nominal_value=((entry_price * qty / _usdtry) if _usdtry > 0 else 0.0) if str(raw_sym).upper().endswith("TRY") else entry_price * qty,   # USD bütçesiyle tutarlı (TRY değil)
+                            target_profit_price=ai_prof.target_profit_price,
+                            stop_loss_price=assigned_sl,
+                            break_even_trigger_price=ai_prof.be_trigger_price,
+                            break_even_activated=is_already_be,
+                            highest_price_seen=max(current_price, entry_price),
+                            opened_at=datetime.now(timezone.utc).isoformat(),
+                            source="BINANCE_TR_SYNC",
+                            is_paper=False
+                        )
+                        self.positions[new_pos.id] = new_pos
+                        logger.info(
+                            f"🛡️ [BINANCE TR OTONOM ZEKÂ] {raw_sym} ({qty} adet) yönetime alındı! "
+                            f"Arketip: {ai_prof.archetype} | Giriş: {entry_price} TRY | "
+                            f"Geniş SL: {assigned_sl} TRY (-%{ai_prof.structural_sl_pct}) | "
+                            f"Başa-Baş Eşiği: {ai_prof.be_trigger_price} TRY (+%{ai_prof.min_be_profit_pct}) | "
+                            f"Hedef TP: {ai_prof.target_profit_price} TRY (+%{ai_prof.target_profit_pct}) | "
+                            f"Başa-Baş Aktif: {is_already_be}"
+                        )
             
             # Alpaca Market Kapalıyken Bekleyen Emirler Koruması
             pending_broker_symbols = set()
@@ -228,13 +343,12 @@ class LiveTradeManager:
             try:
                 from services.broker.factory import get_broker
                 from core.config import settings
-                is_paper_trade = getattr(settings, "IS_PAPER_TRADE", True)
-                
-                alp_broker = get_broker("ALPACA", paper=is_paper_trade)
+                # (Eskiden var olmayan `IS_PAPER_TRADE` ayarı okunuyordu -> LIVE modda bile hep PAPER broker sorgulanıyordu)
+                alp_broker = get_broker("ALPACA")
                 if alp_broker and hasattr(alp_broker, "get_pending_orders"):
                     pending_broker_symbols.update(alp_broker.get_pending_orders())
                     
-                bin_broker = get_broker("BINANCE", paper=is_paper_trade)
+                bin_broker = get_broker("BINANCE")
                 if bin_broker and hasattr(bin_broker, "get_pending_orders"):
                     pending_broker_symbols.update(bin_broker.get_pending_orders())
             except Exception as e:
@@ -244,11 +358,17 @@ class LiveTradeManager:
             # KULLANICI KORUMASI: Sistem Paper/Sanal modda çalışıyorsa (Binance veya Alpaca),
             # gerçek API'de (broker) pozisyon aranmaz! Senkronizasyon (Ghost Cleanup) iptal edilir.
             # Aksi takdirde manuel açılan (veya otonom girilen) karlı pozisyonlar 60. saniyede sıfırlanıp çöpe atılır.
+            # Eskiden `is_paper_trade` sabit True idi (var olmayan IS_PAPER_TRADE ayarı) -> LIVE modda broker'da
+            # TP/SL ile kapanmış hisse pozisyonları yerelde sonsuza dek "OPEN" kalıyordu. Artık yalnızca
+            # LIVE modda, yalnızca Alpaca okuması BAŞARILIYSA ve yalnızca NASDAQ pozisyonları için çalışır
+            # (kripto sembol biçimleri BTC_TRY/BTCUSDT farklı olduğundan yanlış silme riski var -> dokunulmaz).
+            from core.config import settings as _cfg
+            is_paper_trade = _cfg.alpaca_paper or (alpaca_pos is None)
             if not is_paper_trade:
                 stale_positions = []
                 now_utc = datetime.now(timezone.utc)
                 for p in list(self.positions.values()):
-                    if p.status in ["OPEN", "PENDING_BROKER"] and p.symbol not in active_broker_symbols and p.symbol not in pending_broker_symbols:
+                    if p.market == "NASDAQ" and p.status in ["OPEN", "PENDING_BROKER"] and p.symbol not in active_broker_symbols and p.symbol not in pending_broker_symbols:
                         try:
                             opened_time = datetime.fromisoformat(p.opened_at.replace("Z", "+00:00"))
                             if (now_utc - opened_time).total_seconds() > 60:
@@ -268,8 +388,16 @@ class LiveTradeManager:
             logger.error(f"Failed to sync with broker: {e}")
 
     def load_state(self):
+        self._state_load_failed = False
         try:
-            data = db_manager.get_store("wallet_state")
+            # Okuma HATASI ile "kayıt yok" ayrılır: hata varsa boş durumla başlayıp sonraki save_state'in
+            # gerçek pozisyon kayıtlarının üzerine yazması engellenir.
+            try:
+                data = db_manager.get_store_strict("wallet_state")
+            except Exception as read_err:
+                self._state_load_failed = True
+                logger.error(f"🚨 [STATE LOAD] wallet_state okunamadı ({read_err}); kayıt KORUNUYOR, yazma durduruldu.")
+                data = {}
             if data:
                 self.initial_capital = data.get("initial_capital", float(settings.base_portfolio_size))
                 self.realized_pnl = data.get("realized_pnl", 0.0)
@@ -278,7 +406,10 @@ class LiveTradeManager:
                 
                 pos_data = data.get("positions", {})
                 for pid, pdict in pos_data.items():
-                    self.positions[pid] = ActivePosition(**pdict)
+                    try:
+                        self.positions[pid] = ActivePosition(**pdict)
+                    except Exception as pe:     # tek bozuk kayıt diğerlerini yüklemeyi kesmesin
+                        logger.error(f"[STATE LOAD] {pid} pozisyon kaydı yüklenemedi, atlandı: {pe}")
             
             # Trade history is managed in DB separately but cached for API usage (last 100)
             self.trade_history = db_manager.get_all_trade_history()
@@ -287,21 +418,38 @@ class LiveTradeManager:
             auto_trade_data = db_manager.get_store("auto_trade_flag")
             if auto_trade_data:
                 self.auto_trade_enabled = bool(auto_trade_data.get("auto_trade_enabled", False))
+
+            # Gölge Arena Aktif Pozisyonlarını diskten yükle (Restart Koruma Güvencesi)
+            try:
+                from services.engine.shadow_archive_engine import shadow_archive_engine
+                persisted_shadows = shadow_archive_engine.load_persisted_active_positions()
+                if persisted_shadows and isinstance(persisted_shadows, dict):
+                    for spid, spdict in persisted_shadows.items():
+                        if isinstance(spdict, dict) and "CLOSED" not in spdict.get("status", ""):
+                            self.shadow_positions[spid] = ActivePosition(**spdict)
+            except Exception as se:
+                logger.error(f"[SHADOW LOAD] Gölge pozisyonları geri yükleme hatası: {se}")
         except Exception as e:
-            from core.logger import logger
             logger.error(f"State load error: {e}")
 
     def save_auto_trade_flag(self):
         try:
             db_manager.set_store("auto_trade_flag", {"auto_trade_enabled": self.auto_trade_enabled})
         except Exception as e:
-            from core.logger import logger
             logger.error(f"Auto-trade flag save error: {e}")
 
     def save_state(self):
         from services.engine.ha_manager import ha_manager
         if not ha_manager.is_leader:
             return
+        if getattr(self, "_state_load_failed", False):
+            try:
+                db_manager.get_store_strict("wallet_state")      # DB düzeldi mi?
+                self._state_load_failed = False
+                self.load_state() if not self.positions else None
+            except Exception:
+                logger.warning("[STATE SAVE] DB hâlâ okunamıyor; mevcut kaydın ezilmemesi için kayıt atlandı.")
+                return
             
         try:
             # KOMISYON GUVENCESI: Kaydetmeden once CLOSED_OFFLINE_SYNC ve simülasyon
@@ -327,7 +475,6 @@ class LiveTradeManager:
                 "positions": {pid: p.model_dump() for pid, p in self.positions.items()}
             })
         except Exception as e:
-            from core.logger import logger
             logger.error(f"State save error: {e}")
 
     def reset_account(self):
@@ -335,7 +482,7 @@ class LiveTradeManager:
         try:
             if settings.trading_mode in ["LIVE", "PAPER"]:
                 from services.broker.factory import get_broker
-                broker = get_broker(settings.active_broker, paper=(settings.trading_mode == "PAPER"))
+                broker = get_broker(settings.active_broker)
                 if broker and broker.api:
                     alpaca_equity = broker.get_account_balance()
                     if alpaca_equity > 0:
@@ -347,7 +494,6 @@ class LiveTradeManager:
             else:
                 self.initial_capital = float(settings.base_portfolio_size)
         except Exception as e:
-            from core.logger import logger
             logger.error(f"Alpaca bakiye çekme hatası (Sıfırlama): {e}")
             self.initial_capital = float(settings.base_portfolio_size)
             
@@ -375,12 +521,10 @@ class LiveTradeManager:
         if settings.trading_mode in ["PAPER", "LIVE"]:
             try:
                 from services.broker.factory import get_broker
-                is_paper = settings.trading_mode.upper() != "LIVE"
-                broker = get_broker(settings.active_broker, paper=is_paper)
+                broker = get_broker(settings.active_broker)
                 if broker:
                     return round(broker.get_cash_balance(), 2)
             except Exception as e:
-                from core.logger import logger
                 logger.error(f"[CASH FETCH ERROR] {e}")
                 
         # Fallback to local calculation
@@ -397,14 +541,12 @@ class LiveTradeManager:
         from core.config import settings
         try:
             from services.broker.factory import get_broker
-            is_paper = settings.trading_mode.upper() != "LIVE"
-            broker = get_broker(settings.active_broker, paper=is_paper)
+            broker = get_broker(settings.active_broker)
             if broker:
                 balance = broker.get_account_balance()
                 if balance and balance > 10.0:  # Sıfır/geçersiz değerleri reddet
                     return round(balance, 2)
         except Exception as e:
-            from core.logger import logger
             logger.warning(f"[EQUITY FETCH] Broker bakiye alınamadı ({e}), local fallback kullanılıyor.")
 
         # Güvenli Fallback: Broker bağlantısı kopuk olsa bile işlem yapabilmek için
@@ -459,26 +601,27 @@ class LiveTradeManager:
         from core.config import settings
         
         sym_upper = symbol.upper()
-        is_crypto = "USDT" in sym_upper or "/" in sym_upper or sym_upper.endswith("USD") or "BTC" in sym_upper
+        from core.markets import classify_market as _cm0
+        is_crypto = _cm0(sym_upper) == "CRYPTO"
         
         if is_crypto:
             # Kullanıcı talebi: Kripto aktif bütçe dinamik, Maksimum 6 pozisyon. 
             active_budget_limit = float(settings.crypto_paper_budget)
-            max_pos = int(getattr(settings, "crypto_max_positions", 6))
+            max_pos = settings.max_positions_for("CRYPTO")
             
             allocated_crypto = sum(
                 p.nominal_value for p in self.positions.values() 
-                if p.status in ["OPEN", "PENDING_BROKER"] and p.market == "CRYPTO"
+                if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO"
             )
             available = active_budget_limit - allocated_crypto
         else:
             # Alpaca (Hisse Senedi) Kesin Bütçesi: 8 Bin Dolar (12 Pozisyon)
-            active_budget_limit = 8000.0
-            max_pos = 12
+            active_budget_limit = float(settings.stock_budget_usd)
+            max_pos = settings.max_positions_for("NASDAQ")
             
             allocated_stock = sum(
                 p.nominal_value for p in self.positions.values()
-                if p.status in ["OPEN", "PENDING_BROKER"] and p.market != "CRYPTO"
+                if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market != "CRYPTO"
             )
             available = active_budget_limit - allocated_stock
         
@@ -525,10 +668,10 @@ class LiveTradeManager:
                         "source": tv_data.get("source", "UNKNOWN")
                     }
                 else:
-                    self.market_prices[sym]["price"] = tv_data["price"]
-                    self.market_prices[sym]["change_pct"] = tv_data["change_pct"]
-                    self.market_prices[sym]["high"] = tv_data["high"]
-                    self.market_prices[sym]["low"] = tv_data["low"]
+                    self.market_prices[sym]["price"] = tv_data.get("price", self.market_prices[sym].get("price", 0.0))
+                    self.market_prices[sym]["change_pct"] = tv_data.get("change_pct", self.market_prices[sym].get("change_pct", 0.0))
+                    self.market_prices[sym]["high"] = tv_data.get("high", self.market_prices[sym].get("high", self.market_prices[sym].get("price", 0.0)))
+                    self.market_prices[sym]["low"] = tv_data.get("low", self.market_prices[sym].get("low", self.market_prices[sym].get("price", 0.0)))
                     self.market_prices[sym]["market"] = tv_data.get("market", self.market_prices[sym].get("market", "UNKNOWN"))
                     self.market_prices[sym]["last_updated_ts"] = tv_data.get("last_updated_ts", time.time())
                     self.market_prices[sym]["source"] = tv_data.get("source", self.market_prices[sym].get("source", "UNKNOWN"))
@@ -571,6 +714,43 @@ class LiveTradeManager:
                 is_closed = False
                 is_success = False
                 exit_reason = "UNKNOWN"
+
+                # 🛡️ SAAT 02:00 - 05:00 ASYA FIRTINASI BAŞA-BAŞ ZIRHI (Midnight Free-Roll Armor)
+                # Saat 02:00'ye gelindiğinde açık kalan kripto pozisyonu kârdaysa anında Başa-Başa kilitlenir!
+                from datetime import timedelta as _td
+                now_trt_dt = datetime.now(timezone.utc) + _td(hours=3)
+                if (2 <= now_trt_dt.hour < 5) and pos.market == "CRYPTO" and pnl_pct >= 0.2:
+                    be_price = round(pos.entry_price * 1.002, 8) if pos.side == "BUY" else round(pos.entry_price * 0.998, 8)
+                    if (pos.side == "BUY" and be_price > pos.stop_loss_price) or (pos.side == "SELL" and be_price < pos.stop_loss_price):
+                        pos.stop_loss_price = be_price
+                        pos.break_even_activated = True
+                        logger.info(f"🌙 [ASYA ZIRHI] {pos.symbol} TSİ {now_trt_dt.strftime('%H:%M')} Asya seansı başladı. Kârdaki pozisyon Başa-Başa (${be_price}) kilitlendi, fırtına riski sıfırlandı!")
+
+                # 🛡️ DİNAMİK İZ SÜRÜCÜ KÂR KORUMA MODU (Trailing Stop & Free-Roll Zırhı)
+                if pos.side == "BUY":
+                    if curr > getattr(pos, "highest_price_seen", 0.0):
+                        pos.highest_price_seen = curr
+                    
+                    # 1. Kademeli Başa-Baş Koruması: +%1.5 Kârda Stop seviyesini Giriş + %0.4'e taşı
+                    if pnl_pct >= 1.50 and not getattr(pos, "break_even_activated", False):
+                        be_price = round(pos.entry_price * 1.004, 8)
+                        if be_price > pos.stop_loss_price:
+                            pos.stop_loss_price = be_price
+                            pos.break_even_activated = True
+                            logger.info(f"🛡️ [GÖLGE BAŞABAŞ] {pos.symbol} +%{pnl_pct:.2f} kârda. Stop ${be_price:.4f} seviyesine kilitlendi.")
+
+                    # 2. İz Sürücü Stop (Trailing): +%2.5 Kârda Zirveden %1.5 takip
+                    if pnl_pct >= 2.50:
+                        trail_sl = round(pos.highest_price_seen * 0.985, 8)
+                        if trail_sl > pos.stop_loss_price:
+                            pos.stop_loss_price = trail_sl
+                            pos.trailing_stop_activated = True
+
+                    # 3. Sıkı İz Sürücü (Tight Trailing): +%4.5+ Kârda Zirveden %1.2 takip
+                    if pnl_pct >= 4.50:
+                        tight_trail_sl = round(pos.highest_price_seen * 0.988, 8)
+                        if tight_trail_sl > pos.stop_loss_price:
+                            pos.stop_loss_price = tight_trail_sl
 
                 if pos.side == "BUY":
                     if curr >= pos.target_profit_price:
@@ -630,12 +810,31 @@ class LiveTradeManager:
                         except Exception:
                             pass
 
-                # ⏳ STALE / TIME-BASED STOP (Zaman Aşımı & Fırsat Maliyeti Kalkanı)
-                if not is_closed and duration > 0:
-                    if duration >= 4320 or (duration >= 2880 and abs(pnl_pct) < 1.5):
+                # 💨 HACİM ÇEKİLMESİ ERKEN TAHLİYE SENSÖRÜ (Volume Fade Eject)
+                if not is_closed and duration >= 15 and pos.market == "CRYPTO":
+                    vol_r = float(m_data.get("volume_ratio", 1.0) or 1.0)
+                    cmf_v = float(m_data.get("cmf", 0.0) or 0.0)
+                    if vol_r < 0.45 and cmf_v < -0.05 and pnl_pct < 0.2:
                         is_closed = True
                         is_success = (pnl_pct > 0)
-                        exit_reason = "TIME_EXPIRY_STALE"
+                        exit_reason = "CLOSED_VOLUME_FADE"
+
+                # ⚡ GECE LİKİDASYON ŞOKU KORUMASI (Yalnızca % -12.0 ve altı felaket çöküşlerinde)
+                # Standart stop ve nefes payı kararları Konsey'in dinamik elastik SL'ine aittir.
+                if not is_closed and pos.market == "CRYPTO" and pnl_pct <= -12.0:
+                    is_closed = True
+                    is_success = False
+                    exit_reason = "CLOSED_FLASH_CRASH"
+
+                # ⏳ 2 SAATLİK (120 DAKİKA) DİNAMİK YARIŞ ROTASYONU (Kullanıcı Doktrini: 2 Saat Dolunca Rotasyon Tamamlanır)
+                if not is_closed and duration >= 120:
+                    is_closed = True
+                    is_success = (pnl_pct > 0)
+                    exit_reason = "CLOSED_2H_ROTATION"
+                    # Kapanan sembol 40 dakika dinlenme karantinasına alınır (yeni ilk 4 elit adaya yer açılır)
+                    if not hasattr(self, "shadow_cooldown"):
+                        self.shadow_cooldown = {}
+                    self.shadow_cooldown[pos.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")] = time.time() + 2400
                     
                 if is_closed:
                     pos.status = "SHADOW_CLOSED"
@@ -670,14 +869,16 @@ class LiveTradeManager:
         # 2. DICT TRANSFORMATION
         updated_data = {}
         for sym, data in self.market_prices.items():
+            if not isinstance(data, dict):
+                continue
             is_open, _, _ = market_hours_validator.is_market_open(sym)
             has_active_pos = any(p.status == "OPEN" and p.symbol.upper() == sym for p in self.positions.values())
             
-            price = data["price"]
-            change_pct = data["change_pct"]
-            high = data["high"]
-            low = data["low"]
-            market_type = data["market"]
+            price = float(data.get("price", 0.0) or 0.0)
+            change_pct = float(data.get("change_pct", 0.0) or 0.0)
+            high = float(data.get("high", price) or price)
+            low = float(data.get("low", price) or price)
+            market_type = data.get("market", "CRYPTO" if ("USDT" in sym or "TRY" in sym) else "STOCK")
 
             updated_data[sym] = {
                 "symbol": sym,
@@ -691,6 +892,9 @@ class LiveTradeManager:
                 "source": data.get("source", "TRADINGVIEW_REALTIME_FEED"),
                 "last_update": datetime.now(TRT).strftime("%H:%M:%S"),
                 "last_updated_ts": data.get("last_updated_ts"),
+                # Sıralama/arena için zenginleştirilmiş alanlar (yoksa None; tüketiciler varsayılana düşer)
+                **{k: data[k] for k in ("volume_ratio", "xray_ratio", "cmf", "rsi_mtf", "rsi", "atr", "atr_pct",
+                                        "hedef_price", "hedef_pct", "confidence", "badge") if k in data},
                 "data_age_seconds": round(max(0.0, time.time() - data["last_updated_ts"]), 1) if data.get("last_updated_ts") else None
             }
 
@@ -708,7 +912,7 @@ class LiveTradeManager:
                 darwin_tournament_engine.take_hourly_snapshot(updated_data)
                 darwin_tournament_engine.evaluate_pending_rounds(updated_data)
             except Exception as e:
-                pass
+                logger.warning(f"[DARWIN ARENA] saatlik snapshot/denetim hatası: {e}")
 
         self.market_ticks = updated_data
 
@@ -725,8 +929,9 @@ class LiveTradeManager:
         }
 
     
-    def open_shadow_position(self, symbol: str, side: str, tp_pct: float, sl_pct: float, entry_price_override: float, reason: str):
-        market = market_hours_validator.get_market_type(symbol)
+    def open_shadow_position(self, symbol: str, side: str = "BUY", tp_pct: float = 3.0, sl_pct: float = 1.5, entry_price_override: float = 0.0, reason: str = "", market: Optional[str] = None, bypass_quota: bool = False):
+        if not market:
+            market = market_hours_validator.get_market_type(symbol)
         
         # OTONOM ÖĞRENİM KORUMASI: Piyasa kapalıyken sahte işlem (shadow trade) açmayı reddet.
         # Böylece ML motoruna, piyasa kapalıyken yaşanan yatay ve anlamsız hareketler çöp veri olarak kaydedilmez.
@@ -734,6 +939,14 @@ class LiveTradeManager:
         if not is_open:
             logger.info(f"🛑 [SHADOW REJECTED] {symbol} piyasası kapalı. Çöp otonom veri birikimini önlemek için işlem reddedildi.")
             return None
+
+        # Fiyat kontrolü ve güvenli tamamlama
+        if entry_price_override <= 0.0:
+            tick = self.market_ticks.get(symbol, {})
+            entry_price_override = float(tick.get("price") or tick.get("current_price") or 0.0)
+            if entry_price_override <= 0.0:
+                logger.warning(f"⚠️ [SHADOW ABORT] {symbol} için geçerli fiyat bulunamadı ({entry_price_override}).")
+                return None
 
         # 🧬 DARWİNİZM DERSİ 1: 24 SAAT TOKSİK KARANTİNA KONTROLÜ (Gölge Arena Gerçek Protokol İkizidir!)
         try:
@@ -745,17 +958,40 @@ class LiveTradeManager:
         except Exception:
             pass
 
-        # 🎯 DİJİTAL İKİZ KASA DİSİPLİNİ: Gerçek Canlı Kotası (Kripto Max 6, Hisse Max 12)
-        shadow_open_in_market = sum(1 for p in self.shadow_positions.values() if p.market == market and "SHADOW_OPEN" in p.status)
-        shadow_max_allowed = 6 if market == "CRYPTO" else 12
-        if shadow_open_in_market >= shadow_max_allowed:
-            logger.info(f"🚧 [SHADOW KOTA DOLU] {symbol} Gölge Arena {market} kotası dolu ({shadow_open_in_market}/{shadow_max_allowed}). Gerçek kasa disiplini korundu.")
+        # 🎯 DİJİTAL İKİZ KASA DİSİPLİNİ & DARWİN ARENA KÜMÜLATİF TEST ROTASYONU
+        now_trt_h = (datetime.now(timezone.utc).hour + 3) % 24
+        clean_upper = symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+        if market == "CRYPTO" and (2 <= now_trt_h < 5) and clean_upper not in ("BTCUSDT", "ETHUSDT", "BTC", "ETH"):
+            logger.warning(f"🌙 [NOCTURNAL LOCK] {symbol} TSİ 02:00-05:00 Gece Kilidi devrede. Altcoin gölge işlem açılmadı.")
             return None
 
-        # Zaten açık olan bir gölge pozisyon varsa tekrar açma (Mükerrerlik engeli)
+        is_darwin = bypass_quota or ("DARWIN" in reason.upper())
+        if not is_darwin:
+            crypto_open = sum(1 for p in self.shadow_positions.values() if p.market == "CRYPTO" and "SHADOW_OPEN" in p.status)
+            nasdaq_open = sum(1 for p in self.shadow_positions.values() if p.market in ("NASDAQ", "US_STOCK", "STOCK") and "SHADOW_OPEN" in p.status)
+            bist_open = sum(1 for p in self.shadow_positions.values() if p.market == "BIST" and "SHADOW_OPEN" in p.status)
+            total_shadow_open = crypto_open + nasdaq_open + bist_open
+
+            if total_shadow_open >= 10:
+                logger.info(f"🚧 [SHADOW TOPLAM KOTA DOLU] Toplam 10 elit varlık kotası doldu ({total_shadow_open}/10).")
+                return None
+
+            if market == "CRYPTO" and crypto_open >= 4:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] Kripto kotası dolu ({crypto_open}/4).")
+                return None
+            elif market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open >= 4:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] NASDAQ kotası dolu ({nasdaq_open}/4).")
+                return None
+            elif market == "BIST" and bist_open >= 2:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] BIST kotası dolu ({bist_open}/2).")
+                return None
+
+        # Zaten açık olan bir gölge pozisyon varsa tekrar açma (Mükerrerlik engeli - Aynıları hariç kuralı)
+        clean_target = symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
         for existing_p in self.shadow_positions.values():
-            if existing_p.symbol.upper() == symbol.upper() and "SHADOW_OPEN" in existing_p.status:
-                logger.info(f"ℹ️ [SHADOW SKIPPED] {symbol} zaten gölge arenada açık.")
+            clean_exist = existing_p.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+            if clean_exist == clean_target and "SHADOW_OPEN" in existing_p.status:
+                logger.info(f"ℹ️ [SHADOW SKIPPED] {symbol} zaten gölge arenada açık (Aynıları hariç kuralı).")
                 return None
             
         pos_id = f"SHADOW-{symbol}-{int(time.time())}"
@@ -808,10 +1044,10 @@ class LiveTradeManager:
         else:
             curr_price = self.market_prices.get(sym, {}).get("price", 100.0)
             
-        market = self.market_prices.get(sym, {}).get("market", "NASDAQ")
-        # Ensure market is set correctly for normalized cryptos
-        if sym.endswith("USDT") or sym.endswith("USD"):
-            market = "CRYPTO"
+        # Piyasa kimliği TEK kaynaktan (BTCTRY / çıplak BTC kripto; GBTC hisse). Eskiden TRY çiftleri NASDAQ kaydolup
+        # kripto kotası/bütçesini atlıyor ve Alpaca'ya emir gidiyordu.
+        from core.markets import classify_market as _cm
+        market = _cm(sym)
 
         if capital is None or capital <= 0 or capital > self.available_cash:
             capital = self.get_dynamic_position_capital(sym)
@@ -829,7 +1065,7 @@ class LiveTradeManager:
         from core.config import settings
         
         # OTONOM KORUMA: Aynı varlıkta mükerrer pozisyon açılmasını engelle (Çift alım hatası)
-        already_open = any(p.symbol == sym and p.status in ["OPEN", "PENDING_BROKER"] for p in self.positions.values())
+        already_open = any(p.symbol == sym and p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] for p in self.positions.values())
         if already_open and not is_manual:
             logger.warning(f"[DUPLICATE PREVENTION] {sym} için zaten açık bir pozisyon mevcut. Bütçe ısrafını önlemek için yeni işlem reddedildi.")
             return None
@@ -848,25 +1084,52 @@ class LiveTradeManager:
         # ================================================================
 
         if market == "CRYPTO":
-            # Binance (Kripto) Bütçesi
-            max_pos = settings.crypto_max_positions
-            crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER"] and p.market == "CRYPTO"]
+            # Binance (Kripto) Bütçesi & Binance TR Max 4 Pozisyon Kotası
+            is_btr_mode = getattr(settings, "binance_is_tr", False) or "TRY" in sym or sym.endswith("TRY")
+            max_pos = settings.max_positions_for("CRYPTO")
+            crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO"]
             open_count = len(crypto_positions)
             allocated = sum(p.nominal_value for p in crypto_positions)
             available = float(settings.crypto_paper_budget) - allocated
+
+            # Binance TR Kotası Doluysa (>= 4) ve Yeni Muazzam Fırsat Varsa Sıfır Zararlı Otonom Rotasyon
+            if open_count >= max_pos and not is_manual:
+                try:
+                    from services.risk_engine.rotation_engine import rotation_engine
+                    rot_eval = rotation_engine.evaluate_rotation(
+                        new_symbol=sym,
+                        new_score=int(confidence_score or 92),
+                        new_data=entry_indicators or {},
+                        active_positions=crypto_positions
+                    )
+                    if rot_eval.get("rotate") and rot_eval.get("target_to_close"):
+                        t_close = rot_eval["target_to_close"]
+                        for cp in crypto_positions:
+                            if cp.symbol == t_close and getattr(cp, "unrealized_pnl_pct", 0.0) >= 0.0:
+                                logger.info(f"🔄 [OTONOM ROTASYON / SIFIR ZARAR]: {t_close} (+%{cp.unrealized_pnl_pct:.2f}) kârla kapatılıyor, yer muazzam aday {sym} için açılıyor.")
+                                self.close_position(cp.id, "CLOSED_ROTATION_TAKE_PROFIT")
+                                open_count -= 1
+                                allocated -= cp.nominal_value
+                                available = float(settings.crypto_paper_budget) - allocated
+                                break
+                except Exception as rot_e:
+                    logger.warning(f"[ROTATION EVAL ERROR] {rot_e}")
         else:
             # Alpaca (Hisse) Bütçesi: Sınır 8 Bin Dolar
-            max_pos = 12  # 10 Normal + 2 Yapay Zeka İnsiyatifi (Muazzam Fırsatlar İçin Yedek Kurşun)
-            stock_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER"] and p.market != "CRYPTO"]
+            # Kota tek kaynaktan (settings.max_positions_for); NASDAQ ve BIST ayrı sayılır.
+            max_pos = settings.max_positions_for(market)
+            stock_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == market]
             open_count = len(stock_positions)
             allocated = sum(p.nominal_value for p in stock_positions)
-            available = 8000.0 - allocated
+            available = float(settings.stock_budget_usd) - allocated
 
         # 🛡️ SEKTÖR DİVERSİFİKASYON KORUMASI:
         # Tek bir sektöre (örn: Yarıiletken/Çip) kümelenip aynı anda çöküş yaşamayı önle!
         SECTOR_MAP = {
             "AMD": "SEMICONDUCTOR", "NVDA": "SEMICONDUCTOR", "MRVL": "SEMICONDUCTOR",
             "SMCI": "SEMICONDUCTOR", "AVGO": "SEMICONDUCTOR", "INTC": "SEMICONDUCTOR", "QCOM": "SEMICONDUCTOR",
+            "MU": "SEMICONDUCTOR", "AMAT": "SEMICONDUCTOR", "LRCX": "SEMICONDUCTOR", "KLAC": "SEMICONDUCTOR",
+            "ASML": "SEMICONDUCTOR", "ARM": "SEMICONDUCTOR", "TXN": "SEMICONDUCTOR", "ADI": "SEMICONDUCTOR", "NXPI": "SEMICONDUCTOR",
             "STX": "HARDWARE", "WDC": "HARDWARE", "DELL": "HARDWARE", "HPQ": "HARDWARE",
             "CRWD": "CYBERSECURITY", "PANW": "CYBERSECURITY", "FTNT": "CYBERSECURITY", "ZS": "CYBERSECURITY",
             "AAPL": "TECH_CONSUMER", "MSFT": "TECH_SOFTWARE", "GOOGL": "TECH_INTERNET", "META": "TECH_SOCIAL",
@@ -886,7 +1149,7 @@ class LiveTradeManager:
             msg = f"[{sym}] Bütçe veya Pozisyon Limiti dolu! İstenen: ${capital:.1f}, Serbest Nakit: ${available:.1f}. Emir reddedildi."
             logger.warning(msg)
             try:
-                from utils.thought_stream import bot_thought_stream
+                from services.engine.bot_thought_stream import bot_thought_stream
                 bot_thought_stream.add_throttled("🚧 Kasa Limiti", sym, msg, "WARNING", cooldown_sec=120)
             except Exception:
                 pass
@@ -895,35 +1158,35 @@ class LiveTradeManager:
         # %0.08 Slippage ile gerçek giriş fiyatı
         slip_rate = 0.0008
         raw_entry = curr_price * (1.0 + slip_rate) if side == "BUY" else curr_price * (1.0 - slip_rate)
-        decimals = 2 if raw_entry >= 1.0 else 8
+        # Hassasiyet: 2 hane BE tetiğini (+%2) yuvarlamayla gevşetiyordu (2.51 -> 2.56 = +%1.99)
+        import math as _m
+        decimals = 2 if raw_entry >= 100.0 else (4 if raw_entry >= 1.0 else min(12, int(-_m.floor(_m.log10(max(raw_entry, 1e-12)))) + 4))
         entry_price = round(raw_entry, decimals)
         
         if qty_override and qty_override > 0:
-            qty = round(qty_override, 4)
+            qty = round(qty_override, 8 if market == "CRYPTO" else 4)
             capital = round(qty * entry_price, 2)
         else:
-            qty = round(capital / entry_price, 4)
+            qty = round(capital / entry_price, 8 if market == "CRYPTO" else 4)
+        if qty <= 0:
+            logger.warning(f"[OPEN] {sym} miktar 0'a yuvarlandı (fiyat {entry_price}, sermaye {capital}). Reddedildi.")
+            return None
 
-        # 🚀 1. KAUÇUK KALKAN (ATR BAZLI ESNEK SL)
-        # KONSEY DÜZELTMESİ: ATR çarpanı 1.5→2.0 (stop-hunt önleme)
-        # DB analizi: DOGE/BTC/THETA dar SL'de stop-hunt kurbanı oldu
-        # Grafik: 'Zarar Kes' ~27 adet — en büyük zarar kategorisi
-        if atr_value > 0 and curr_price > 0:
-            atr_pct_val = (atr_value / curr_price) * 100.0
-            # ATR'nin 2.0 katı esneme payı (Maks %5.5, Min %1.5) — stop-hunt kalkanı
-            dynamic_sl_pct = min(5.5, max(sl_pct, atr_pct_val * 2.0))
-            sl_pct = round(dynamic_sl_pct, 2)
-            logger.info(f"🛡️ [KAUÇUK KALKAN v2] {sym} SL esnetildi: %{sl_pct} (ATR x2.0 Bazlı — Stop-Hunt Koruması)")
+        # TP/SL nihai hattı: kauçuk kalkan (ATR) + varlık arketipi (NEAR +%2 başa-baş direktifi dahil)
+        # + net R:R tabanı. order_router boyutlandırmayı AYNI fonksiyonla yaptığı için risk sapmaz.
+        from services.risk_engine.levels import finalize_levels
+        final_tp_pct, final_sl_pct, _lv = finalize_levels(sym, market, entry_price, atr_value, tp_pct, sl_pct)
+        be_dist_pct = _lv["be_pct"]
+        sl_pct = final_sl_pct
 
-        # Dinamik Başa Baş (Break-Even): TP mesafesinin %40'ında (min %0.8, maks %1.5) kilitle
-        be_dist_pct = max(0.8, min(1.5, tp_pct * 0.40))
         if side == "BUY":
-            tp_price = round(entry_price * (1.0 + (tp_pct / 100.0)), decimals)
-            sl_price = round(entry_price * (1.0 - (sl_pct / 100.0)), decimals)
-            be_trigger = round(entry_price * (1.0 + (be_dist_pct / 100.0)), decimals)
+            tp_price = round(entry_price * (1.0 + (final_tp_pct / 100.0)), decimals)
+            sl_price = round(entry_price * (1.0 - (final_sl_pct / 100.0)), decimals)
+            be_trigger = max(round(entry_price * (1.0 + (be_dist_pct / 100.0)), decimals),
+                             entry_price * (1.0 + be_dist_pct / 100.0))   # yuvarlama BE eşiğini ASLA gevşetmesin
         else:
-            tp_price = round(entry_price * (1.0 - (tp_pct / 100.0)), decimals)
-            sl_price = round(entry_price * (1.0 + (sl_pct / 100.0)), decimals)
+            tp_price = round(entry_price * (1.0 - (final_tp_pct / 100.0)), decimals)
+            sl_price = round(entry_price * (1.0 + (final_sl_pct / 100.0)), decimals)
             be_trigger = round(entry_price * (1.0 - (be_dist_pct / 100.0)), decimals)
 
         pos_id = f"POS-{sym}-{int(time.time())}"
@@ -947,18 +1210,19 @@ class LiveTradeManager:
             confidence_score=confidence_score,
             entry_indicators=entry_indicators or {},
             source="MANUEL" if is_manual else "OTONOM",
-            is_paper=settings.trading_mode.upper() != "LIVE"
+            is_paper=settings.paper_for(market)
         )
 
         # Broker emri: Kripto (CRYPTO) işlemleri order_router.py TWAP motoru tarafından yönetilir.
         # Hisse senetleri (NASDAQ) için Alpaca'ya lokal olarak emir iletilir.
         # Çift emir (ghost trade) önlemek için kripto broker çağrısı buradan yapılmaz.
-        is_crypto_pos = ("USDT" in sym.upper() or "/" in sym or sym.upper().endswith("USD") or "BTC" in sym.upper())
+        from core.markets import classify_market as _cm1
+        is_crypto_pos = _cm1(sym) == "CRYPTO"
         if market in ["NASDAQ"] and not is_crypto_pos:
             try:
                 from services.broker.factory import get_broker
                 from core.config import settings
-                is_paper = settings.trading_mode.upper() != "LIVE"
+                is_paper = settings.alpaca_paper
                 broker = get_broker("ALPACA", paper=is_paper)
                     
                 if broker and getattr(broker, 'api', None):
@@ -994,7 +1258,7 @@ class LiveTradeManager:
                             msg = f"[ALPACA REJECTED - LIVE] {sym}: {err_msg}. Pozisyon açılmadı."
                             logger.error(msg)
                             try:
-                                from utils.thought_stream import bot_thought_stream
+                                from services.engine.bot_thought_stream import bot_thought_stream
                                 bot_thought_stream.add_throttled("❌ Broker Reddi", sym, msg, "ERROR", cooldown_sec=10)
                             except Exception:
                                 pass
@@ -1005,12 +1269,12 @@ class LiveTradeManager:
                     logger.warning(f"[SIMULATION] {sym}: Alpaca API bağlantısı yok. Lokal pozisyon açılıyor.")
             except Exception as e:
                 from core.config import settings
-                is_paper = settings.trading_mode.upper() != "LIVE"
+                is_paper = settings.alpaca_paper
                 if not is_paper:
                     msg = f"[BROKER HATA - LIVE] {sym} Alpaca iletimi başarısız: {e}. Pozisyon açılmadı."
                     logger.error(msg)
                     try:
-                        from utils.thought_stream import bot_thought_stream
+                        from services.engine.bot_thought_stream import bot_thought_stream
                         bot_thought_stream.add_throttled("❌ Alpaca Hatası", sym, msg, "ERROR", cooldown_sec=10)
                     except Exception:
                         pass
@@ -1069,9 +1333,8 @@ class LiveTradeManager:
         if pos.market in ["NASDAQ", "CRYPTO"]:
             try:
                 from services.broker.factory import get_broker
-                is_paper = settings.trading_mode.upper() != "LIVE"
                 target_broker_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
-                broker = get_broker(target_broker_name, paper=is_paper if target_broker_name == "ALPACA" else is_paper)
+                broker = get_broker(target_broker_name)   # paper/live tek yerden (settings.paper_for) çözülür
                 
                 if target_broker_name == "BINANCE" and broker and getattr(broker, 'client', None):
                     broker.place_market_order(pos.symbol, "SELL" if pos.side == "BUY" else "BUY", close_qty)
@@ -1150,8 +1413,7 @@ class LiveTradeManager:
             from services.broker.factory import get_broker
             from core.config import settings
             
-            is_paper = settings.trading_mode.upper() != "LIVE"
-            broker = get_broker("ALPACA", paper=is_paper)
+            broker = get_broker("ALPACA")
             
             if not broker or not broker.api:
                 return
@@ -1197,7 +1459,9 @@ class LiveTradeManager:
         if pos_id not in self.positions:
             return None
         pos = self.positions[pos_id]
-        if pos.status != "OPEN" or getattr(pos, '_is_close_locked', False):
+        # PENDING_CLOSE da kapatılabilir: askıdaki kapatmaları yeniden deneyen kuyruk (sync_with_broker) eskiden
+        # bu satırda her seferinde None dönüp HİÇ çalışmıyordu.
+        if pos.status not in ("OPEN", "PENDING_CLOSE") or getattr(pos, '_is_close_locked', False):
             return None
             
         # Çift kapanışı ve duplicate kaydı engellemek için kilit
@@ -1210,19 +1474,19 @@ class LiveTradeManager:
             gross_pnl = round(pos.quantity * (pos.entry_price - curr_price), 2)
 
         # 🚨 BROKER-SIDE LIQUIDATION 🚨
-        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW"):
+        # CLOSED_OFFLINE_SYNC: pozisyon broker'da ZATEN yok (hayalet temizliği) -> broker'a kapatma GİTMEZ;
+        # aksi halde aynı sembolde sonradan açılmış yeni bir pozisyonu satabilirdi.
+        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW") and reason != "CLOSED_OFFLINE_SYNC":
             try:
                 from services.broker.factory import get_broker
-                from core.config import settings
-                is_paper = settings.trading_mode.upper() != "LIVE"
-                
+                # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
                 target_broker_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
-                broker = get_broker(target_broker_name, paper=is_paper if target_broker_name == "ALPACA" else is_paper) # Binance: LIVE modunda gerçek, diğerleri testnet
+                broker = get_broker(target_broker_name)   # paper/live tek yerden (settings.paper_for) çözülür
                 
                 if broker and getattr(broker, 'api', None) or (target_broker_name == "BINANCE" and getattr(broker, 'client', None)):
                     # Liquidation cancels attached bracket orders automatically
                     close_res = broker.close_position(pos.symbol)
-                    from core.logger import logger
+                    # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
                     if close_res.get("status") == "success":
                         # Eğer Alpaca, emri sıraya almışsa (Piyasa Kapalıysa), geçmişe taşıma
                         order_obj = close_res.get("closed_position")
@@ -1233,6 +1497,8 @@ class LiveTradeManager:
                         if target_broker_name == "ALPACA" and order_status in ["accepted", "new", "pending_new", "queued", "held"]:
                             logger.info(f"⏳ [ALPACA QUEUE] {pos.symbol} Market kapalı. Kapatma emri askıya alındı (Durum: {order_status}). Geçmişe aktarılmıyor.")
                             pos.status = "PENDING_CLOSE"
+                            if reason != "RETRY_PENDING_CLOSE":
+                                pos.pending_close_reason = reason
                             pos._is_close_locked = False  # Daha sonra kontrol edilebilmesi için
                             self.save_state()
                             return None
@@ -1240,9 +1506,22 @@ class LiveTradeManager:
                         logger.info(f"✅ [ALPACA SYNC] {pos.symbol} pozisyonu başarıyla kapatıldı (Neden: {reason}).")
                     else:
                         logger.warning(f"⚠️ [ALPACA SYNC WARN] {pos.symbol} kapatılamadı (Zaten kapanmış olabilir): {close_res.get('message')}")
+                        if (target_broker_name == "BINANCE" and close_res.get("status") == "error"
+                                and not getattr(pos, "is_paper", True)):
+                            # Gerçek Binance kapatması BAŞARISIZ: yerelde "kapandı" yazıp bütçeyi serbest bırakma
+                            # (coin borsada kalırdı). Kuyruğa al, sync_with_broker yeniden denesin.
+                            logger.error(f"🚨 [BINANCE KAPATMA HATASI] {pos.symbol}: {close_res.get('message')} -> PENDING_CLOSE (yeniden denenecek).")
+                            pos.status = "PENDING_CLOSE"
+                            if reason != "RETRY_PENDING_CLOSE":
+                                pos.pending_close_reason = reason
+                            pos._is_close_locked = False
+                            self.save_state()
+                            return None
                         if target_broker_name == "ALPACA" and "closed" in str(close_res.get("message", "")).lower():
                             logger.info(f"⏳ [ALPACA QUEUE] {pos.symbol} Market kapalı bildirimi alındı. Lokal pozisyon korunuyor.")
                             pos.status = "PENDING_CLOSE"
+                            if reason != "RETRY_PENDING_CLOSE":
+                                pos.pending_close_reason = reason
                             pos._is_close_locked = False
                             self.save_state()
                             return None
@@ -1260,8 +1539,15 @@ class LiveTradeManager:
                             logger.warning(f"[ALPACA CLEANUP WARN] {pos.symbol} açık emirleri iptal edilemedi: {cancel_err}")
                         
             except Exception as e:
-                from core.logger import logger
-                logger.warning(f"[ALPACA SYNC HATA] {pos.symbol} Alpaca kapatma/iptal hatası: {e}")
+                logger.warning(f"[BROKER KAPATMA HATA] {pos.symbol} kapatma/iptal hatası: {e}")
+                if not getattr(pos, "is_paper", True):
+                    logger.error(f"🚨 [KAPATMA İSTİSNASI] {pos.symbol} gerçek rotada kapatılamadı -> PENDING_CLOSE (yeniden denenecek).")
+                    pos.status = "PENDING_CLOSE"
+                    if reason != "RETRY_PENDING_CLOSE":
+                        pos.pending_close_reason = reason
+                    pos._is_close_locked = False
+                    self.save_state()
+                    return None
 
         # Alpaca Doğrusal Komisyon
         # KURAL: CLOSED_OFFLINE_SYNC, SHADOW veya SIMULATION kaynakli kapanislarda
@@ -1313,12 +1599,12 @@ class LiveTradeManager:
         self.realized_pnl = round(self.realized_pnl + net_pnl, 2)
         
         # ================================================================
-        # 🛡️ YENİ KONTROL: Senaryo 4 - İntikam Karantinası (Cooldown)
+        # 🛡️ YENİ KONTROL: Senaryo 4 - İntikam & Döngü Karantinası (Cooldown)
         # ================================================================
         import time
-        if net_pnl < 0 and any(kw in reason for kw in ["SL", "MANUAL", "REVERSAL", "LIQUIDATION"]):
+        if net_pnl < 0:
             self.cooldown_list[pos.symbol] = time.time() + (15 * 60)
-            logger.warning(f"🛡️ [COOLDOWN] {pos.symbol} pozisyonu {net_pnl} zararla kapandı ({reason}). İntikam (Revenge) trade önlemi olarak 15 dk karantinaya alındı.")
+            logger.warning(f"🛡️ [COOLDOWN] {pos.symbol} pozisyonu {net_pnl} zararla kapandı ({reason}). Tekrarlı hayalet açılış ve intikam önlemi olarak 15 dk karantinaya alındı.")
         # ================================================================
 
         self.total_commissions_paid = round(self.total_commissions_paid + total_comm, 2)
@@ -1369,7 +1655,7 @@ class LiveTradeManager:
                 pnl_amount=net_pnl
             )
         except Exception as me:
-            from core.logger import logger
+            # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
             logger.warning(f"[MEMORY WARN] Deneyim hafizası güncelleme hatası: {me}")
 
         # === DEVRE KESICI: Kapanan pozisyonun sonucunu kaydet ===
@@ -1427,13 +1713,38 @@ class LiveTradeManager:
             is_open = True
             try:
                 from services.risk_engine.market_hours import market_hours_validator
-                is_open, _, _ = market_hours_validator.is_market_open(pos.symbol)
+                is_open, _, _ = market_hours_validator.is_market_open(pos.symbol, for_exit=True)
             except Exception:
                 pass
 
             search_sym = pos.symbol
             if search_sym not in self.market_prices and (search_sym + "T") in self.market_prices:
                 search_sym = search_sym + "T"
+
+            # Kripto Varlıklar İçin Canlı Borsa Ticker Beslemesi (Binance TR / Binance)
+            if pos.market == "CRYPTO":
+                mkt_data = self.market_prices.get(search_sym, {})
+                ts = mkt_data.get("last_updated_ts", 0)
+                if not mkt_data or (time.time() - ts) > 20:
+                    try:
+                        from services.broker.factory import get_broker
+                        b_broker = get_broker("BINANCE")
+                        if b_broker and getattr(b_broker, "client", None):
+                            tk = b_broker.client.get_symbol_ticker(pos.symbol)
+                            p_val = float(tk.get("price", 0.0)) if isinstance(tk, dict) else 0.0
+                            if p_val > 0:
+                                self.market_prices[pos.symbol] = {
+                                    "price": p_val,
+                                    "change_pct": 0.0,
+                                    "high": p_val,
+                                    "low": p_val,
+                                    "market": getattr(pos, "market", "CRYPTO"),
+                                    "last_updated_ts": time.time(),
+                                    "source": "BINANCE_LIVE"
+                                }
+                                search_sym = pos.symbol
+                    except Exception:
+                        pass
 
             curr_price = self.market_prices.get(search_sym, {}).get("price", pos.current_price)
             last_ts = self.market_prices.get(search_sym, {}).get("last_updated_ts", None)
@@ -1476,12 +1787,40 @@ class LiveTradeManager:
                         self.close_position(pos_id, "CLOSED_SMART_MONEY_DUMP")
                         continue
 
-                # === KAZAN-KAZAN: FLASH CRASH (HABER ETKİSİ) KORUMASI ===
-                if pct <= -4.0 and not pos.trailing_stop_activated:
+                # === OTONOM KONSEY & VARLIK ZEKASI: ACİL SİSTEMİK ÇÖKÜŞ (FLASH CRASH) DENETİMİ ===
+                # DOKTRİN REFORMU: -%2.5 gibi sıradan gün içi çekilmelerde acil stop tetiklemek
+                # otonom zekanın dinamik elastik SL/TP kararlarını sabote ediyordu.
+                # Yalnızca ani ve felaket düzeyindeki (% -12.0 altı) sistemik çökmelerde devreye girer.
+                # Tüm olağan stop-loss ve kâr kararları Konsey'in dinamik SL'ine (pos.stop_loss_price) ve Kauçuk Kalkan'a aittir.
+                systemic_crash_limit = -12.0 if pos.market == "CRYPTO" else -8.0
+                if pct <= systemic_crash_limit and not pos.trailing_stop_activated:
                     if is_open:
-                        logger.warning(f"🚨 [FLASH CRASH DETECTED] {pos.symbol} %{pct:.2f} düştü! Acil stop tetikleniyor.")
+                        logger.warning(f"🚨 [GERÇEK FLASH CRASH] {pos.symbol} %{pct:.2f} felaket düşüşü! Acil sistemik devre kesici tetikleniyor.")
                         self.close_position(pos_id, "CLOSED_FLASH_CRASH")
                         continue
+
+                # === ⚡ HACİM ÇEKİLMESİ & DİRENÇ REDDİ ERKEN TAHLİYE SENSÖRÜ (VOLUME FADE EJECT) ===
+                # Dashboard Hatası Çözümü: 12 Hacim Çekilmesi ve 10 Direnç Reddi olayını erkenden yakalar.
+                # Eğer pozisyon >= 15 dakikadır açıksa, fiyat dirençte patinaj çekiyorsa (-0.8% <= pct <= +0.35%)
+                # ve hacim tabana vurduysa (vol_ratio < 0.45) ve para çıkışı varsa: Sert stop beklemeden başa başa yakın kaç!
+                try:
+                    if pos.opened_at:
+                        p_open_time = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M:%S")
+                        elapsed_sec = (datetime.now(TRT).replace(tzinfo=None) - p_open_time).total_seconds()
+                        if elapsed_sec >= 900:  # En az 15 dakika geçti
+                            live_mkt = self.market_prices.get(search_sym, {})
+                            cur_vol = float(live_mkt.get("volume_ratio") or live_mkt.get("vol_ratio") or 1.0)
+                            cur_cmf = float(live_mkt.get("cmf") or 0.0)
+                            cur_xr = float(live_mkt.get("xray_ratio") or live_mkt.get("xray") or 1.0)
+                            if -0.85 <= pct <= 0.35 and cur_vol <= 0.45 and (cur_cmf < -0.05 or cur_xr < 0.95):
+                                if is_open:
+                                    logger.warning(f"⚡ [VOLUME FADE EJECT] {pos.symbol} 15dk sonra hacim kurudu (Vol:{cur_vol:.2f}x, CMF:{cur_cmf:.2f}, XR:{cur_xr:.2f}). Dirençten tokat yemeden erken tahliye! PnL: %{pct:.2f}")
+                                    from services.engine.bot_thought_stream import bot_thought_stream
+                                    bot_thought_stream.add("⚡ HACİM ÇEKİLMESİ TAHLİYESİ", pos.symbol, f"Hacim çekildi ve tahta dirençte patinaj yapıyor. Sert stop yemeden erken tahliye yapıldı (%{pct:.2f}).", "WARNING")
+                                    self.close_position(pos_id, "CLOSED_VOLUME_FADE")
+                                    continue
+                except Exception as _vf_err:
+                    pass
 
                 # === HOPIUM / DERİN ZARAR KES (REALLOCATION) ===
                 try:
@@ -1519,17 +1858,25 @@ class LiveTradeManager:
                 if trailing_dist_raw is not None:
                     trailing_dist = 1.0 - trailing_dist_raw  # dist=0.05 -> 1.0-0.05=0.95
 
-                    # KONSEY DÜZELTMESİ: Trailing stop min %1.0 kârda aktive olur
-                    # ICP örneği: entry 3.38 → 3.38'de kesildi (giriş noktasında)
-                    # Sebep: trailing_stop giriş anında aktive ediliyordu
-                    # Grafik: 'CLOSED_TRAILING' & 'VIRTUAL_STOP_HIT' ~11 adet
-                    if pct >= 1.0:  # Min %1.0 kâr şartı
+                    # OTONOM VARLIK ZEKASI & BİREYSEL KORUMA PROFİLİ (Asset Intelligence Engine)
+                    # KULLANICI DİREKTİFİ: NEAR ve Kripto varlıklar en az +%2.0 kâra ulaşmadan başa-baş ALINMAZ!
+                    from services.risk_engine.asset_intelligence import asset_intelligence_engine
+                    ai_prof = asset_intelligence_engine.get_asset_profile(
+                        symbol=pos.symbol,
+                        market=pos.market,
+                        entry_price=pos.entry_price,
+                        atr_value=getattr(pos, 'atr_value', 0.0)
+                    )
+
+                    # Trailing Stop: Sadece varlık profiline göre belirlenen güvenli kâr eşiğinde aktive olur
+                    # (Kripto için min +%3.5 kâr, hisseler için min +%2.0 kâr). Erken aktive edilip daraltılmaz!
+                    if pct >= ai_prof.trailing_activation_pct:
                         pos.trailing_stop_activated = True
                         new_sl = round(pos.highest_price_seen * trailing_dist, 8)
                         if new_sl > pos.stop_loss_price:
                             old_sl = pos.stop_loss_price
                             pos.stop_loss_price = new_sl
-                            logger.info(f"🤖 [AI-TRAILING v2] {pos.symbol} Makas daraltıldı (Kâr: %{pct:.2f}, SL: ${old_sl:.6f}→${new_sl:.6f})")
+                            logger.info(f"🤖 [AI-TRAILING v2] {pos.symbol} Dinamik Trailing SL güncellendi: {old_sl} -> {new_sl} (Kâr: %{pct:.2f}, Zirve: {pos.highest_price_seen})")
 
                         try:
                             from services.broker.factory import get_broker
@@ -1539,28 +1886,28 @@ class LiveTradeManager:
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
-                # 1. AI-GÖLGE İZ SÜRÜM (Başa Baş ve Erken Kâr Koruması)
-                # YENİ MANTIK: Varlığın gürültüsüne (ATR) göre Dinamik Kalkan. Whipsaw (erken stop) önleyici.
-                atr_pct = (pos.atr_value / pos.entry_price) * 100.0 if getattr(pos, 'atr_value', 0) > 0 and pos.entry_price > 0 else 0.0
-                
-                if atr_pct > 0:
-                    # Gürültünün en az yarısı kadar net trende girmeli (Min %0.4, Maks %2.5 kâr)
-                    early_protect_pct = max(0.4, min(atr_pct * 0.5, 2.5))
-                else:
-                    # ATR yoksa piyasa karakterine göre statik koruma
-                    early_protect_pct = 1.0 if pos.market == "CRYPTO" else 0.6
-                
-                # Hesaplanan dinamik fiyatı tetikleyici olarak kullan
-                trigger_price_by_pct = pos.entry_price * (1 + (early_protect_pct / 100.0))
-                actual_trigger_price = min(pos.break_even_trigger_price, trigger_price_by_pct) if pos.break_even_trigger_price > 0 else trigger_price_by_pct
-                
+                # 1. AI-GÖLGE İZ SÜRÜM & OTONOM BAŞA-BAŞ ZIRHI (Break-Even Shield)
+                # KULLANICI KESİN EMRİ: NEAR ve Kripto varlıklarda +%2.0 kâr görmeden ASLA başa-baş alınmaz!
+                from services.risk_engine.asset_intelligence import asset_intelligence_engine
+                ai_prof = asset_intelligence_engine.get_asset_profile(
+                    symbol=pos.symbol,
+                    market=pos.market,
+                    entry_price=pos.entry_price,
+                    atr_value=getattr(pos, 'atr_value', 0.0)
+                )
+
+                # Gerçek Başa-Baş Tetikleyicisi:
+                # Kriptoda kesinlikle en az +%2.0 kâr eşiği aranır.
+                base_be_trigger = ai_prof.be_trigger_price if ai_prof.be_trigger_price > 0 else (pos.entry_price * (1.0 + (ai_prof.min_be_profit_pct / 100.0)))
+                actual_trigger_price = max(pos.break_even_trigger_price, base_be_trigger) if pos.break_even_trigger_price > 0 else base_be_trigger
+
                 if not pos.break_even_activated and curr_price >= actual_trigger_price:
                     pos.break_even_activated = True
-                    safe_sl = round(pos.entry_price * 1.002, 8) # %0.2 komisyon + ufak kâr payı
+                    safe_sl = ai_prof.safe_be_stop_price if ai_prof.safe_be_stop_price > 0 else round(pos.entry_price * (1.0 + (ai_prof.safe_be_buffer_pct / 100.0)), 8)
                     if safe_sl > pos.stop_loss_price:
                         old_sl = pos.stop_loss_price
                         pos.stop_loss_price = safe_sl
-                        logger.info(f"🛡️ [AI-SHADOW-SHIELD] {pos.symbol} erken kâr hedefini geçti. Kâr geri verilmeyecek (Risk-Free)! Başabaş SL: ${old_sl} -> ${pos.stop_loss_price}")
+                        logger.info(f"🛡️ [AI-SHADOW-SHIELD] {pos.symbol} +%{ai_prof.min_be_profit_pct:.2f} kâr eşiğini ({actual_trigger_price}) geçti! Başa-baş zırhı kilitlendi (Risk-Free): SL {old_sl} -> {pos.stop_loss_price}")
                         try:
                             from services.broker.factory import get_broker
                             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
@@ -1596,9 +1943,8 @@ class LiveTradeManager:
                         sl_hit_marker = getattr(pos, 'sl_hit_timestamp', 0)
                         
                         # Acil Çıkış Kuralı: Gerçek Bir Çöküş (Flash Crash) mi?
-                        # Balinaların attığı iğnelere (Wick / Stop Hunt) kanmamak için Hard SL mesafesi genişletildi.
-                        # Kripto için SL'nin %4 altı, Hisseler için %1.5 altı "Kesin Çöküş" sayılır.
-                        hard_sl_dist = 0.96 if pos.market == "CRYPTO" else 0.985
+                        # Kripto için SL'nin %1.5 altı, Hisseler için %1.0 altı "Kesin Çöküş" sayılır.
+                        hard_sl_dist = 0.985 if pos.market == "CRYPTO" else 0.990
                         hard_sl_price = pos.stop_loss_price * hard_sl_dist
                         
                         if curr_price < hard_sl_price:
@@ -1609,12 +1955,13 @@ class LiveTradeManager:
                         # İğne Filtresi: İlk sarktığında süreci başlat
                         if sl_hit_marker == 0:
                             pos.sl_hit_timestamp = now_ts
-                            logger.info(f"⏳ [WICK-SHIELD] {pos.symbol} SL bölgesine iğne attı. 5 Dakikalık mum kapanış teyidi (300 sn) bekleniyor...")
+                            logger.info(f"⏳ [WICK-SHIELD] {pos.symbol} SL bölgesine iğne attı. Mum kapanış teyidi bekleniyor...")
                             continue
                             
-                        # Zaman Kuralı: 5 dk (300 saniye) boyunca SL altında kalırsa mum gövdesiyle kırılmıştır, kes.
-                        if (now_ts - sl_hit_marker) > 300:
-                            logger.warning(f"🛑 [WICK-SHIELD CONFIRMED] {pos.symbol} 5 dakika boyunca SL altında kaldı (Mum Kapanış Teyidi Alındı). Kestirip atılıyor.")
+                        # Zaman Kuralı: Kripto 3 dk (180s), Hisse 5 dk (300s) boyunca SL altında kalırsa mum gövdesiyle kırılmıştır, kes.
+                        conf_time_limit = 180 if pos.market == "CRYPTO" else 300
+                        if (now_ts - sl_hit_marker) > conf_time_limit:
+                            logger.warning(f"🛑 [WICK-SHIELD CONFIRMED] {pos.symbol} {conf_time_limit}s boyunca SL altında kaldı (Mum Kapanış Teyidi Alındı). Kestirip atılıyor.")
                             self.close_position(pos_id, "CLOSED_SL")
                             continue
                 else:

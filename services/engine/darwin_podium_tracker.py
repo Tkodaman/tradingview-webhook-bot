@@ -20,7 +20,7 @@ from typing import Dict, Any, List, Optional
 from core.logger import logger
 
 PODIUM_HISTORY_FILE = "data/darwin_podium_history.json"
-MAX_ACTIVE_TRACK_SECONDS = 14400  # 4 saat boyunca adayın yörüngesini izle
+MAX_ACTIVE_TRACK_SECONDS = 9000   # 2.5 saat (150 dakika) boyunca adayın yörüngesini izle (2.5H Dinamik Rotasyon)
 MIN_SNAPSHOT_INTERVAL = 300       # Aynı varlığı en erken 5 dakikada bir yeni kayıt aç
 
 
@@ -238,15 +238,15 @@ class DarwinPodiumTracker:
                 self._finalize_candidate(cand)
                 dirty = True
 
-            # 4. ZAMAN AŞIMI (2 saat geçti ama yaprak kıpırdamadı)
-            elif elapsed_min >= 120:
+            # 4. ZAMAN AŞIMI (2.5 saat / 150 dakika geçti ama hedefe varamadı - 2.5H Rotasyonu)
+            elif elapsed_min >= 150:
                 if max_gain >= 1.5:
                     cand["outcome"] = "MILD_SUCCESS"
-                    cand["outcome_label"] = f"⚖️ KISMİ BAŞARI (+%{max_gain:.1f} Zirve, Yataya Sardı)"
+                    cand["outcome_label"] = f"⚖️ KISMİ BAŞARI (+%{max_gain:.1f} Zirve, 2.5 Saat Rotasyonu)"
                     cand["darwin_fitness_score"] = 15.0
                 else:
                     cand["outcome"] = "STAGNANT"
-                    cand["outcome_label"] = f"⏳ YOLSUZ / HAREKETSİZ (+%{max_gain:.1f} / %{current_gain:.1f})"
+                    cand["outcome_label"] = f"⏳ YOLSUZ / HAREKETSİZ (+%{max_gain:.1f} / %{current_gain:.1f} - 2.5 Saat Rotasyonu)"
                     cand["darwin_fitness_score"] = -10.0
                 self._finalize_candidate(cand)
                 dirty = True
