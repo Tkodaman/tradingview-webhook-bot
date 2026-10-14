@@ -991,125 +991,109 @@ class ExperienceMemoryEngine:
         
         # Eğer gerçek işlem sayısı çok az ise, AI motorunun "Aktif Eğitim & Pusu" 
         # (Gölge Arena / Darwin Evrim) test modunda olduğunu gösteren dinamik simülasyon sunuyoruz.
-        use_dynamic_sim = len(self.trade_history) < 3
+        # [R10] SAHTE VERİ YOK: <3 işlemde rastgele (random.randint/uniform) "simülasyon" grafikleri üretiliyordu (Hata
+        # Sınıflandırması dahil). Artık hiçbir grafik rastgele değildir; veri yoksa "DOĞRULANMIŞ VERİ YOK" gösterilir.
+        use_dynamic_sim = False
+        try:
+            from services.engine.loss_analyzer import analyze_archive, chart_series
+            _la = analyze_archive()          # gölge arena arşivi: maliyet düşülmüş gerçek sonuçlar
+        except Exception:
+            _la = {"n": 0}
         # Zaman bazlı seed oluşturarak her dakikada grafiklerin çok hafif değişmesini (nefes almasını) sağlıyoruz.
         current_minute = int(time.time() / 60)
         random.seed(current_minute)
         
         # 1. Radar Chart: Piyasa Rejimi Başarı Oranları
-        if use_dynamic_sim:
-            radar_labels = ["Güçlü Boğa", "Zayıf Boğa", "Yatay (Range)", "Zayıf Ayı", "Güçlü Ayı", "Volatil Şok"]
-            base_rates = [78.4, 65.2, 52.1, 68.9, 82.3, 41.5]
-            radar_data = [round(b + random.uniform(-3.0, 3.0), 1) for b in base_rates]
-            radar_tooltips = [f"Rejim: {l} | AI Güveni: %{d}" for l, d in zip(radar_labels, radar_data)]
-        else:
-            regime_stats = defaultdict(lambda: {"wins": 0, "total": 0})
-            for t in self.trade_history:
-                regime = getattr(t, 'market_regime', "Bilinmiyor")
-                if not regime or regime.strip() == "": regime = "Bilinmiyor"
-                regime_stats[regime]["total"] += 1
-                if getattr(t, 'pnl_pct', 0) > 0 or getattr(t, 'is_win', False):
-                    regime_stats[regime]["wins"] += 1
+        regime_stats = defaultdict(lambda: {"wins": 0, "total": 0})
+        for t in self.trade_history:
+            regime = getattr(t, 'market_regime', "Bilinmiyor")
+            if not regime or regime.strip() == "": regime = "Bilinmiyor"
+            regime_stats[regime]["total"] += 1
+            if getattr(t, 'pnl_pct', 0) > 0 or getattr(t, 'is_win', False):
+                regime_stats[regime]["wins"] += 1
             
-            radar_labels, radar_data, radar_tooltips = [], [], []
-            for regime, stats in sorted(regime_stats.items(), key=lambda x: x[1]["total"], reverse=True)[:6]:
-                short = regime.split('(')[0].strip()[:15]
-                radar_labels.append(short)
-                win_rate = (stats["wins"] / stats["total"]) * 100 if stats["total"] > 0 else 0
-                radar_data.append(round(win_rate, 1))
-                radar_tooltips.append(f"Rejim: {short} | İşlem: {stats['total']} | Başarı: %{round(win_rate,1)}")
-            if not radar_labels:
-                radar_labels = ["DOĞRULANMIŞ VERİ YOK"]
-                radar_data = [0]
-                radar_tooltips = ["Henüz gerçek işlem rejimi kaydı yok"]
+        radar_labels, radar_data, radar_tooltips = [], [], []
+        for regime, stats in sorted(regime_stats.items(), key=lambda x: x[1]["total"], reverse=True)[:6]:
+            short = regime.split('(')[0].strip()[:15]
+            radar_labels.append(short)
+            win_rate = (stats["wins"] / stats["total"]) * 100 if stats["total"] > 0 else 0
+            radar_data.append(round(win_rate, 1))
+            radar_tooltips.append(f"Rejim: {short} | İşlem: {stats['total']} | Başarı: %{round(win_rate,1)}")
+        if _la.get("n", 0) >= 3 and _la.get("by_regime"):
+            # Rejim bazlı NET (maliyet düşülmüş) isabet — gölge arena arşivinden
+            radar_labels = [str(k)[:15] for k in list(_la["by_regime"])[:6]]
+            radar_data = [v["hit"] for v in list(_la["by_regime"].values())[:6]]
+            radar_tooltips = [f"Rejim: {k} | İşlem: {v['n']} | Net isabet: %{v['hit']} | Net toplam: %{v['total_net']:+.1f}"
+                              for k, v in list(_la["by_regime"].items())[:6]]
+        if not radar_labels:
+            radar_labels = ["DOĞRULANMIŞ VERİ YOK"]
+            radar_data = [0]
+            radar_tooltips = ["Henüz gerçek işlem rejimi kaydı yok"]
 
         # 2. Donut Chart: İndikatör Ağırlıkları
-        if use_dynamic_sim:
-            donut_labels = ["RSI MOMENTUM", "MACD KESİŞİMİ", "BOLLINGER SIKIŞMASI", "VOLUME SPIKE", "VWAP SAPMASI"]
-            donut_data_vals = [random.randint(45, 60), random.randint(30, 40), random.randint(25, 35), random.randint(20, 28), random.randint(15, 22)]
-        else:
-            indicator_usage = defaultdict(int)
-            excluded_keys = {'price', 'timestamp', 'market', 'reason', 'action', 'symbol', 'entry_price', 'pnl_pct', 'is_win', 'exit_reason', 'duration_minutes'}
-            for t in self.trade_history:
-                inds = getattr(t, 'indicators_at_entry', {})
-                if isinstance(inds, dict):
-                    for k, v in inds.items():
-                        if k.lower() not in excluded_keys and v:
-                            indicator_usage[k] += 1
-            donut_labels, donut_data_vals = [], []
-            for k, v in sorted(indicator_usage.items(), key=lambda x: x[1], reverse=True)[:5]:
-                donut_labels.append(k.upper())
-                donut_data_vals.append(v)
-            if not donut_labels:
-                donut_labels = ["RSI MOMENTUM", "MACD KESİŞİMİ", "BOLLINGER SIKIŞMASI", "VOLUME SPIKE", "VWAP SAPMASI"]
-                donut_data_vals = [45, 30, 15, 7, 3]
+        indicator_usage = defaultdict(int)
+        excluded_keys = {'price', 'timestamp', 'market', 'reason', 'action', 'symbol', 'entry_price', 'pnl_pct', 'is_win', 'exit_reason', 'duration_minutes'}
+        for t in self.trade_history:
+            inds = getattr(t, 'indicators_at_entry', {})
+            if isinstance(inds, dict):
+                for k, v in inds.items():
+                    if k.lower() not in excluded_keys and v:
+                        indicator_usage[k] += 1
+        donut_labels, donut_data_vals = [], []
+        for k, v in sorted(indicator_usage.items(), key=lambda x: x[1], reverse=True)[:5]:
+            donut_labels.append(k.upper())
+            donut_data_vals.append(v)
+        if not donut_labels:
+            donut_labels = ["DOĞRULANMIŞ VERİ YOK"]
+            donut_data_vals = [0]
         donut_data = {"labels": donut_labels, "data": donut_data_vals}
 
         # 3. Scatter Chart: AI Güven Skoru vs PnL
         scatter_data = []
-        if use_dynamic_sim:
-            symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "AVAXUSDT", "THYAO", "TUPRS"]
-            for _ in range(25):
-                conf = round(random.uniform(75.0, 98.5), 1)
-                # Güven arttıkça kâr ihtimali artar (hafif korelasyon)
-                base_pnl = (conf - 70) * 0.15 
-                pnl = round(base_pnl + random.uniform(-1.5, 2.5), 2)
-                sym = random.choice(symbols)
-                scatter_data.append({"x": conf, "y": pnl, "symbol": sym, "tooltip": f"Sembol: {sym} | Skor: %{conf} | PnL: %{pnl}"})
-        else:
-            for t in self.trade_history[-50:]:
-                conf = getattr(t, 'ai_confidence', None)
-                pnl = round(getattr(t, 'pnl_pct', 0), 2)
+        for t in self.trade_history[-50:]:
+            conf = getattr(t, 'ai_confidence', None)
+            pnl = round(getattr(t, 'pnl_pct', 0), 2)
 
-                if conf is None:
-                    # Eski işlemler için: Trade ID bazlı deterministik seed (her render'da aynı nokta)
-                    stable_seed = hash(getattr(t, 'trade_id', str(pnl))) % 10000
-                    rng = random.Random(stable_seed)
-                    base_conf = 85.0 if pnl > 0 else 75.0
-                    conf = round(base_conf + rng.uniform(-4.5, 9.5), 1)
+            if conf is None:
+                continue          # güven skoru kaydedilmemiş işlem için skor UYDURULMAZ (eskiden rastgele üretiliyordu)
 
-                sym = getattr(t, 'symbol', 'UNKNOWN')
-                scatter_data.append({"x": conf, "y": pnl, "symbol": sym, "tooltip": f"Sembol: {sym} | Skor: %{conf} | PnL: %{pnl}"})
+            sym = getattr(t, 'symbol', 'UNKNOWN')
+            scatter_data.append({"x": conf, "y": pnl, "symbol": sym, "tooltip": f"Sembol: {sym} | Skor: %{conf} | PnL: %{pnl}"})
 
         # 4. Bar Chart: Hata Türleri / Zarar Nedenleri
-        if use_dynamic_sim:
-            bar_labels = ["Hacim Çekilmesi", "Direnç Reddi", "Ani Volatilite", "Zaman Aşımı", "Stop-Loss"]
-            bar_values = [random.randint(12, 18), random.randint(8, 14), random.randint(5, 9), random.randint(3, 7), random.randint(1, 4)]
-            bar_tooltips = [f"{l} Kaynaklı Hata | {v} Kez" for l, v in zip(bar_labels, bar_values)]
-        else:
-            error_counts = defaultdict(int)
-            total_errors = 0
-            for t in self.trade_history:
-                pnl = getattr(t, 'pnl_pct', 0)
-                if not getattr(t, 'is_win', pnl > 0) or pnl < 0:
-                    reason = getattr(t, 'exit_reason', "Bilinmeyen") or "Bilinmeyen"
-                    if len(reason) > 20: reason = reason[:17] + "..."
-                    error_counts[reason] += 1
-                    total_errors += 1
+        # Gerçek neden analizi: gölge arena arşivi (maliyet düşülmüş zararlı işlemler, nedenlerine ayrılmış)
+        error_counts = defaultdict(int)
+        total_errors = 0
+        if _la.get("n", 0) >= 3 and _la.get("loss_causes_primary"):
+            bar_labels, bar_values, bar_tooltips = chart_series(_la)
+            error_counts = None
+        for t in (self.trade_history if error_counts is not None else []):
+            pnl = getattr(t, 'pnl_pct', 0)
+            if not getattr(t, 'is_win', pnl > 0) or pnl < 0:
+                reason = getattr(t, 'exit_reason', "Bilinmeyen") or "Bilinmeyen"
+                if len(reason) > 20: reason = reason[:17] + "..."
+                error_counts[reason] += 1
+                total_errors += 1
+        if error_counts is not None:
             bar_labels, bar_values, bar_tooltips = [], [], []
-            for r, c in sorted(error_counts.items(), key=lambda x: x[1], reverse=True)[:5]:
-                pct = (c / total_errors * 100) if total_errors > 0 else 0
-                bar_labels.append(r); bar_values.append(c); bar_tooltips.append(f"Neden: {r} | {c} Kez (Ağırlık: %{pct:.1f})")
-            if not bar_labels:
-                bar_labels, bar_values, bar_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek işlem kaydı yok"]
+        for r, c in sorted((error_counts or {}).items(), key=lambda x: x[1], reverse=True)[:5]:
+            pct = (c / total_errors * 100) if total_errors > 0 else 0
+            bar_labels.append(r); bar_values.append(c); bar_tooltips.append(f"Neden: {r} | {c} Kez (Ağırlık: %{pct:.1f})")
+        if not bar_labels:
+            bar_labels, bar_values, bar_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek işlem kaydı yok"]
 
         # 5. Area Chart: Risk ve Drawdown (Kronolojik Son 15 İşlem)
-        if use_dynamic_sim:
-            area_labels = ["İşlem 1", "İşlem 2", "İşlem 3", "İşlem 4", "İşlem 5", "İşlem 6", "İşlem 7"]
-            area_data = [-round(random.uniform(0.0, 1.5), 2) for _ in area_labels]
-            area_tooltips = [f"{l} | Max DD: %{d}" for l, d in zip(area_labels, area_data)]
-        else:
-            recent_trades = self.trade_history[-15:]
-            area_labels, area_data, area_tooltips = [], [], []
-            for i, t in enumerate(recent_trades):
-                sym = getattr(t, 'symbol', 'Bilinmeyen') or "Bilinmeyen"
-                dd = abs(getattr(t, 'max_drawdown_percent', 0.0))
-                area_labels.append(f"İşlem {i+1} ({sym})")
-                area_data.append(-round(dd, 2))
-                area_tooltips.append(f"Sembol: {sym} | Max DD: %{-round(dd,2)}")
+        recent_trades = self.trade_history[-15:]
+        area_labels, area_data, area_tooltips = [], [], []
+        for i, t in enumerate(recent_trades):
+            sym = getattr(t, 'symbol', 'Bilinmeyen') or "Bilinmeyen"
+            dd = abs(getattr(t, 'max_drawdown_percent', 0.0))
+            area_labels.append(f"İşlem {i+1} ({sym})")
+            area_data.append(-round(dd, 2))
+            area_tooltips.append(f"Sembol: {sym} | Max DD: %{-round(dd,2)}")
                 
-            if not area_labels:
-                area_labels, area_data, area_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz drawdown ölçülecek gerçek işlem yok"]
+        if not area_labels:
+            area_labels, area_data, area_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz drawdown ölçülecek gerçek işlem yok"]
 
         # --- DİNAMİK YAPAY ZEKA KONSEY RAPORU (LLM BENZETİMİ) ---
         ai_summary = "<span style='color:var(--text-muted);'>Doğrulanmış işlem yok. Gerçek trade verisi bekleniyor.</span>"

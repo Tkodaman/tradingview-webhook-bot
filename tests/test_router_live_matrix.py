@@ -216,4 +216,28 @@ ok("aşırı pozitif haber +3 sınırını aşmaz", score_items(_news([(1.0, 1.0
 ok("aşırı negatif haber -4 sınırını aşmaz", score_items(_news([(-1.0, 1.0)] * 30), time.time())["pts"] >= -4.0)
 ok("aynı yayıncıdan çok haber 'kanıt' sayılmaz", not score_items([dict(i, outlet="tek") for i in _news([(1.0, 0.8)] * 5)], time.time())["evidence_ok"])
 symbol_news.cache.clear()
+# ── [R10] KAYIP KORUMASI router entegrasyonu: kriz rejiminde defansif kapı, shadow girişini engeller/izin verir ──
+from services.engine import loss_guard as LGd
+from datetime import datetime as _dt, timezone as _tz
+_arch = sys.modules["services.engine.shadow_archive_engine"].shadow_archive_engine
+_fmt = lambda t: _dt.fromtimestamp(t, _tz.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+_t = time.time()
+_arch.archive_history = [{"symbol": f"Z{i}USDT", "market_group": "CRYPTO", "pnl_pct": -0.8, "closed_at": _fmt(_t - 600 - i * 30), "opened_at": _fmt(_t - 4000),
+                          "market_conditions": {"regime": "PANIC_CRASH"}, "execution_scenario": {"exit_reason": "Zaman Stopu"}} for i in range(20)]
+LGd.current_regime = lambda: "PANIC_CRASH"
+LGd._cache["k"] = None
+ltm.shadow_positions.clear()
+mk("WEAKUSDT", "CRYPTO", change_pct=0.1, rsi=50.0, volume_ratio=1.2, cmf=0.05, xray_ratio=1.0)
+res3 = run()
+by3 = {r["symbol"]: r for r in (res3.get("CRYPTO") or res3["grouped"]["CRYPTO"])}
+lgs = [r["loss_guard"] for r in by3.values() if r.get("loss_guard")]
+ok("kriz rejiminde matris loss_guard bilgisi taşır (DEFENSIVE)", bool(lgs) and all(x["mode"] == "DEFENSIVE" for x in lgs), str(lgs[:1]))
+opened = {p.symbol for p in ltm.shadow_positions.values()}
+ok("defansif kapıda tier<3 aday gölgeye alınmaz", not any(by3[s]["tier"] < 3 for s in opened if s in by3), str([(s, by3[s]["tier"]) for s in opened if s in by3]))
+LGd.current_regime = lambda: "TRENDING_BULL"; LGd._cache["k"] = None
+_arch.archive_history = []
+ltm.shadow_positions.clear()
+res4 = run()
+by4 = {r["symbol"]: r for r in (res4.get("CRYPTO") or res4["grouped"]["CRYPTO"])}
+ok("boğa rejiminde kapı NORMAL", all(r["loss_guard"]["mode"] == "NORMAL" for r in by4.values() if r.get("loss_guard")))
 print(f"\nTAMAM: {PASS} kontrol geçti")

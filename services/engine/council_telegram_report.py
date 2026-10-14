@@ -43,6 +43,9 @@ CHANGELOG: List[tuple] = [
     ("T9", "Gerçek haber köprüsü: Yahoo/Google Haber (KAP haberleri dahil)/Bloomberg HT/AA/CNBC/MarketWatch; sıralamaya sınırlı [-4,+3] puan payı, ≥2 haber ve ≥2 yayıncı kanıt şartı"),
     ("T9", "Panelde tıklanabilir haber rozeti ve etkileşimli haber paneli (bağlantı, kaynak, yaş, yenile)"),
     ("T9", "XR koruma: taker satış baskınsa açık pozisyonun stop'u sıkılaşır, pozisyon KAPATILMAZ"),
+    ("T10", "Zarar araştırması: maliyet düşülünce gölge arena isabeti %40->%21, net -%52.8 (aşırı alım-satım + kriz rejimi girişi); Darwinist giriş kapısı, art arda kayıp karantinası, kazananı koştur"),
+    ("T10", "Defter hataları: NEAR için sabit 249.40 sahte giriş, 38 hayalet kopya, çifte kapanış kaydı, TRY zararı USD'ye çıplak ekleniyordu -> düzeltildi"),
+    ("T10", "Rastgele (simülasyon) 'Hata Sınıflandırması' grafiği kaldırıldı: gerçek kayıp-neden analizi"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
 CHANGELOG_SHOW = 6
@@ -199,6 +202,18 @@ class CouncilTelegramReporter:
         except Exception:
             d["news"] = None
 
+        try:
+            from services.engine.loss_analyzer import analyze_archive
+            from services.engine import loss_guard as _lg
+            la = analyze_archive()
+            if la.get("n"):
+                pol = _lg.policy_now(list(__import__("services.engine.shadow_archive_engine", fromlist=["x"]).shadow_archive_engine.archive_history))
+                d["loss"] = {"n": la["n"], "gross": la["gross_total_pct"], "net": la["net_total_pct"], "hit_net": la["hit_net_pct"],
+                             "top": la["loss_causes_primary"][:2], "tip": (la["insights"] or [""])[0][:160],
+                             "mode": pol.get("mode"), "regime": pol.get("regime")}
+        except Exception:
+            d["loss"] = None
+
         w = _read_json(os.path.join(self.data_dir, "darwin_learned_weights.json"), {})
         act = lambda m: [s for s, v in (m or {}).items() if _f((v or {}).get("expires_at")) > now]
         d["darwin"] = {"winners": act(w.get("proven_winners")), "penalized": act(w.get("penalized_symbols"))}
@@ -302,8 +317,19 @@ class CouncilTelegramReporter:
         else:
             L.append("• Haber köprüsü verisi yok.")
 
+        ls = d.get("loss")
         L.append("")
-        L.append("<b>5) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
+        L.append("<b>5) Kayıp analizi (gölge arena, maliyet düşülmüş)</b>")
+        if ls:
+            L.append(f"• {ls['n']} işlem: brüt %{ls['gross']:+.1f} -> NET %{ls['net']:+.1f} • net isabet %{ls['hit_net']:.0f}")
+            for t in ls["top"]:
+                L.append(f"  ⚠ {_esc(t['label'])}: {t['n']} işlem (net %{t['net_pct']:+.1f})")
+            L.append(f"• Giriş kapısı: <b>{_esc(ls['mode'])}</b> ({_esc(ls['regime'])})")
+        else:
+            L.append("• Arşivde yeterli kapanmış gölge işlem yok.")
+
+        L.append("")
+        L.append("<b>6) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
         for tur, txt in CHANGELOG[-CHANGELOG_SHOW:]:
             L.append(f"• [{tur}] {_esc(txt)}")
         L.append("")

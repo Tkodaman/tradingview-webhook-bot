@@ -178,7 +178,7 @@ class ShadowArchiveEngine:
             "exit_price": exit_price,
             "pnl_pct": pnl_pct,
             "pnl_amount": pnl_amount,
-            "is_win": is_success or (pnl_pct > 0),
+            "is_win": bool(is_success),
             "duration_minutes": duration_mins,
             "opened_at": getattr(pos, "opened_at", now_str),
             "closed_at": now_str,
@@ -193,6 +193,11 @@ class ShadowArchiveEngine:
                 "rebound_from_low_pct": rebound_pct,
                 "wai_score": wai_score,
                 "highest_price_seen": getattr(pos, "highest_price_seen", exit_price),
+                # [R10] GERÇEK tepe/dip (MFE/MAE, %): eskiden 'unrealized_peak_pct' son getiriydi (yanıltıcı)
+                "mfe_pct": (round((float(getattr(pos, "highest_price_seen", 0) or 0) / entry_price - 1.0) * 100.0, 3)
+                            if entry_price > 0 and float(getattr(pos, "highest_price_seen", 0) or 0) > 0 else None),
+                "mae_pct": (round((float(getattr(pos, "lowest_price_seen", 0) or 0) / entry_price - 1.0) * 100.0, 3)
+                            if entry_price > 0 and float(getattr(pos, "lowest_price_seen", 0) or 0) > 0 else None),
                 "unrealized_peak_pct": getattr(pos, "unrealized_pnl_pct", pnl_pct)
             },
             "execution_scenario": {

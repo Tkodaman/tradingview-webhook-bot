@@ -76,7 +76,8 @@ BULL_REGIMES = ("BULL", "MEGA_BULL", "TRENDING_BULL", "MEGA_BULL_PARABOLIC")
 CRASH_REGIMES = ("PANIC_CRASH", "CRASH", "CAPITULATION")
 
 # İşlem görmeyen endeks/gösterge sembolleri: gölge arenaya girmez (VIX, XU100 gibi)
-INDEX_SYMBOLS = {"VIX", "VXX_IDX", "XU100", "XU030", "XU050", "XBANK", "SPX", "NDX", "DJI", "DXY", "US10Y", "TNX"}
+INDEX_SYMBOLS = {"VIX", "VXX_IDX", "XU100", "XU030", "XU050", "XBANK", "SPX", "NDX", "DJI", "DXY", "US10Y", "TNX",
+                 "SPY", "QQQ", "DIA", "IWM", "USDOLLAR", "BIST100", "BTC.D", "ETH.D", "USDT.D"}
 
 _DEFAULT_ATR = {"CRYPTO": 1.6, "NASDAQ": 1.0, "BIST": 1.0}
 _SL_FLOOR = {"CRYPTO": 1.2, "NASDAQ": 0.8, "BIST": 0.8}
@@ -309,6 +310,16 @@ class DarwinArenaRotation:
                 continue
             if sym.lstrip("^") in INDEX_SYMBOLS or sym.startswith("^"):
                 continue                      # endeks/gösterge işlem görmez
+            # [R10] Karne kirliliği: stabil/sentetik USD (RLUSD, XUSD...), meme ve TRY kotalı (gerçek Binance TR varlıkları, TL
+            # fiyatıyla TP/SL %15-18 gibi saçma seviyeler üretiyordu) arena seçimine girmez.
+            try:
+                from services.engine.fair_rank import is_toxic_crypto_symbol as _tox
+                if g == "CRYPTO" and _tox(sym, "CRYPTO"):
+                    continue
+            except Exception:
+                pass
+            if sym.endswith("_TRY") or (g == "CRYPTO" and sym.endswith("TRY")):
+                continue
             ts = t.get("last_updated_ts")
             if ts and now - _f(ts) > STALE_TICK_S:
                 continue                      # bayat veri ile seçim yapma
@@ -623,11 +634,14 @@ class DarwinArenaRotation:
                 rets.append((_f(t.get("price")) / p0 - 1.0) * 100.0)
         uni = statistics.fmean(rets) if len(rets) >= 5 else None
         alpha = round(pnl - uni, 3) if uni is not None else None
+        # Hiç hareket etmemiş (kapalı piyasa / donmuş fiyat) seçim 'kayıp' sayılıp öğrenmeyi bozmaz: 18 kapanışın 8'i böyleydi.
+        if outcome == "TIMEOUT" and p.get("peak") == e and p.get("trough") == e:
+            outcome = "NO_MOVEMENT"
         win = outcome in ("TP", "TRAIL_STOP", "TIMEOUT") and net > 0
         row = dict(p)
         row.update({"closed_ts": now, "exit": px, "outcome": outcome, "pnl_pct": round(pnl, 3),
                     "net_pct": round(net, 3), "universe_ret_pct": None if uni is None else round(uni, 3),
-                    "alpha_pct": alpha, "win": bool(win), "learn": outcome != "NO_DATA",
+                    "alpha_pct": alpha, "win": bool(win), "learn": outcome not in ("NO_DATA", "NO_MOVEMENT"),
                     "mfe_pct": round((p["peak"] / e - 1.0) * 100.0, 3),
                     "mae_pct": round((p["trough"] / e - 1.0) * 100.0, 3)})
         if outcome == "SL" or (outcome != "NO_DATA" and not win and net < 0):

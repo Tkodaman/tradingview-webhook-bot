@@ -270,3 +270,41 @@ Testler: `test_data_honesty.py` (18), `test_real_sources.py` (15), `test_council
 
 Testler: `test_symbol_news` (23), `test_router_live_matrix` (30, haber payı dahil), `test_frontend_dashboard` (44, gerçek Chromium: rozet+panel+XSS), `test_xr_protect` (14).
 **Sınırlar:** Google Haber RSS resmi bir API değildir (kota/engelleme olabilir; hata halinde köprü atlanır, haber uydurulmaz); yön tahmini kelime tabanlıdır (FinBERT yok); SEC EDGAR 8-K akışı eklenmedi (şirket-ticker eşlemesi gerekir).
+
+---
+## 10. TUR — Zarar araştırması (gölge arena + gerçek defter): kök nedenler, düzeltmeler, Darwin Ar-Ge
+
+**Veri:** VPS'ten çekilen 131 gölge işlem (13-14.10.2026), 100 defter kaydı (DB), 18 Darwin arena kapanışı, cüzdan durumu.
+
+### A) Gölge arena: neden kaybediyor? (gerçek veri, maliyet düşülmüş)
+| Bulgu | Sayı |
+|---|---|
+| Görünen isabet (çıkış>=giriş, maliyetsiz) | %56.5 |
+| Gerçek: brüt isabet / **maliyet düşülmüş isabet** | %39.7 / **%20.6** |
+| Brüt toplam / maliyet / **net toplam** | -%10.8 / %42.0 / **-%52.8** |
+| Getiri/risk (net) | 1.11 (başa baş için isabet %47 gerekir) |
+| PANIC_CRASH rejiminde giriş | 89/131 (%68): net isabet %21, net -%48.6 |
+| TRENDING_BULL / MEGA_BULL | net -%5.4 / +%1.1 (kriz dışı bile maliyeti zor çıkarıyor) |
+| ABD açılış penceresi 13-15 UTC girişleri | 45 işlem, net -%35 (CPI günü) |
+| Birincil zarar nedenleri | kriz rejimi 54, işlem maliyeti 25, stop-loss 14 (-%26), tekrarlı giriş 6, zaman stopu 5 |
+| En çok kaybettiren | SUI (5 giriş, -%5.9 net), NEAR, ALGO, MANTA, ONDO |
+**Ana sonuç:** kayıp, *aşırı alım-satım × işlem maliyeti* + *kötü rejimde gevşek giriş*. 60 dk zorunlu rotasyon kazananı kırpıyor, kaybedeni stop'a kadar koşturuyor. Ayrıca `unrealized_peak_pct` aslında SON getiriydi (MFE hiç kaydedilmiyordu).
+
+### B) Gerçek-para defteri: hayalet ve sahte kayıtlar (100 kaydın 68'i!)
+| # | Bulgu | Düzeltme |
+|---|---|---|
+| D1 | NEAR_TRY: **38 kopya** pozisyon, hepsi **sabit yazılı 249.40 sahte girişe** göre -%5.1 "zarar" (-40.593 TRY hayalet kayıp) | Sabit giriş kaldırıldı (gerçek anlık fiyat + `entry_estimated` işareti); aynı varlığın açık kopyası `CLOSED_DUPLICATE` (PnL yazılmaz) |
+| D2 | 31 NASDAQ kaydı **iki kez** günlüğe yazılmış: `RETRY_PENDING_CLOSE` durumu "CLOSED" ile başlamadığı için "zaten kapandı" korumaları görmüyor, broker'da kuyrukta bekleyen pozisyon yeniden içeri alınıp ikinci kez kapanıyordu | Durum artık `CLOSED_*`; neden SL/TP'den çıkarılır; idempotent günlükleme (aynı pos_id ikinci kez yazılmaz); yakın zamanda kapanan sembol yeniden içeri alınmaz; emir durumu enum'u normalize |
+| D3 | **Birim hatası:** TRY kotalı PnL USD cüzdana çıplak ekleniyordu: cüzdan `realized_pnl=-52.911` (başlangıç 99.214), risk limitleri yanlış besleniyordu | TRY PnL ayrı defter (`realized_pnl_try`); gerçek USDT/TRY (<1 saat) varsa çevrilir |
+| D4 | Özet ucunda sabit 34.2 kuru (sahte) | Gerçek kur ya da TRY ayrı (`pnl_try`) |
+| D5 | **Sahte grafik:** <3 işlemde "Hata Sınıflandırması", rejim radarı, donut, scatter RASTGELE sayı üretiyordu (ekrandaki 12/14/9/5/3) | Tüm simülasyon kaldırıldı; gerçek kayıp-neden analizi (`/api/analytics/loss-analysis`) |
+| D6 | Geçmişi temizleme aracı | `GET /api/positions/history/dedupe` (varsayılan KURU çalıştırma; `apply=true` yedek alır, kopyaları siler, cüzdanı/istatistiği düzeltir) — **uygulanmadı, onayınızı bekliyor** |
+
+### C) Darwinist +4 eklenti (veriyle ölçülebilir, keşif korunur)
+1. **Rejim duyarlı giriş kapısı** (`loss_guard.py`): rejimin 7 günlük NET beklentisi < -%0.05 ise (n≥15) tier≥3 + skor≥80 + piyasa başına ≤2; veri azsa kriz rejimlerinde ihtiyatlı önsel. VCP/füze + yüksek skor her zaman girebilir.
+2. **Artan karantina:** aynı sembolde art arda zarar: 30 dk, 60 dk, ... en çok 4 saat (kazanç zinciri bozar).
+3. **Kazananı koştur, kaybedeni kes:** maliyetin 1.5 katı kârda stop başa-baş+maliyete çekilir ve süre 150 dk'ya uzar; kalanlar 60 dk'da rotasyon. Ayrıca beklenen hareket (runway) < 3× maliyet ise giriş yok.
+4. **Dürüst ölçüm:** kazanç artık maliyet düşülmüş; gerçek MFE/MAE kaydı; Darwin arena seçimlerinden endeks/stabil/TRY/ETF elendi, hiç hareket etmeyen (kapalı piyasa) seçim öğrenmeyi bozmaz (`NO_MOVEMENT`, 18 kapanışın 8'i böyleydi).
+
+Testler: `test_loss_guard` (41), `test_router_live_matrix` (33; kapı entegrasyonu dahil). **Hata yakalandı:** `market_router.py` `logger` import etmiyordu (orijinal kodda da `logger.error` NameError verirdi) — düzeltildi.
+**Sınırlar:** 2 günlük, tek rejimli örnek; "kazananı koştur" kuralının etkisi yeni MFE/MAE verisiyle (birkaç gün sonra) ölçülmeli; veri onarımı (dedupe apply) üretim DB'sini değiştirir.

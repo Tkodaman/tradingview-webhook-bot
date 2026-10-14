@@ -639,3 +639,11 @@ async def enroll_darwin_podium_candidates(request: Request):
 
 
 
+
+
+@router.get("/loss-analysis")
+def loss_analysis():
+    """Gölge arena KAYIP NEDEN ANALİZİ (gerçek arşiv, maliyet düşülmüş): birincil nedenler, rejim/piyasa/saat kırılımı,
+    en kötü semboller, getiri/risk ve içgörüler. Rastgele/simülasyon veri üretmez."""
+    from services.engine.loss_analyzer import analyze_archive
+    return analyze_archive()

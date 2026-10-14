@@ -1,3 +1,4 @@
+from core.logger import logger
 import time
 import asyncio
 from fastapi import APIRouter
@@ -246,15 +247,34 @@ async def get_live_buy_sell_wait_matrix():
             except Exception:
                 duration_mins = 0
 
-            # 1 SAAT KURALI: En fazla 1 saat (60 dakika) yarışta tutulur!
-            # Kullanıcı Direktifi: 1 saat sonra yeni podyum adayları eklenerek sistem kendiyle yarışır.
-            is_timeout = (duration_mins >= 60)
+            # [R10] GERÇEK MFE/MAE: arşivdeki 'unrealized_peak_pct' aslında SON getiriydi (tepe kaydı yoktu).
+            shadow_p.highest_price_seen = max(float(getattr(shadow_p, "highest_price_seen", 0.0) or 0.0), price)
+            _lo = float(getattr(shadow_p, "lowest_price_seen", 0.0) or 0.0)
+            shadow_p.lowest_price_seen = price if _lo <= 0 else min(_lo, price)
+
+            # KAZANANI KOŞTUR, KAYBEDENİ KES (getiri/risk 0.58 idi: kazançlar 60 dk'da kırpılıyor, kayıplar stop'a kadar koşuyordu).
+            # Maliyeti (gidiş-dönüş) 1.5 katı aşan kâr: stop başa-baş+maliyete çekilir ve süre 150 dk'ya uzar (giriş mesajındaki
+            # max_holding_minutes=150 ile tutarlı). Diğerleri 60 dk'da rotasyona girer. Aşırı alım-satım maliyeti azalır.
+            try:
+                from services.engine import loss_guard as _lg2
+                _cost = _lg2.round_trip_cost_pct(shadow_p.market)
+            except Exception:
+                _cost = 0.4
+            _in_profit = shadow_p.unrealized_pnl_pct >= 1.5 * _cost
+            if _in_profit:
+                _be = round(shadow_p.entry_price * (1 + _cost / 100.0), 8)
+                if _be > shadow_p.stop_loss_price:
+                    shadow_p.stop_loss_price = _be
+                    shadow_p.break_even_activated = True
+            hold_limit = 150 if (_in_profit or getattr(shadow_p, "break_even_activated", False)) else 60
+            is_timeout = (duration_mins >= hold_limit)
             is_tp = price >= shadow_p.target_profit_price
             is_sl = price <= shadow_p.stop_loss_price
             
             if is_tp or is_sl or is_timeout:
                 from services.engine.experience_memory_engine import experience_memory_engine, TradePostMortem
-                is_win = price >= shadow_p.entry_price
+                # Kazanç artık MALİYET düşülmüş getiriye göre (eskiden çıkış>=giriş: 0 getiri bile "kazanç" sayılıyordu)
+                is_win = (shadow_p.unrealized_pnl_pct - _cost) > 0.0
                 if is_timeout and not is_tp and not is_sl:
                     exit_reason = f"Zaman Stopu & 1 Saatlik Podyum Rotasyonu ({duration_mins} dk)"
                     lesson = f"Gölge Arena: 1 saatlik yarış süresi doldu. Pozisyon kapatıldı, podyumdaki yeni aday yarışa alınıyor ({'Kâr: %' if is_win else 'Zarar: %'}{shadow_p.unrealized_pnl_pct:.2f})."
@@ -1307,13 +1327,30 @@ async def get_live_buy_sell_wait_matrix():
                     m.get("momentum_phase") in ("COILED_SPRING", "EARLY_EXPLOSION", "ACCUMULATION", "RELATIVE_STRENGTH")
                 )
                 
+                # [R10] KAYIP KORUMASI (Darwinist): rejim beklentisine göre giriş kapısı, art arda kaybeden sembolde artan
+                # karantina ve 'beklenen hareket > 3x işlem maliyeti' şartı. Keşif korunur: VCP/füze + yüksek skor girer.
+                try:
+                    from services.engine import loss_guard as _lg
+                    from services.engine.shadow_archive_engine import shadow_archive_engine as _sa
+                    _rows = _sa.archive_history
+                    _pol = _lg.policy_now(_rows)
+                    _open_here = crypto_open if market == "CRYPTO" else (nasdaq_open if market in ("NASDAQ", "US_STOCK", "STOCK") else bist_open)
+                    _lg_ok = _lg.may_enter(_pol, int(tier), float(ranking_score), _open_here)
+                    _lg_cool = _lg.loss_streak_cooldown(sym, _rows)
+                    _edge_ok = float(m.get("runway_pct") or 0.0) >= 3.0 * _lg.round_trip_cost_pct(market)
+                except Exception as _lge:
+                    logger.debug(f"[LOSS GUARD] atlandı: {_lge}")
+                    _lg_ok, _lg_cool, _edge_ok, _pol = True, 0.0, True, {}
+                m["loss_guard"] = {"mode": _pol.get("mode"), "why": _pol.get("why"), "cooldown_s": round(_lg_cool), "edge_ok": _edge_ok}
+
                 can_open = (
                     not _radar_block and
                     _mh_open and
                     not is_already_open and
                     total_open < 10 and
                     market_quota_available and
-                    is_pure_candidate
+                    is_pure_candidate and
+                    _lg_ok and _lg_cool <= 0 and _edge_ok
                 )
                 
                 if can_open:

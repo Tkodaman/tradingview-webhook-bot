@@ -225,6 +225,27 @@ class DatabaseManager:
                 })
             return history
 
+    def get_trade_history_full(self) -> list:
+        """Sınırsız geçmiş (temizlik/denetim için). get_all_trade_history yalnız son 100 kaydı döner."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM trade_history ORDER BY id ASC')
+            return [{"id": r[0], "pos_id": r[1], "symbol": r[2], "side": r[3], "entry_price": r[4], "exit_price": r[5],
+                     "quantity": r[6], "net_pnl": r[7], "reason": r[8], "opened_at": r[9], "closed_at": r[10]}
+                    for r in cursor.fetchall()]
+
+    def delete_trade_history_ids(self, ids: list) -> int:
+        ids = [int(i) for i in ids]
+        if not ids:
+            return 0
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            ph = "%s" if self.use_postgres else "?"
+            for chunk in (ids[i:i + 200] for i in range(0, len(ids), 200)):
+                cursor.execute(f"DELETE FROM trade_history WHERE id IN ({','.join([ph] * len(chunk))})", tuple(chunk))
+            conn.commit()
+        return len(ids)
+
     def delete_all(self):
         with self.get_connection() as conn:
             cursor = conn.cursor()

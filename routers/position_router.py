@@ -685,6 +685,67 @@ def get_alpaca_clock():
         "next_close": now.isoformat()
     }
 
+@router.get("/history/dedupe")
+def history_dedupe(apply: bool = False):
+    """Hayalet/kopya kayıt denetimi. VARSAYILAN KURU ÇALIŞTIRMA (apply=false): yalnız rapor.
+    apply=true: yedek alır (data/backups/), kopyaları siler, cüzdan realized_pnl / günlük istatistikleri düzeltir
+    (TRY kotalı PnL'in USD'ye çıplak eklenmesi dahil) ve bekleyen 'RETRY_PENDING_CLOSE' durumlarını CLOSED_* yapar."""
+    import json as _json, os as _os, time as _t
+    from core.database import db_manager
+    from services.engine.history_cleaner import find_phantoms, summarize, is_try_row
+    from services.market_feed.live_stream import live_trade_manager as mgr
+
+    rows = db_manager.get_trade_history_full()
+    ph = find_phantoms(rows)
+    by_id = {r["id"]: r for r in rows}
+    report = summarize(rows, ph)
+    kept_try = [r for r in rows if r["id"] not in ph and is_try_row(r)]
+    report["kept_try_rows"] = len(kept_try)
+    report["kept_try_net_pnl_try"] = round(sum(float(r.get("net_pnl") or 0) for r in kept_try), 2)
+    report["wallet_realized_pnl_before"] = mgr.realized_pnl
+    report["pending_retry_positions"] = sum(1 for p in mgr.positions.values() if p.status == "RETRY_PENDING_CLOSE")
+    report["example_removed"] = [{"id": i, **{k: v for k, v in x.items() if k != "keep"}} for i, x in list(ph.items())[:5]]
+    if not apply:
+        report["applied"] = False
+        report["hint"] = "Uygulamak için ?apply=true (yedek alınır)."
+        return report
+
+    os_dir = _os.path.join(_os.getcwd(), "data", "backups")
+    _os.makedirs(os_dir, exist_ok=True)
+    bpath = _os.path.join(os_dir, f"trade_history_{int(_t.time())}.json")
+    with open(bpath, "w", encoding="utf-8") as fh:
+        _json.dump({"rows": rows, "wallet": {"realized_pnl": mgr.realized_pnl, "daily_stats": mgr.daily_stats}}, fh, default=str)
+
+    # Cüzdan düzeltmesi: eskiden TRY PnL'i USD'ye çıplak eklenmişti -> silinen hayaletler + kalan TRY satırları geri alınır
+    adj_usd, adj_try = 0.0, 0.0
+    for i in ph:
+        r = by_id[i]
+        v = float(r.get("net_pnl") or 0)
+        adj_usd += v                                   # bu tutar realized_pnl'e (raw) eklenmişti
+        day = str(r.get("closed_at", ""))[:10]
+        if day in mgr.daily_stats:
+            mgr.daily_stats[day]["net_pnl"] = round(mgr.daily_stats[day]["net_pnl"] - v, 2)
+            mgr.daily_stats[day]["trades"] = max(0, mgr.daily_stats[day].get("trades", 0) - 1)
+    for r in kept_try:
+        v = float(r.get("net_pnl") or 0)
+        adj_usd += v
+        adj_try += v
+        day = str(r.get("closed_at", ""))[:10]
+        if day in mgr.daily_stats:
+            mgr.daily_stats[day]["net_pnl"] = round(mgr.daily_stats[day]["net_pnl"] - v, 2)
+    mgr.realized_pnl = round(mgr.realized_pnl - adj_usd, 2)
+    mgr.realized_pnl_try = round(mgr.realized_pnl_try + adj_try, 2)
+    removed = db_manager.delete_trade_history_ids(list(ph))
+    for p in mgr.positions.values():
+        if p.status == "RETRY_PENDING_CLOSE":
+            p.status = "CLOSED_PENDING_RETRY"
+    mgr.trade_history = db_manager.get_all_trade_history()
+    mgr.save_state()
+    report.update({"applied": True, "removed": removed, "backup": bpath, "wallet_realized_pnl_after": mgr.realized_pnl,
+                   "realized_pnl_try_ledger": mgr.realized_pnl_try})
+    return report
+
+
 @router.get("/history/summary")
 def get_history_summary():
     """Returns a summary and list of all historically closed positions."""
@@ -707,14 +768,22 @@ def get_history_summary():
     }
     
     # Calculate stats
-    USD_TRY_RATE = 34.2  # TRY varlıkları USD başlık toplamına normalize etmek için yaklaşık kur
+    # [R10] Sabit 34.2 kuru KALDIRILDI (sahte veri). Gerçek USDT/TRY (broker ticker, <1 saat) varsa çevrilir; yoksa TRY satırlar
+    # USD toplamına KATILMAZ ve ayrı 'pnl_try' olarak döner.
+    import time as _time
+    USD_TRY_RATE = live_trade_manager.usdtry_rate if (live_trade_manager.usdtry_rate > 0 and _time.time() - live_trade_manager.usdtry_ts <= 3600) else 0.0
+    pnl_try = 0.0
     recent_formatted = []
     for idx, trade in enumerate(history):
         pnl = float(trade.get("net_pnl", 0.0))
         reason = trade.get("reason", "")
         symbol = str(trade.get("symbol", ""))
         is_try = symbol.endswith("_TRY") or symbol.endswith("TRY") or trade.get("currency") == "TRY"
-        pnl_usd = (pnl / USD_TRY_RATE) if is_try else pnl
+        if is_try:
+            pnl_try += pnl
+            pnl_usd = (pnl / USD_TRY_RATE) if USD_TRY_RATE > 0 else 0.0
+        else:
+            pnl_usd = pnl
         
         is_manual = reason in manual_reasons
         
@@ -751,6 +820,8 @@ def get_history_summary():
         "win_rate": win_rate_str,
         "pnl_real": round(pnl_real, 2),
         "pnl_virtual": round(pnl_virtual, 2),
+        "pnl_try": round(pnl_try, 2),
+        "usdtry_rate_used": USD_TRY_RATE or None,
         "recent_trades": recent_formatted,
         "ai_summary": _ai_summary_cache["text"]
     }

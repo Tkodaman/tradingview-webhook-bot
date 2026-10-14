@@ -73,7 +73,10 @@ class ActivePosition(BaseModel):
 class LiveTradeManager:
     def __init__(self):
         self.initial_capital: float = min(float(settings.base_portfolio_size), 5000.0)
-        self.realized_pnl: float = 0.0               # Gerçekleşen Toplam Net Kâr/Zarar
+        self.realized_pnl: float = 0.0               # Gerçekleşen Toplam Net Kâr/Zarar (USD)
+        self.realized_pnl_try: float = 0.0           # TRY kotalı (Binance TR) gerçekleşen PnL: USD'ye çıplak EKLENMEZ
+        self.usdtry_rate: float = 0.0               # son GERÇEK USDT/TRY (broker ticker); yoksa TRY PnL USD'ye çevrilmez
+        self.usdtry_ts: float = 0.0
         self.total_commissions_paid: float = 0.0    # Ödenen Toplam Komisyon ve Kesintiler
         self.positions: Dict[str, ActivePosition] = {}
         self.shadow_positions: Dict[str, ActivePosition] = {}
@@ -96,6 +99,72 @@ class LiveTradeManager:
         self.load_state()
         self.sync_with_broker()
 
+    def _pnl_to_usd(self, pos, amount: float) -> float:
+        """TRY kotalı pozisyonun PnL'i USD cüzdana ÇIPLAK eklenmez (eskiden -40.593 TRY, -40.593 USD gibi yazılıp bakiyeyi/risk
+        limitlerini bozuyordu). Gerçek USDT/TRY (<1 saat) varsa çevrilir; yoksa USD'ye 0 yazılır, TRY ayrı tutulur."""
+        if str(getattr(pos, "currency", "USD")).upper() != "TRY":
+            return amount
+        if self.usdtry_rate > 0 and time.time() - self.usdtry_ts <= 3600:
+            return round(amount / self.usdtry_rate, 2)
+        self.realized_pnl_try = round(self.realized_pnl_try + amount, 2)
+        logger.warning(f"[TRY PnL] {pos.symbol}: güncel USDT/TRY yok, {amount} TRY ayrı defterde tutuldu (USD'ye eklenmedi).")
+        return 0.0
+
+    @staticmethod
+    def _infer_close_reason(pos) -> str:
+        """Bekleyen kapatmanın özgün nedeni kayıpsa, güncel fiyatın SL/TP'ye göre konumundan çıkar (CLOSED_* ile başlar)."""
+        try:
+            px = float(pos.current_price)
+            sl, tp = float(pos.stop_loss_price or 0), float(pos.target_profit_price or 0)
+            if pos.side == "BUY":
+                if sl > 0 and px <= sl:
+                    return "CLOSED_SL"
+                if tp > 0 and px >= tp:
+                    return "CLOSED_TP"
+            else:
+                if sl > 0 and px >= sl:
+                    return "CLOSED_SL"
+                if tp > 0 and px <= tp:
+                    return "CLOSED_TP"
+        except Exception:
+            pass
+        return "CLOSED_PENDING_RETRY"
+
+    def _recently_closed(self, symbol: str, within_s: float = 7200.0) -> bool:
+        """Aynı sembolde yakın zamanda kapatılmış (kayda geçmiş) pozisyon var mı? Broker'da kuyrukta bekleyen kapatma
+        yüzünden pozisyon hâlâ görünüyorsa yeniden içeri alınmaz."""
+        base = _base_of(symbol)
+        now = time.time()
+        for t in self.trade_history[:200]:
+            if _base_of(t.get("symbol", "")) != base or str(t.get("reason", "")).startswith("PARTIAL"):
+                continue
+            try:
+                ts = datetime.strptime(str(t.get("closed_at", ""))[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TRT).timestamp()
+            except Exception:
+                continue
+            if 0 <= now - ts <= within_s:
+                return True
+        return False
+
+    def _dedupe_synced_positions(self) -> int:
+        """Aynı taban varlık için birden fazla AÇIK senkron/Binance-TR kaydı varsa en eskisi kalır, diğerleri
+        'CLOSED_DUPLICATE' olur (PnL/geçmiş YAZILMAZ: tek gerçek varlığın hayalet kopyaları)."""
+        seen: Dict[str, str] = {}
+        n = 0
+        for pid, p in sorted(self.positions.items(), key=lambda kv: kv[1].opened_at):
+            if p.status != "OPEN" or not (str(pid).startswith(("binance_tr_", "sync_")) or getattr(p, "source", "") == "BINANCE_TR_SYNC"):
+                continue
+            key = f"{p.market}:{_base_of(p.symbol)}"
+            if key in seen:
+                p.status = "CLOSED_DUPLICATE"
+                n += 1
+                logger.warning(f"[KOPYA POZİSYON] {p.symbol} ({pid}) {seen[key]} ile aynı varlık: hayalet kopya kapatıldı (PnL yazılmadı).")
+            else:
+                seen[key] = pid
+        if n:
+            self.save_state()
+        return n
+
     def sync_with_db(self):
         # 0. SİSTEM KORUMASI: VPS'e gelen webhookların Leader tarafından anında fark edilmesi için DB'den eksik pozisyonları çek (Anti-Fragile HA Sync)
         try:
@@ -117,6 +186,10 @@ class LiveTradeManager:
             return
             
         self.sync_with_db()
+        try:
+            self._dedupe_synced_positions()
+        except Exception as _de:
+            logger.error(f"[KOPYA POZİSYON] temizlik hatası: {_de}")
 
         from services.broker.alpaca_client import alpaca_client
         import time
@@ -128,7 +201,10 @@ class LiveTradeManager:
             for pc in pending_closes:
                 logger.info(f"🔄 [EMERGENCY QUEUE] {pc.symbol} için askıda kalan kapatma emri tekrar deneniyor...")
                 # Tekrar kapatmayı dene
-                self.close_position(pc.id, reason=getattr(pc, "pending_close_reason", "") or "RETRY_PENDING_CLOSE")
+                # [R10] Neden kaybolmasın: bilinmiyorsa SL/TP seviyesinden çıkarılır. Durum artık 'RETRY_PENDING_CLOSE'
+                # değil 'CLOSED_*' ile başlar; aksi halde 'zaten kapandı' korumaları kaydı görmüyor, broker'da kuyrukta
+                # bekleyen pozisyon yeniden içeri alınıp İKİNCİ kez kapatılıp loglanıyordu (çifte kayıp).
+                self.close_position(pc.id, reason=getattr(pc, "pending_close_reason", "") or self._infer_close_reason(pc))
 
             broker_positions = []
             
@@ -169,6 +245,9 @@ class LiveTradeManager:
                     
                     local_pos = next((p for p in self.positions.values() if p.symbol in possible_symbols and p.status in ["OPEN", "PENDING_CLOSE", "PENDING_BROKER"]), None)
                     
+                    if not local_pos and self._recently_closed(raw_sym):
+                        logger.info(f"[SYNC] {raw_sym} yakın zamanda kapatıldı (broker'da kapatma emri kuyrukta olabilir): yeniden içeri alınmadı.")
+                        continue
                     if not local_pos:
                         sym = possible_symbols[-1] if (asset_class == "crypto" and len(possible_symbols) > 1) else raw_sym
                         market = "CRYPTO" if asset_class == "crypto" or raw_sym.endswith("USDT") or raw_sym.endswith("USD") else "NASDAQ"
@@ -216,6 +295,8 @@ class LiveTradeManager:
                 _pc = getattr(_bb, "public_client", None) or getattr(_bb, "client", None)
                 if _pc is not None and binance_pos:
                     _usdtry = float(_pc.get_symbol_ticker(symbol="USDTTRY").get("price", 0) or 0)
+                    if _usdtry > 0:
+                        self.usdtry_rate, self.usdtry_ts = _usdtry, time.time()
             except Exception:
                 _usdtry = 0.0
             if binance_pos is not None:
@@ -233,7 +314,7 @@ class LiveTradeManager:
                     # Eğer bu varlık bot tarafından zaten kapatılmışsa (CLOSED_SL, CLOSED_TP vb.),
                     # cüzdanda spot bakiye dursa dahi TEKRAR TEKRAR yeni pozisyon açıp SL döngüsüne sokma!
                     already_closed = any(
-                        _base_of(p.symbol) == _b_asset and str(p.status).startswith("CLOSED")
+                        _base_of(p.symbol) == _b_asset and (str(p.status).startswith("CLOSED") or p.status == "RETRY_PENDING_CLOSE")
                         for p in self.positions.values()
                     )
                     already_in_recent_history = any(
@@ -281,11 +362,15 @@ class LiveTradeManager:
                         entry_price = float(bp.get("avg_entry_price", 0))
                         current_price = float(bp.get("current_price", 0))
                         
+                        # [R10] SAHTE GİRİŞ YOK: Binance spot bakiyesi ortalama maliyet taşımaz. Eskiden NEAR için SABİT 249.40
+                        # yazılıyordu: 38 kopya pozisyon bu uydurma girişe göre -%5.1 'zarar' diye kapandı (-40.593 TRY hayalet
+                        # kayıp). Artık yönetime alındığı andaki GERÇEK fiyat taban alınır ve kayıt 'tahmini giriş' diye işaretlenir.
+                        entry_estimated = entry_price <= 0
                         if entry_price <= 0:
-                            if "NEAR" in raw_sym:
-                                entry_price = 249.40
-                            else:
-                                entry_price = current_price if current_price > 0 else 1.0
+                            entry_price = current_price
+                            if entry_price <= 0:
+                                logger.warning(f"[BINANCE SYNC] {raw_sym} için fiyat yok: yönetime alınmadı (giriş uydurulmaz).")
+                                continue
                         
                         if current_price <= 0:
                             current_price = entry_price
@@ -325,7 +410,8 @@ class LiveTradeManager:
                             highest_price_seen=max(current_price, entry_price),
                             opened_at=datetime.now(timezone.utc).isoformat(),
                             source="BINANCE_TR_SYNC",
-                            is_paper=False
+                            is_paper=False,
+                            entry_estimated=entry_estimated
                         )
                         self.positions[new_pos.id] = new_pos
                         logger.info(
@@ -401,6 +487,7 @@ class LiveTradeManager:
             if data:
                 self.initial_capital = data.get("initial_capital", float(settings.base_portfolio_size))
                 self.realized_pnl = data.get("realized_pnl", 0.0)
+                self.realized_pnl_try = data.get("realized_pnl_try", 0.0)
                 self.total_commissions_paid = data.get("total_commissions_paid", 0.0)
                 self.daily_stats = data.get("daily_stats", {})
                 
@@ -470,6 +557,7 @@ class LiveTradeManager:
             db_manager.set_store("wallet_state", {
                 "initial_capital": self.initial_capital,
                 "realized_pnl": self.realized_pnl,
+                "realized_pnl_try": self.realized_pnl_try,
                 "total_commissions_paid": self.total_commissions_paid,
                 "daily_stats": self.daily_stats,
                 "positions": {pid: p.model_dump() for pid, p in self.positions.items()}
@@ -1358,7 +1446,8 @@ class LiveTradeManager:
             except Exception as e:
                 logger.warning(f"[KÂR KİLİDİ BROKER WARN] {pos.symbol} kısmi kâr emri iletilemedi: {e}")
 
-        self.realized_pnl = round(self.realized_pnl + net_pnl, 2)
+        net_usd = self._pnl_to_usd(pos, net_pnl)
+        self.realized_pnl = round(self.realized_pnl + net_usd, 2)
         self.total_commissions_paid = round(self.total_commissions_paid + total_comm, 2)
         pos.quantity = round(pos.quantity - close_qty, 4)
         pos.nominal_value = round(pos.nominal_value * (1 - ratio), 2)
@@ -1386,7 +1475,7 @@ class LiveTradeManager:
         today = datetime.now(TRT).strftime("%Y-%m-%d")
         if today not in self.daily_stats:
             self.daily_stats[today] = {"net_pnl": 0.0, "commissions": 0.0, "trades": 0}
-        self.daily_stats[today]["net_pnl"] = round(self.daily_stats[today]["net_pnl"] + net_pnl, 2)
+        self.daily_stats[today]["net_pnl"] = round(self.daily_stats[today]["net_pnl"] + net_usd, 2)
         self.daily_stats[today]["commissions"] = round(self.daily_stats[today]["commissions"] + total_comm, 2)
 
         trade_log = {
@@ -1502,7 +1591,8 @@ class LiveTradeManager:
                         if not order_status and isinstance(order_obj, dict):
                             order_status = order_obj.get("status")
                             
-                        if target_broker_name == "ALPACA" and order_status in ["accepted", "new", "pending_new", "queued", "held"]:
+                        order_status = str(order_status).lower().split(".")[-1] if order_status is not None else None
+                        if target_broker_name == "ALPACA" and order_status in ["accepted", "new", "pending_new", "queued", "held", "pending_replace", "accepted_for_bidding"]:
                             logger.info(f"⏳ [ALPACA QUEUE] {pos.symbol} Market kapalı. Kapatma emri askıya alındı (Durum: {order_status}). Geçmişe aktarılmıyor.")
                             pos.status = "PENDING_CLOSE"
                             if reason != "RETRY_PENDING_CLOSE":
@@ -1575,6 +1665,15 @@ class LiveTradeManager:
             net_pnl = round(gross_pnl - total_comm, 2)
 
 
+        # [R10] İDEMPOTENT: aynı pozisyon daha önce günlüğe yazıldıysa İKİNCİ kez PnL/komisyon/kayıt eklenmez
+        # (yeniden başlatma + bekleyen kapatma kuyruğu aynı kaydı iki kez kapatıp zararı iki kez sayıyordu).
+        if any(t.get("pos_id") == pos.id and not str(t.get("reason", "")).startswith("PARTIAL") for t in self.trade_history[:500]):
+            logger.warning(f"[ÇİFT KAPANIŞ ENGELLENDİ] {pos.symbol} ({pos.id}) zaten günlükte: ikinci kayıt/PnL eklenmedi.")
+            pos.status = reason if str(reason).startswith("CLOSED") else "CLOSED_DUPLICATE"
+            pos._is_close_locked = False
+            self.save_state()
+            return None
+
         pos.status = reason
         pos.unrealized_pnl = net_pnl
         pos.commission_fees = total_comm
@@ -1603,8 +1702,9 @@ class LiveTradeManager:
             import threading
             threading.Thread(target=_play_alarm, daemon=True).start()
             
-        # Kesinleşmiş Gerçekleşen Net PnL Güncellemesi
-        self.realized_pnl = round(self.realized_pnl + net_pnl, 2)
+        # Kesinleşmiş Gerçekleşen Net PnL Güncellemesi (TRY kotalı ise USD'ye çevrilmeden eklenmez)
+        net_usd = self._pnl_to_usd(pos, net_pnl)
+        self.realized_pnl = round(self.realized_pnl + net_usd, 2)
         
         # ================================================================
         # 🛡️ YENİ KONTROL: Senaryo 4 - İntikam & Döngü Karantinası (Cooldown)
@@ -1622,7 +1722,7 @@ class LiveTradeManager:
         if today not in self.daily_stats:
             self.daily_stats[today] = {"net_pnl": 0.0, "commissions": 0.0, "trades": 0}
         
-        self.daily_stats[today]["net_pnl"] = round(self.daily_stats[today]["net_pnl"] + net_pnl, 2)
+        self.daily_stats[today]["net_pnl"] = round(self.daily_stats[today]["net_pnl"] + net_usd, 2)
         self.daily_stats[today]["commissions"] = round(self.daily_stats[today]["commissions"] + total_comm, 2)
         self.daily_stats[today]["trades"] += 1
 
@@ -1641,7 +1741,8 @@ class LiveTradeManager:
             "opened_at": pos.opened_at,
             "closed_at": datetime.now(TRT).strftime("%Y-%m-%d %H:%M:%S"),
             "trade_mode": settings.trading_mode,
-            "is_shadow": pos.id.startswith("SHADOW")
+            "is_shadow": pos.id.startswith("SHADOW"),
+            "entry_estimated": bool(getattr(pos, "entry_estimated", False))
         }
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
