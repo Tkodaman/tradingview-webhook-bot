@@ -1,0 +1,350 @@
+"""
+KONSEY 2 SAATLİK TELEGRAM RAPORU (sonsuz döngü, TSİ çift saat başı)
+====================================================================
+Amaç (admin): kusursuzluğa giden yolu, kâr sağlama ve yükselme ÖNCESİ erken tespit için yapılan işleri her 2 saatte
+bir özetleyip Telegram'a göndermek.
+
+İlke: rapordaki HER SAYI canlı sistemden gelir (arena sonuçları, router sıralama köprüsü, makro radar, Darwin
+ağırlıkları, canlı tick). Veri yoksa "veri yok" yazılır; uydurma haber/sayı/başlık yoktur.
+`CHANGELOG` yalnız yapılan düzeltmelerin kısa özetidir (REVIZYON_RAPORU.md ile aynı); yeni tur eklenince buraya eklenir.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import os
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from core.logger import logger
+
+TRT = timezone(timedelta(hours=3))
+PERIOD_S = 7200
+TG_LIMIT = 3800                      # Telegram 4096; HTML etiket payı bırakılır
+
+# (tur, kısa açıklama) — en yeni sonda; raporda son N tanesi gösterilir.
+CHANGELOG: List[tuple] = [
+    ("T5", "Veri-bloklu varlık podyum 1.si olamaz (tier -1); skor 95 tavanında eşitlik yerine kırpılmamış rank_key"),
+    ("T5", "Eksik RSI artık 'ideal bölge' puanı almaz; yay-gerilmiş dip adayı (yükselmemiş) cezasız"),
+    ("T5", "Podyuma yalnız uygun aday girer (geç kalınmış/izlemede doldurma yok); Darwin bonusu FOMO tavanından ÖNCE ve sınırlı"),
+    ("T5", "Arena ile canlı matris TEK KAYNAK (rank_bridge): iki yerde farklı seçim yok"),
+    ("T6", "Kutucuklarda sahte varsayılan (RSI 50, ADX 25, ATR 1.5) kaldırıldı: yoksa '-' ; bayat veri rozeti"),
+    ("T6", "Madalya yalnız podyum-uygun adaya; deterministik eşitlik bozma (girdi sırasından bağımsız)"),
+    ("T7", "X-Ray yalnız GERÇEK Binance taker verisi (sahte 1.0 / -1.0 'ölümcül tuzak' hatası giderildi); daemon alfabetik ilk 100 yerine evren sırası"),
+    ("T8", "Arena'da 'defier' (düşüş rejimi change>0) bonusu da kapatıldı: yükselmiş varlık router köprüsü varken ödüllenmiyor"),
+    ("T8", "Stable/sentetik USD tabanlı varlıklar (ör. RWUSD) toksik filtreye alındı: sabit fiyatlı varlık 'yükselme adayı' olamaz"),
+    ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
+]
+CHANGELOG_SHOW = 6
+
+
+def _esc(x: Any) -> str:
+    return html.escape(str(x), quote=False)
+
+
+def _f(v: Any, d: float = 0.0) -> float:
+    try:
+        x = float(v)
+        return x if x == x else d
+    except (TypeError, ValueError):
+        return d
+
+
+def _atomic_write(path: str, data: Any) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_json(path: str, default: Any) -> Any:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return default
+
+
+def _find_tick(ticks: Dict[str, Any], symbol: str) -> Optional[Dict[str, Any]]:
+    t = ticks.get(symbol)
+    if isinstance(t, dict):
+        return t
+    for k, v in ticks.items():
+        if isinstance(v, dict) and str(v.get("symbol") or k).upper() == symbol.upper():
+            return v
+    return None
+
+
+class CouncilTelegramReporter:
+    def __init__(self, data_dir: Optional[str] = None):
+        self.data_dir = data_dir or os.path.join(os.getcwd(), "data")
+        self.state_file = os.path.join(self.data_dir, "council_report_state.json")
+        self.state: Dict[str, Any] = {"last_sent_slot": "", "count": 0, "prev": {}}
+        self.state.update(_read_json(self.state_file, {}))
+        # Enjeksiyon noktaları (test + canlı bağlama)
+        self.send_fn: Optional[Callable[[str], bool]] = None
+        self.arena: Any = None
+        self.ticks_fn: Optional[Callable[[], Dict[str, Any]]] = None
+
+    # ------------------------------------------------------------------ veri toplama
+    def _arena(self):
+        if self.arena is not None:
+            return self.arena
+        from services.engine.darwin_arena_rotation import darwin_arena_rotation
+        return darwin_arena_rotation
+
+    def _ticks(self) -> Dict[str, Any]:
+        try:
+            if self.ticks_fn:
+                return self.ticks_fn() or {}
+            from services.market_feed.live_stream import live_trade_manager
+            return dict(getattr(live_trade_manager, "market_ticks", {}) or {})
+        except Exception:
+            return {}
+
+    def collect(self, now: Optional[float] = None) -> Dict[str, Any]:
+        now = now or time.time()
+        ticks = self._ticks()
+        arena = self._arena()
+        d: Dict[str, Any] = {"now": now}
+
+        try:
+            acc = arena.accuracy_report()
+            with arena._lock:
+                recent = [p for p in arena.closed_picks
+                          if p.get("learn", True) and now - _f(p.get("closed_ts")) <= PERIOD_S]
+                open_rows = list(arena.open_picks)
+                regime = arena._regime()
+            wins = [p for p in recent if p.get("win")]
+            d["arena"] = {
+                "overall": acc.get("overall", {}), "by_group": acc.get("by_group", {}),
+                "by_rank": acc.get("by_rank", {}), "muazzam": acc.get("muazzam_only", {}),
+                "evolutions": acc.get("evolutions", 0), "genes": acc.get("genes", {}),
+                "recent_n": len(recent), "recent_wins": len(wins),
+                "recent_net_avg": (sum(_f(p.get("net_pct")) for p in recent) / len(recent)) if recent else None,
+                "recent_alpha_avg": (lambda a: sum(a) / len(a) if a else None)(
+                    [_f(p.get("alpha_pct")) for p in recent if p.get("alpha_pct") is not None]),
+                "best": sorted(recent, key=lambda p: _f(p.get("net_pct")), reverse=True)[:3],
+                "worst": sorted(recent, key=lambda p: _f(p.get("net_pct")))[:2],
+                "regime": regime,
+            }
+            live = []
+            for p in open_rows:
+                t = _find_tick(ticks, p["symbol"])
+                px = _f(t.get("price")) if t else 0.0
+                if px > 0 and _f(p.get("entry")) > 0:
+                    live.append({"symbol": p["symbol"], "group": p.get("group"),
+                                 "pnl": (px / p["entry"] - 1.0) * 100.0, "rank": p.get("rank")})
+            d["open_live"] = {"n_open": len(open_rows), "n_priced": len(live), "rows": live}
+        except Exception as e:
+            d["arena_error"] = f"{type(e).__name__}: {e}"
+
+        try:
+            from services.engine import rank_bridge
+            d["rank"] = rank_bridge.snapshot(now)
+            with rank_bridge._lock:
+                rows = list(rank_bridge._state["rows"].values())
+            early = []
+            for r in rows:
+                if r.get("podium_eligible") and int(r.get("tier") or 0) >= 3:
+                    t = _find_tick(ticks, str(r.get("symbol")))
+                    early.append({"symbol": r["symbol"], "market": r.get("market"), "tier": r.get("tier"),
+                                  "phase": r.get("momentum_phase"), "runway": r.get("runway_pct"),
+                                  "chg": _f(t.get("change_pct")) if t and t.get("change_pct") is not None else None,
+                                  "ri": r.get("rank_index") or 9999})
+            early.sort(key=lambda x: x["ri"])
+            d["early"] = early[:6]
+        except Exception as e:
+            d["rank_error"] = f"{type(e).__name__}: {e}"
+
+        try:
+            from services.engine.macro_event_radar import macro_event_radar
+            d["macro"] = macro_event_radar.get_defense(now)
+        except Exception:
+            d["macro"] = None
+
+        w = _read_json(os.path.join(self.data_dir, "darwin_learned_weights.json"), {})
+        act = lambda m: [s for s, v in (m or {}).items() if _f((v or {}).get("expires_at")) > now]
+        d["darwin"] = {"winners": act(w.get("proven_winners")), "penalized": act(w.get("penalized_symbols"))}
+
+        crypto = [t for t in ticks.values() if isinstance(t, dict) and str(t.get("market", "")).upper() == "CRYPTO"]
+        d["xr"] = {"crypto": len(crypto),
+                   "with_xr": sum(1 for t in crypto if t.get("xray_ratio") not in (None, 0, 0.0))} if crypto else None
+        return d
+
+    # ------------------------------------------------------------------ metin
+    @staticmethod
+    def _pct(v: Optional[float], plus: bool = True) -> str:
+        return "—" if v is None else (f"{v:+.2f}%" if plus else f"{v:.1f}%")
+
+    def render(self, d: Dict[str, Any]) -> str:
+        now = d["now"]
+        stamp = datetime.fromtimestamp(now, TRT).strftime("%Y-%m-%d %H:%M")
+        prev = self.state.get("prev", {})
+        L: List[str] = [f"🏛️ <b>KONSEY 2 SAATLİK RAPOR</b> — {stamp} TSİ  (#{int(self.state.get('count', 0)) + 1})"]
+
+        a = d.get("arena")
+        if a:
+            ov = a["overall"]
+            reg = a.get("regime", {})
+            L.append(f"Rejim: <b>{_esc(reg.get('regime', '?'))}</b> / duruş {_esc(reg.get('stance', '?'))}")
+            L.append("")
+            L.append("<b>1) Son 2 saat sonuçları (kapanan arena seçimleri)</b>")
+            if a["recent_n"]:
+                L.append(f"• {a['recent_n']} sonuç, {a['recent_wins']} kazanç (%{100 * a['recent_wins'] / a['recent_n']:.0f}), "
+                         f"ort. net {self._pct(a['recent_net_avg'])}, ort. alfa {self._pct(a['recent_alpha_avg'])}")
+                for p in a["best"]:
+                    L.append(f"  ▲ {_esc(p['symbol'])} {self._pct(_f(p.get('net_pct')))} ({_esc(p.get('outcome'))})")
+                for p in a["worst"]:
+                    if _f(p.get("net_pct")) < 0:
+                        L.append(f"  ▼ {_esc(p['symbol'])} {self._pct(_f(p.get('net_pct')))} ({_esc(p.get('outcome'))})")
+            else:
+                L.append("• Bu pencerede kapanan seçim yok.")
+            if ov.get("n"):
+                dh = ""
+                if prev.get("hit") is not None:
+                    dh = f" (önceki rapora göre {ov['hit_rate_pct'] - prev['hit']:+.1f} puan)"
+                L.append(f"• Kümülatif: n={ov['n']}, isabet %{ov['hit_rate_pct']}{dh}, ort. net {self._pct(ov.get('avg_net_pct'))}, "
+                         f"ort. alfa {self._pct(ov.get('avg_alpha_pct'))}")
+                g = [f"{k[:3]} %{v['hit_rate_pct']:.0f} (n={v['n']})" for k, v in a["by_group"].items() if v.get("n")]
+                if g:
+                    L.append("• Piyasa isabeti: " + ", ".join(g))
+            else:
+                L.append("• Kümülatif örnek henüz yok (adil karne için ≥1 sonuç gerekir).")
+            ol = d.get("open_live", {})
+            if ol.get("n_open"):
+                rows = ol["rows"]
+                up = sum(1 for r in rows if r["pnl"] > 0)
+                L.append(f"• Açık izlenen: {ol['n_open']} (fiyatı olan {len(rows)}; {up} artıda)")
+            L.append(f"• Evrim sayısı: {a['evolutions']} | Darwin: {len(d['darwin']['winners'])} bonuslu, "
+                     f"{len(d['darwin']['penalized'])} cezalı sembol")
+        else:
+            L.append(f"⚠️ Arena verisi alınamadı: {_esc(d.get('arena_error', '?'))}")
+
+        L.append("")
+        L.append("<b>2) Erken tespit (yükselme ÖNCESİ adaylar — router=arena tek kaynak)</b>")
+        r = d.get("rank")
+        if r and r.get("fresh"):
+            for m, v in r.get("markets", {}).items():
+                L.append(f"• {_esc(m)}: {v['total']} varlık, {v['eligible']} podyum-uygun, {v['blocked']} veri-bloklu, "
+                         f"{v['late']} geç kalınmış")
+            if d.get("early"):
+                for e in d["early"]:
+                    chg = "—" if e["chg"] is None else f"{e['chg']:+.2f}%"
+                    rw = "—" if e["runway"] is None else f"%{_f(e['runway']):.1f}"
+                    L.append(f"  🎯 {_esc(e['symbol'])} [{_esc(e['market'])}] {_esc(e['phase'])} • değişim {chg} • yol {rw}")
+            else:
+                L.append("  Şu an VCP/füze (tier≥3) uygun aday yok — kapı sıkı, zayıf adayla doldurulmaz.")
+            ch = r.get("churn_avg", {})
+            if ch:
+                L.append("• Sıra kararlılığı (ilk-4 değişimi, düşük=iyi): " +
+                         ", ".join(f"{_esc(m)} {v:.2f}" for m, v in ch.items()))
+        else:
+            L.append("• Canlı matris yayını taze değil / veri yok (köprü 120 sn'den eski).")
+        if d.get("xr"):
+            L.append(f"• X-Ray kapsamı (kripto): {d['xr']['with_xr']}/{d['xr']['crypto']} varlıkta gerçek taker verisi")
+
+        m = d.get("macro")
+        L.append("")
+        L.append("<b>3) Makro savunma</b>")
+        if m is None:
+            L.append("• Radar verisi yok.")
+        elif m.get("level", 0) >= 1:
+            L.append(f"• L{m['level']} aktif (giriş büyüklüğü x{m.get('size_mult')}): " + _esc("; ".join(m.get("reasons", [])[:2])))
+        else:
+            L.append("• Savunma kapalı (L0): yakın yüksek-önemli olay/sürpriz yok.")
+
+        L.append("")
+        L.append("<b>4) Yapılan düzeltmeler / geliştirmeler (son turlar)</b>")
+        for tur, txt in CHANGELOG[-CHANGELOG_SHOW:]:
+            L.append(f"• [{tur}] {_esc(txt)}")
+        L.append("")
+        L.append("<i>Tüm sayılar canlı sistemden; veri yoksa — yazılır. Bu rapor yatırım tavsiyesi değildir.</i>")
+        return "\n".join(L)
+
+    def build(self, now: Optional[float] = None) -> str:
+        return self.render(self.collect(now))
+
+    # ------------------------------------------------------------------ gönderim
+    @staticmethod
+    def split(text: str, limit: int = TG_LIMIT) -> List[str]:
+        if len(text) <= limit:
+            return [text]
+        parts, cur = [], ""
+        for line in text.split("\n"):
+            if len(cur) + len(line) + 1 > limit and cur:
+                parts.append(cur)
+                cur = ""
+            cur += line + "\n"
+        if cur.strip():
+            parts.append(cur)
+        return parts
+
+    def _send(self, text: str) -> bool:
+        fn = self.send_fn
+        if fn is None:
+            from services.engine.telegram_notifier import send_telegram_alert
+            fn = send_telegram_alert
+        ok = True
+        for part in self.split(text):
+            ok = bool(fn(part)) and ok
+        return ok
+
+    def send_report(self, now: Optional[float] = None) -> Dict[str, Any]:
+        now = now or time.time()
+        d = self.collect(now)
+        text = self.render(d)
+        ok = self._send(text)
+        if ok:
+            ov = (d.get("arena") or {}).get("overall", {})
+            self.state["count"] = int(self.state.get("count", 0)) + 1
+            self.state["prev"] = {"hit": ov.get("hit_rate_pct"), "n": ov.get("n"), "ts": now}
+        return {"sent": ok, "chars": len(text), "text": text}
+
+    # ------------------------------------------------------------------ zamanlama
+    @staticmethod
+    def slot_for(now: float) -> str:
+        """TSİ çift saat başı slotu (00,02,...,22)."""
+        dt = datetime.fromtimestamp(now, TRT)
+        return dt.strftime("%Y%m%d-") + f"{dt.hour - dt.hour % 2:02d}"
+
+    def due(self, now: Optional[float] = None) -> bool:
+        now = now or time.time()
+        return self.state.get("last_sent_slot") != self.slot_for(now)
+
+    def _save(self) -> None:
+        try:
+            _atomic_write(self.state_file, self.state)
+        except Exception as e:
+            logger.warning(f"[KONSEY TG] durum yazılamadı: {e}")
+
+    async def run_loop(self, poll_seconds: int = 60, warmup_seconds: int = 90) -> None:
+        """Sonsuz döngü: her TSİ çift saat diliminde BİR rapor. Yeniden başlatmada aynı slot ikinci kez gönderilmez.
+        Gönderim başarısızsa (token yok / ağ) slot mühürlenmez -> bir sonraki turda yeniden denenir."""
+        logger.info("📨 [KONSEY TG] 2 saatlik Telegram konsey raporu döngüsü başladı.")
+        await asyncio.sleep(warmup_seconds)          # canlı tick/matris dolsun
+        while True:
+            try:
+                if self.due():
+                    res = await asyncio.get_running_loop().run_in_executor(None, self.send_report)
+                    if res["sent"]:
+                        self.state["last_sent_slot"] = self.slot_for(time.time())
+                        self._save()
+                        logger.info(f"📨 [KONSEY TG] rapor gönderildi ({res['chars']} karakter).")
+            except Exception as e:
+                logger.error(f"[KONSEY TG] döngü hatası: {e}")
+            await asyncio.sleep(poll_seconds)
+
+
+council_reporter = CouncilTelegramReporter()

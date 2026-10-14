@@ -136,6 +136,9 @@ def is_toxic_crypto_symbol(symbol: str, market: str = "") -> bool:
             base = base[: -len(q)]
             break
     base = _MULT.sub("", base) or base
+    # Sabit/sentetik USD tabanlı varlıklar (RWUSD, AUSD, USD1...): fiyatı sabit, "yükselme adayı" olamaz
+    if (len(base) > 3 and base.endswith("USD")) or (base.startswith("USD") and base[3:4].isdigit()):
+        return True
     for k in TOXIC_KEYWORDS:
         if len(k) <= 4:
             if base == k:

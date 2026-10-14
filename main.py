@@ -411,6 +411,13 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- KONSEY 2 SAATLİK TELEGRAM RAPORU (TSİ çift saat başı, sonsuz döngü) ---
+    try:
+        from services.engine.council_telegram_report import council_reporter
+        asyncio.create_task(council_reporter.run_loop())
+    except Exception as e:
+        logger.error(f"[STARTUP] Konsey Telegram raporu başlatılamadı: {e}")
+
     # Scheduler (BIST ve NASDAQ Zamanlanmış Görevleri)
     start_scheduler()
 

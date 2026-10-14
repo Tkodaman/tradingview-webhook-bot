@@ -277,6 +277,22 @@ def rank_audit():
     return snap
 
 
+@router.get("/engine/council-report/preview")
+def council_report_preview():
+    """2 saatlik Telegram konsey raporunun şu anki metni (göndermeden)."""
+    from services.engine.council_telegram_report import council_reporter
+    return {"text": council_reporter.build()}
+
+
+@router.post("/engine/council-report/send")
+def council_report_send():
+    """Raporu şimdi Telegram'a gönder (zamanlayıcıyı etkilemez)."""
+    from services.engine.council_telegram_report import council_reporter
+    res = council_reporter.send_report()
+    council_reporter._save()
+    return {"sent": res["sent"], "chars": res["chars"]}
+
+
 @router.get("/engine/darwin-arena/status")
 def darwin_arena_status():
     """Doğruluk karnesi: grup / sıra kutusu / dalga türü / alfa; açık seçimler; aktif genler."""
