@@ -161,9 +161,12 @@ class AlpacaDataStream:
                 
                 for pos_id, pos in live_trade_manager.positions.items():
                     if pos.status == "OPEN":
-                        if pos.symbol.endswith("USDT") or pos.symbol in ["BTC", "ETH", "SOL", "BNB"]:
+                        # Sınıflama pozisyonun piyasasından (sembol sonekinden değil: NEAR_TRY hisse akışına yazılıyordu).
+                        # Alpaca yalnız ABD hisselerini taşır; BIST ve Binance TR sembolleri abone edilmez.
+                        mk = str(getattr(pos, "market", "")).upper()
+                        if mk == "CRYPTO":
                             current_crypto.add(pos.symbol)
-                        else:
+                        elif mk == "NASDAQ":
                             current_stocks.add(pos.symbol)
                             
                 if current_stocks != self.active_stock_symbols:

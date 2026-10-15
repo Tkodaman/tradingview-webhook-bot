@@ -1840,6 +1840,32 @@ class LiveTradeManager:
 
 
 
+    @staticmethod
+    def _be_floor_of(pos, entry: float) -> float:
+        """Başa-baş tabanı (%) pozisyon başına bir kez hesaplanır (eski +%2 kalkanının kuralı, artık R-birimli politikada)."""
+        v = getattr(pos, "dx_be_min", None)
+        if v is None:
+            from services.risk_engine import dynamic_exit as DX
+            v = DX.be_floor(pos.symbol, pos.market, entry, getattr(pos, "atr_value", 0.0))
+            try:
+                pos.dx_be_min = v
+            except Exception:
+                pass
+        return float(v)
+
+    @staticmethod
+    def _legacy_trailing_active() -> bool:
+        """Eski iz sürücü / sabit başa-baş zırhı yalnız canlı politika FIXED/TRAIL iken ya da dinamik çıkış kapalıyken çalışır."""
+        from services.risk_engine import dynamic_exit as DX
+        if not DX.ENABLED:
+            return True
+        try:
+            from services.engine import learned_params as _lp
+            policy = _lp.get("live_policy", "DYN_PLUS")
+        except Exception:
+            policy = "DYN_PLUS"
+        return DX.POLICY_FEATURES.get(policy) is None
+
     def _dynamic_exit_step(self, pos, curr_price: float, search_sym: str) -> None:
         """LONG pozisyon için dinamik SL/TP adımı (saf kural: services/risk_engine/dynamic_exit.py). SL yalnız sıkılaşır."""
         from services.risk_engine import dynamic_exit as DX
@@ -1892,7 +1918,8 @@ class LiveTradeManager:
                         atr_pct_now=ctx["atr_pct_now"], atr_pct_entry=atr_e, tape_now=ctx["tape_now"],
                         tape_entry=getattr(pos, "dx_entry_tape", None), cost_pct=cost, partial_taken=pos.partial_profit_taken,
                         giveback=feats["giveback"], fuse=bool(feats["fuse"] and int(getattr(pos, "dx_entry_tier", 0) or 0) >= DX.FUSE_MIN_TIER),
-                        macro_level=DX.macro_level() if feats["macro"] else 0)
+                        macro_level=DX.macro_level() if feats["macro"] else 0,
+                        be_min_pct=LiveTradeManager._be_floor_of(pos, e))
         pos.dx_p, pos.dx_t = res["progress"], res["time_frac"]        # fırsat-maliyeti rotasyonu 'durağan mı' kararı için
         # KADEME: +1R'de pozisyonun 1/3'ü satılır; kalan TP'de moonbag (%50) + iz sürücüyle koşar. partial bayrağı geri açılır ki moonbag çalışsın.
         if feats["ladder"] and not getattr(pos, "dx_rung", False) and not pos.partial_profit_taken \
@@ -2086,6 +2113,10 @@ class LiveTradeManager:
                 # Otonom Tarayıcı RSI verisine doğrudan erişemediğimizden fiyatın tepeden %1 düşüşüne de bakabiliriz.
                 
                 # İZLEYEN STOP (Rejim Matrisi - Dinamik Step-Up Trailing Stop)
+                # TEK KURAL SETİ: canlı çıkış politikası DYN / DYN_PLUS / DYN_HALF iken bu eski rejim-yüzdeli iz sürücü ve aşağıdaki
+                # sabit +%2 başa-baş zırhı ÇALIŞMAZ: SL yalnız sıkılaştığı için arenada ölçülmüş R-birimli politikayı (1b) eziyordu.
+                # Yalnız FIXED/TRAIL politikasında ya da dinamik çıkış kapalıyken eski yol işler.
+                _legacy_trail = self._legacy_trailing_active()
                 # Risk Modu x Piyasa Rejimi kombinasyonundan makas mesafesi alınır.
                 try:
                     from services.engine.market_regime_engine import regime_engine as _re_engine
@@ -2097,7 +2128,7 @@ class LiveTradeManager:
                 except Exception:
                     trailing_dist_raw = None
 
-                if trailing_dist_raw is not None:
+                if _legacy_trail and trailing_dist_raw is not None:
                     trailing_dist = 1.0 - trailing_dist_raw  # dist=0.05 -> 1.0-0.05=0.95
 
                     # OTONOM VARLIK ZEKASI & BİREYSEL KORUMA PROFİLİ (Asset Intelligence Engine)
@@ -2144,7 +2175,7 @@ class LiveTradeManager:
                 base_be_trigger = ai_prof.be_trigger_price if ai_prof.be_trigger_price > 0 else (pos.entry_price * (1.0 + (ai_prof.min_be_profit_pct / 100.0)))
                 actual_trigger_price = max(pos.break_even_trigger_price, base_be_trigger) if pos.break_even_trigger_price > 0 else base_be_trigger
 
-                if not pos.break_even_activated and curr_price >= actual_trigger_price:
+                if _legacy_trail and not pos.break_even_activated and curr_price >= actual_trigger_price:
                     pos.break_even_activated = True
                     safe_sl = ai_prof.safe_be_stop_price if ai_prof.safe_be_stop_price > 0 else round(pos.entry_price * (1.0 + (ai_prof.safe_be_buffer_pct / 100.0)), 8)
                     if safe_sl > pos.stop_loss_price:

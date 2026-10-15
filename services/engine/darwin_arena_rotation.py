@@ -197,6 +197,15 @@ def _read_json(path: str, default: Any) -> Any:
     return default
 
 
+
+def _be_floor_safe(symbol, group, entry) -> float:
+    """Canlıdaki başa-baş tabanı (dynamic_exit.be_floor); hata olursa kripto %2 / hisse 0."""
+    try:
+        from services.risk_engine import dynamic_exit as DX
+        return DX.be_floor(symbol, group, entry)
+    except Exception:
+        return 2.0 if str(group).upper() == "CRYPTO" else 0.0
+
 class DarwinArenaRotation:
     def __init__(self, data_dir: Optional[str] = None):
         self._lock = threading.RLock()
@@ -640,7 +649,8 @@ class DarwinArenaRotation:
         except Exception:
             cost = 0.4
         race = XP.PolicyRace(pick["entry"], pick["tp_pct"], pick["sl_pct"], pick.get("atr_pct"), pick.get("tier"),
-                             (pick.get("feat") or {}).get("tape"), MAX_TRACK_SECONDS / 60.0, cost, probe=bool(pick.get("probe")))
+                             (pick.get("feat") or {}).get("tape"), MAX_TRACK_SECONDS / 60.0, cost, probe=bool(pick.get("probe")),
+                             be_min_pct=_be_floor_safe(pick["symbol"], pick["group"], pick["entry"]))
         self.races[pick["id"]] = race
         self.race_meta[pick["id"]] = {"sym": pick["symbol"], "t0": now, "group": pick["group"], "probe": bool(pick.get("probe")),
                                       "tier": pick.get("tier"), "kind": pick.get("kind")}
@@ -1029,7 +1039,8 @@ class DarwinArenaRotation:
             res = DX.manage(entry=e, price=px, peak=p["peak"], sl=e * (1.0 + p["stop_pct"] / 100.0), tp=e * (1.0 + p["tp_pct"] / 100.0),
                             init_tp=e * (1.0 + tp0 / 100.0), init_sl=e * (1.0 - sl0 / 100.0), elapsed_min=(now - p["opened_ts"]) / 60.0,
                             max_hold_min=MAX_TRACK_SECONDS / 60.0, atr_pct_now=ctx["atr_pct_now"], atr_pct_entry=_f(p.get("atr_pct")) or None,
-                            tape_now=ctx["tape_now"], tape_entry=p["dx_tape0"], cost_pct=cost)
+                            tape_now=ctx["tape_now"], tape_entry=p["dx_tape0"], cost_pct=cost,
+                            be_min_pct=p.setdefault("be_min", DX.be_floor(p["symbol"], p["group"], e)))
             if res["sl_changed"]:
                 p["stop_pct"] = max(p["stop_pct"], (res["sl"] / e - 1.0) * 100.0)
             if res["tp_changed"]:

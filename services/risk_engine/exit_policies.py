@@ -23,8 +23,9 @@ SCALE_MIN_PROGRESS = 0.20           # hedefe ilerleme >= %20 ve katalizör çür
 
 class PolicyRace:
     def __init__(self, entry: float, tp_pct: float, sl_pct: float, atr_pct: Optional[float], tier: Optional[int], tape0: Optional[str],
-                 hold_min: float, cost_pct: float, probe: bool = False):
+                 hold_min: float, cost_pct: float, probe: bool = False, be_min_pct: float = 0.0):
         self.entry, self.tp0, self.sl0 = float(entry), float(tp_pct), float(sl_pct)
+        self.be_min = float(be_min_pct or 0.0)          # canlıdaki başa-baş tabanı (dynamic_exit.be_floor)
         self.atr0 = float(atr_pct) if atr_pct else None
         self.tier, self.tape0 = tier, tape0 or "UNKNOWN"
         self.hold_min, self.cost = float(hold_min), float(cost_pct)
@@ -40,11 +41,11 @@ class PolicyRace:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"e": self.entry, "tp0": self.tp0, "sl0": self.sl0, "atr0": self.atr0, "tier": self.tier, "tape0": self.tape0,
-                "hold": self.hold_min, "cost": self.cost, "st": self.st}
+                "hold": self.hold_min, "cost": self.cost, "st": self.st, "be_min": self.be_min}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "PolicyRace":
-        r = cls(d["e"], d["tp0"], d["sl0"], d.get("atr0"), d.get("tier"), d.get("tape0"), d["hold"], d["cost"])
+        r = cls(d["e"], d["tp0"], d["sl0"], d.get("atr0"), d.get("tier"), d.get("tape0"), d["hold"], d["cost"], be_min_pct=d.get("be_min", 0.0))
         r.st = d["st"]
         return r
 
@@ -94,7 +95,7 @@ class PolicyRace:
                                 atr_pct_now=ctx.get("atr_pct_now"), atr_pct_entry=self.atr0, tape_now=ctx.get("tape_now"),
                                 tape_entry=self.tape0, cost_pct=self.cost, giveback=feats["giveback"],
                                 fuse=bool(feats["fuse"] and (self.tier or 0) >= DX.FUSE_MIN_TIER),
-                                macro_level=macro_level if feats["macro"] else 0)
+                                macro_level=macro_level if feats["macro"] else 0, be_min_pct=self.be_min)
                 if res["sl_changed"]:
                     s["sl"] = res["sl"]
                 if res["tp_changed"]:

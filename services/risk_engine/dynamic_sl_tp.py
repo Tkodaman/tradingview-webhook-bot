@@ -203,236 +203,55 @@ def calculate_atr_based_tp_sl(
     return round(tp_pct, 2), round(sl_pct, 2)
 
 class DynamicRiskManager:
-    def __init__(self):
-        # symbol -> { "high_water_mark": float, "initial_sl_set": bool }
-        self.price_history = {}
+    """TICK DÜZEYİNDE ÇIKIŞ YÖNETİMİ — R birimli TEK kural seti (services/risk_engine/dynamic_exit.py).
 
-        # === ÖZGÜVENLİ TRAILING STOP PARAMETRESİ ===
-        # Kullanıcı Direktifi: Kâra geçtikten sonra kazancı korumak (kazı) için maksimum %2 dinamik iz sürme.
-        self.trailing_distance_pct = 2.0   # Kâra geçildiğinde zirveden %2 geri çekilme hakkı tanınır.
+    Eskiden burada ikinci bir iz sürücü vardı: sabit yüzdeli basamaklar (kripto %2.8/%2.2/%1.8, hisse %1.5/%1.4/%1.0),
+    8 saatlik sabit %2.5/%1.5 'boğma' ve 3xATR şandelyesi. Üç sorun:
+      * varlığın oynaklığından bağımsızdı (sakin hissede geniş, oynak kriptoda gürültü stopu);
+      * SL yalnız sıkılaştığı için arenada ölçülüp seçilen canlı politikayı (DYN_PLUS / DYN_HALF) sessizce eziyordu;
+      * broker güncellemesi kâğıt kripto pozisyonda da gerçek Binance'e gidebiliyordu.
+    Şimdi her tick, canlı politikanın aynı adımına (live_stream._dynamic_exit_step) devredilir: başa-baş, şandelye, kademe ve
+    kâr-geri-verme hepsi girişteki risk mesafesine (R) göre ölçeklenir; girişteki TP/SL ise dinamik banttan (vol_d) gelir.
+    Kripto tick'leri işlenmez: Alpaca kripto fiyatı Binance'ten farklıdır, kripto live_stream döngüsünde Binance fiyatıyla yönetilir.
+    """
+
+    def __init__(self):
+        self.price_history = {}          # symbol -> {"high_water_mark": float}
 
     async def on_price_update(self, symbol: str, current_price: float):
-        """
-        Her tick'te cagrilir. SL = max(mevcut_SL, current_price * (1 - 0.015))
-        Asla asagi inmez. Aktivasyon esigi yok — giri anından itibaren aktif.
-        """
-        if symbol not in self.price_history:
-            self.price_history[symbol] = {
-                "high_water_mark": current_price,
-                "initial_sl_set": False
-            }
-
-        history = self.price_history[symbol]
-
-        # Zirveyi güncelle (asla aşağı gitme)
-        if current_price > history["high_water_mark"]:
-            history["high_water_mark"] = current_price
-
-        await self._evaluate_trailing_stop(symbol, current_price, history)
+        h = self.price_history.setdefault(symbol, {"high_water_mark": current_price})
+        if current_price > h["high_water_mark"]:
+            h["high_water_mark"] = current_price
+        await self._evaluate_trailing_stop(symbol, current_price, h)
 
     async def _evaluate_trailing_stop(self, symbol: str, current_price: float, history: dict):
         from services.market_feed.live_stream import live_trade_manager
 
-        matched_pos = None
-        for pos_id, pos in live_trade_manager.positions.items():
-            if pos.symbol == symbol and pos.status == "OPEN":
-                matched_pos = pos
-                break
-
-        if not matched_pos:
+        pos = next((p for p in live_trade_manager.positions.values() if p.symbol == symbol and p.status == "OPEN"), None)
+        if pos is None or pos.market == "CRYPTO" or pos.side != "BUY":
             return
-
-        entry_price  = matched_pos.entry_price
-        current_sl   = matched_pos.stop_loss_price
-        
-        # Dinamik İz Sürme Mesafesi (Kullanıcı Direktifi: Volatiliteye Göre %1.5 ile %2.5 arası)
+        if current_price > float(getattr(pos, "highest_price_seen", 0.0) or 0.0):
+            pos.highest_price_seen = current_price
+        old_sl, old_tp = pos.stop_loss_price, pos.target_profit_price
         try:
-            from services.risk_engine.stop_hunt_evader import stop_hunt_evader
-            profile = stop_hunt_evader.analyze_asset(symbol)
-            base_trail = (self.trailing_distance_pct * profile["sl_multiplier"]) / 100.0
-        except Exception:
-            base_trail = self.trailing_distance_pct / 100.0
-            
-        # Volatilite (ATR) veya Kripto durumuna göre Dinamik İz Süren (Trailing) Mesafesi
-        is_crypto = matched_pos.market == "CRYPTO"
-        eff_atr_pct = (getattr(matched_pos, "atr_value", 0.0) / entry_price * 100.0) if entry_price > 0 else 0.0
-        
-        if is_crypto or eff_atr_pct > 2.0:
-            trail_pct = max(base_trail, 0.025) # Volatil varlıksa %2.5
-        else:
-            trail_pct = max(base_trail, 0.015) # Ağır varlıksa minimum %1.5
-
-        # --- KULLANICI DİREKTİFİ: PARABOLİK İZ SÜRME VE BALİNA İĞNE KALKANI ---
-        profit_pct_hwm = ((history.get("high_water_mark", current_price) - entry_price) / entry_price) * 100.0 if matched_pos.side == "BUY" else ((entry_price - history.get("low_water_mark", current_price)) / entry_price) * 100.0
-        
-        if is_crypto:
-            # KRİPTO İÇİN BALİNA SİLKELEME / İĞNE KORUMASI:
-            # Kriptoda normal piyasa nefes payı (Noise Band) %1.2-%1.8 arasıdır.
-            # Makas asla %1.8'in altına daraltılamaz; aksi takdirde normal iğneler işlemi erkenden patlatır!
-            if profit_pct_hwm > 6.0:
-                trail_pct = 0.018  # %6+ kârda kâr koruma (%1.8 nefes payı)
-            elif profit_pct_hwm > 3.0:
-                trail_pct = 0.022  # %3+ kârda takip (%2.2 nefes payı)
-            else:
-                trail_pct = max(base_trail, 0.028)  # Başlangıçta %2.8 geniş zırh
-        else:
-            # BIST / NASDAQ Hisse Senetleri için normal dinamik takip:
-            if profit_pct_hwm > 6.0:
-                trail_pct = 0.010
-            elif profit_pct_hwm > 3.0:
-                trail_pct = 0.014
-
-        # --- KULLANICI DİREKTİFİ: TIME-DECAY (8 SAAT) ---
-        # İşlem yatayda 8 saat kalırsa, başlangıç kalkanı (sl_pct) yavaş yavaş entry_price'a doğru çekilerek boğulur.
-        hours_open = 0.0
-        if getattr(matched_pos, "opened_at", None):
-            try:
-                from datetime import datetime
-                if isinstance(matched_pos.opened_at, str):
-                    clean_str = matched_pos.opened_at.split(".")[0].replace("T", " ")
-                    pos_open_time = datetime.strptime(clean_str, "%Y-%m-%d %H:%M:%S")
-                elif isinstance(matched_pos.opened_at, datetime):
-                    pos_open_time = matched_pos.opened_at
-                else:
-                    pos_open_time = None
-                
-                if pos_open_time:
-                    hours_open = max(0.0, (datetime.now() - pos_open_time.replace(tzinfo=None)).total_seconds() / 3600.0)
-            except Exception:
-                hours_open = 0.0
-
-        decay_ratio = min(hours_open / 8.0, 1.0) if hours_open > 0 else 0.0
-
-
-        if matched_pos.side == "BUY":
-            # === Chandelier Exit (ATR bazlı) ===
-            if getattr(matched_pos, "use_chandelier_exit", False) and getattr(matched_pos, "atr_value", 0.0) > 0:
-                try:
-                    from services.engine.risk_engine import RiskEngine
-                    new_sl = RiskEngine.calculate_atr_trailing_stop(
-                        current_price=history["high_water_mark"],
-                        atr=matched_pos.atr_value,
-                        direction="LONG",
-                        asset_type="CRYPTO" if matched_pos.market == "CRYPTO" else "STOCK",
-                        ticker=symbol
-                    )
-                except Exception as e:
-                    new_sl = history["high_water_mark"] - (matched_pos.atr_value * 3.0)
-
-                if round(new_sl, 4) > round(current_sl, 4):
-                    logger.info(f"[CHANDELIER ML-WICK] {symbol} SL {current_sl:.4f} -> {new_sl:.4f} (Dinamik Zırh)")
-                    matched_pos.stop_loss_price = round(new_sl, 4)
-                    await self._update_broker_sl(symbol, matched_pos.target_profit_price, matched_pos.stop_loss_price, matched_pos.market)
-                    await self._notify_ui(symbol, matched_pos)
-                return
-
-            # === DİNAMİK İZ SÜREN STOP (KÂRA GEÇİNCE) ===
-            # Sadece varlık KÂRA GEÇTİĞİNDE (fiyat girişin üstüne çıktığında) izleme başlar.
-            if history["high_water_mark"] > entry_price:
-                candidate_sl = history["high_water_mark"] * (1.0 - trail_pct)
-                # KULLANICI DİREKTİFİ: Kâra geçtiğinde SL yeterince alınan değerin üstüne çıkarılarak iz sürebilir.
-                if history["high_water_mark"] > (entry_price * (1.0 + trail_pct)):
-                    candidate_sl = max(candidate_sl, entry_price * 1.002) # %0.2 komisyon kurtaran Zararsız Nokta (Break-Even) garantisi!
-            else:
-                candidate_sl = current_sl # Kâra geçmediyse Başlangıç SL'ini koru.
-
-            # KULLANICI DİREKTİFİ: TIME-DECAY BOGMA MEKANİZMASI (BUY)
-            if decay_ratio > 0.0:
-                initial_sl_distance = (entry_price * 0.025) if (is_crypto or eff_atr_pct > 2.0) else (entry_price * 0.015)
-                initial_sl = entry_price - initial_sl_distance
-                time_decay_sl = initial_sl + ((entry_price * 1.001 - initial_sl) * decay_ratio)
-                candidate_sl = max(candidate_sl, time_decay_sl)
-
-            # SL'yi asla aşağı indirme; her zaman en yüksek olanı kullan
-            new_sl_rounded = round(max(candidate_sl, current_sl), 4)
-            current_sl_rounded = round(current_sl, 4)
-
-            # Değişim varsa güncelle
-            if new_sl_rounded > current_sl_rounded:
-                profit_pct = ((current_price - entry_price) / entry_price) * 100.0
-                logger.info(
-                    f"[TRAILING SL] {symbol} | Fiyat={current_price:.4f} "
-                    f"| HWM={history['high_water_mark']:.4f} "
-                    f"| SL {current_sl_rounded:.4f} -> {new_sl_rounded:.4f} "
-                    f"| PnL={profit_pct:+.2f}%"
-                )
-                matched_pos.stop_loss_price = new_sl_rounded
-                await self._update_broker_sl(symbol, matched_pos.target_profit_price, matched_pos.stop_loss_price, matched_pos.market)
-                await self._notify_ui(symbol, matched_pos)
-
-        elif matched_pos.side == "SELL":
-            # === Chandelier Exit (ATR bazlı) ===
-            if getattr(matched_pos, "use_chandelier_exit", False) and getattr(matched_pos, "atr_value", 0.0) > 0:
-                try:
-                    from services.engine.risk_engine import RiskEngine
-                    low_mark = history.get("low_water_mark", current_price)
-                    new_sl = RiskEngine.calculate_atr_trailing_stop(
-                        current_price=low_mark,
-                        atr=matched_pos.atr_value,
-                        direction="SHORT",
-                        asset_type="CRYPTO" if matched_pos.market == "CRYPTO" else "STOCK",
-                        ticker=symbol
-                    )
-                except Exception as e:
-                    new_sl = history.get("low_water_mark", current_price) + (matched_pos.atr_value * 3.0)
-
-                if round(new_sl, 4) < round(current_sl, 4):
-                    logger.info(f"[CHANDELIER ML-WICK] {symbol} SELL SL {current_sl:.4f} -> {new_sl:.4f} (Dinamik Zırh)")
-                    matched_pos.stop_loss_price = round(new_sl, 4)
-                    await self._update_broker_sl(symbol, matched_pos.target_profit_price, matched_pos.stop_loss_price, matched_pos.market)
-                    await self._notify_ui(symbol, matched_pos)
-                return
-
-            # === DİNAMİK İZ SÜREN STOP (SELL İÇİN) ===
-            low_water = min(current_price, history.get("low_water_mark", current_price))
-            if current_price < history.get("low_water_mark", current_price):
-                history["low_water_mark"] = current_price
-                
-            # Sadece varlık KÂRA GEÇTİĞİNDE (fiyat girişin altına düştüğünde) izleme başlar.
-            if history.get("low_water_mark", current_price) < entry_price:
-                candidate_sl = history.get("low_water_mark", current_price) * (1.0 + trail_pct)
-                # KULLANICI DİREKTİFİ (SELL): Kâra geçtiğinde SL yeterince alınan değerin altına inerek iz sürebilir.
-                if history.get("low_water_mark", current_price) < (entry_price * (1.0 - trail_pct)):
-                    candidate_sl = min(candidate_sl, entry_price * 0.998) # %0.2 komisyon kurtaran Zararsız Nokta (Break-Even) garantisi
-            else:
-                candidate_sl = current_sl # Kâra geçmediyse Başlangıç SL'ini koru.
-            
-            # KULLANICI DİREKTİFİ: TIME-DECAY BOGMA MEKANİZMASI (SELL)
-            if decay_ratio > 0.0:
-                initial_sl_distance = (entry_price * 0.025) if (is_crypto or eff_atr_pct > 2.0) else (entry_price * 0.015)
-                initial_sl = entry_price + initial_sl_distance
-                time_decay_sl = initial_sl - ((initial_sl - entry_price * 0.999) * decay_ratio)
-                candidate_sl = min(candidate_sl, time_decay_sl)
-
-            new_sl_rounded = round(min(candidate_sl, current_sl), 4)
-            current_sl_rounded = round(current_sl, 4)
-            
-            if new_sl_rounded < current_sl_rounded:
-                logger.info(f"[TRAILING SL] {symbol} SELL SL {current_sl_rounded:.4f} -> {new_sl_rounded:.4f}")
-                matched_pos.stop_loss_price = new_sl_rounded
-                await self._update_broker_sl(symbol, matched_pos.target_profit_price, matched_pos.stop_loss_price, matched_pos.market)
-                await self._notify_ui(symbol, matched_pos)
-
-    async def _update_broker_sl(self, symbol: str, tp_price: float, sl_price: float, market: str):
-        if settings.trading_mode in ["LIVE", "PAPER"]:
-            from services.broker.factory import get_broker
-            target_broker_name = "BINANCE" if market == "CRYPTO" else "ALPACA"
-            broker = get_broker(target_broker_name)
-            if broker and hasattr(broker, 'update_bracket_orders'):
-                res = broker.update_bracket_orders(symbol, take_profit_price=tp_price, stop_loss_price=sl_price)
-                if res.get("status") == "success":
-                    logger.info(f"✅ [BROKER SYNC] {symbol} yeni makas (TP/SL) borsaya ({market}) islendi.")
-                else:
-                    logger.warning(f"⚠️ [BROKER SYNC ERROR] {symbol} borsaya islenemedi: {res}")
+            live_trade_manager._dynamic_exit_step(pos, float(current_price), symbol)
+        except Exception as e:
+            logger.debug(f"[DİNAMİK ÇIKIŞ/TICK] {symbol}: {e}")
+            return
+        if pos.stop_loss_price != old_sl or pos.target_profit_price != old_tp:
+            await self._notify_ui(symbol, pos)
 
     async def _notify_ui(self, symbol: str, position):
-        from routers.websocket_router import manager
-        await manager.broadcast({
-            "type": "DYNAMIC_SPREAD_UPDATE",
-            "symbol": symbol,
-            "new_sl": position.stop_loss_price,
-            "new_tp": position.target_profit_price,
-            "message": f"🤖 YZ Makas Guncellemesi: {symbol} yeni Stop-Loss: ${position.stop_loss_price:.4f}"
-        })
+        try:
+            from routers.websocket_router import manager
+            await manager.broadcast({
+                "type": "DYNAMIC_SPREAD_UPDATE",
+                "symbol": symbol,
+                "new_sl": position.stop_loss_price,
+                "new_tp": position.target_profit_price,
+                "message": f"🤖 Dinamik çıkış: {symbol} SL ${position.stop_loss_price:.4f} / TP ${position.target_profit_price:.4f}"
+            })
+        except Exception:
+            pass
 
 dynamic_risk_manager = DynamicRiskManager()

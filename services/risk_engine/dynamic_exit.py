@@ -24,6 +24,8 @@ KURALLAR (eşikler TAHMİNDİR; arena `dx_rules` karnesiyle ayarlanmalı)
   R6 BAŞARISIZ KIRILIM SİGORTASI : giriş rütbesi >= 3 (hızlı hareket beklenen) ve süre >= %25 iken ilerleme < 0.15 -> SL >= giriş - 0.5*risk
   R7 MAKRO KİLİT    : makro radar seviyesi >= 2 ve pozisyon maliyet üstü kârdaysa SL >= max(başa-baş+, fiyat - 1 ATR)
   KADEME            : +1R'de pozisyonun 1/3'ü satılır (ladder_due); kalan TP'de moonbag + iz sürücüyle koşar
+  BAŞA-BAŞ TABANI   : zirve kâr be_min_pct'in (varlık profili; kripto >= %2) altındayken HİÇBİR kural SL'yi girişe/üstüne taşıyamaz
+                      (kullanıcı kuralı: "+%2 kâr görmeden başa-baş alınmaz"). Girişin ALTINDAKİ zarar azaltıcı sıkılaştırmalar serbesttir.
 POLİTİKALAR: FIXED (yalnız ilk TP/SL), TRAIL (eski iz sürücü), DYN (R1-R4, T1-T3), DYN_PLUS (DYN + R5-R7 + kademe). Hangisinin canlıda
 kullanılacağını öğrenme yöneticisi (learning_governor) arena politika turnuvasının eşleşmiş farklarıyla OTOMATİK seçer.
 """
@@ -70,7 +72,7 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
            elapsed_min: float, max_hold_min: float, atr_pct_now: Optional[float] = None, atr_pct_entry: Optional[float] = None,
            tape_now: Optional[str] = None, tape_entry: Optional[str] = None, cost_pct: float = 0.4,
            partial_taken: bool = False, giveback: Optional[float] = None, fuse: bool = False,
-           macro_level: int = 0) -> Dict[str, Any]:
+           macro_level: int = 0, be_min_pct: float = 0.0) -> Dict[str, Any]:
     """LONG pozisyon için yeni (sl, tp). Dönen: {sl, tp, sl_changed, tp_changed, rules, progress, time_frac}."""
     out = {"sl": sl, "tp": tp, "sl_changed": False, "tp_changed": False, "rules": [], "progress": None, "time_frac": None}
     if not (entry > 0 and price > 0 and init_tp > entry > init_sl > 0 and max_hold_min > 0):
@@ -110,6 +112,9 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
         lock = price - (atr_abs if atr_abs else price * 0.01)
         cands.append(("R7_MACRO_LOCK", max(entry * (1.0 + (cost_pct + 0.1) / 100.0), lock)))
 
+    if be_min_pct and (peak / entry - 1.0) * 100.0 < be_min_pct:
+        cands = [(nm, v) for nm, v in cands if v < entry]          # taban aşılmadan SL giriş seviyesine/üstüne çıkmaz
+
     new_sl, fired = sl, []
     for name, v in cands:
         v = min(v, price * (1.0 - MIN_GAP))                      # fiyata yapışık stop yok
@@ -145,6 +150,17 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
         if abs(new_tp - tp) > tp * CHANGE_EPS:
             out["tp"], out["tp_changed"] = new_tp, True
     return out
+
+
+def be_floor(symbol: str, market: str, entry: float, atr_value: float = 0.0) -> float:
+    """Varlığın başa-baş tabanı (%): asset_intelligence profili (kripto >= %2, yüksek betada daha fazla, oynaklıkla artar).
+    Profil alınamazsa kripto %2, hisse 0 (kural yalnız kripto için kesin)."""
+    try:
+        from services.risk_engine.asset_intelligence import asset_intelligence_engine
+        return float(asset_intelligence_engine.get_asset_profile(symbol=symbol, market=market, entry_price=entry,
+                                                                 atr_value=atr_value or 0.0).min_be_profit_pct)
+    except Exception:
+        return 2.0 if str(market).upper() == "CRYPTO" else 0.0
 
 
 def ladder_due(entry: float, init_sl: float, price: float, rung_done: bool, frac: float = LADDER_FRAC) -> float:
