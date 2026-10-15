@@ -288,6 +288,40 @@ def test_tournament_engine_quota_and_no_double_evolution():
         os.chdir(cwd)
 
 
+def test_fallback_path_skips_risen_and_tokenized_stocks():
+    """Köprü bayat/yok iken (otonom motor çalışmayınca gece böyleydi) eski momentum-ödüllü yol YÜKSELMİŞ varlık seçmesin;
+    hisse/ETF kripto tokenı (GOOGLBUSDT, QQQBUSDT) kripto adayı değildir."""
+    a, _ = fresh()
+    u = universe()
+    u["RISENUSDT"] = mk("RISENUSDT", "CRYPTO", 10, change_pct=12.0, confidence=99)
+    u["HOTRSIUSDT"] = mk("HOTRSIUSDT", "CRYPTO", 10, change_pct=0.5, rsi_mtf=78.0, confidence=99)
+    u["FLATUSDT"] = mk("FLATUSDT", "CRYPTO", 10, change_pct=0.4, rsi_mtf=50.0, confidence=70)
+    u["N0B_TOKEN"] = u.pop("N0")                                   # NASDAQ sembolünü yeniden adlandırma testi için yer tutucu
+    u["N0"] = mk("N0", "NASDAQ", 50)
+    u["N0BUSDT"] = mk("N0BUSDT", "CRYPTO", 10, confidence=99)      # N0 hissesinin 'B' tokenı
+    ranked = a.rank_assets(u)
+    syms = [r["symbol"] for r in ranked["CRYPTO"]]
+    assert "RISENUSDT" not in syms and "HOTRSIUSDT" not in syms, syms
+    assert "FLATUSDT" in syms
+    assert "N0BUSDT" not in syms, "hisse tokenı kripto adayı olmamalı"
+    assert all(r["source"] == "ARENA" for r in ranked["CRYPTO"])
+
+
+def test_bridge_path_unchanged_and_source_recorded():
+    from services.engine import rank_bridge as RB
+    a, _ = fresh()
+    u = universe()
+    RB.clear()
+    RB.publish([{"symbol": "C3USDT", "market": "CRYPTO", "tier": 3, "podium_eligible": True, "rank_key": 70, "confidence_score": 70, "runway_pct": 5.0,
+                 "decision_gate": "ALLOW_ENTRY", "rank_index": 1}], now=time.time())
+    ranked = a.rank_assets(u)
+    c3 = [r for r in ranked["CRYPTO"] if r["symbol"] == "C3USDT"][0]
+    assert c3["source"] == "ROUTER" and c3["tier"] == 3
+    res = a.run_cycle(u, "ROTATION", now=NOW)
+    assert res["picks"] and all("source" in p for p in res["picks"])
+    RB.clear()
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns:

@@ -411,6 +411,24 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- CANLI MATRİS YENİLEYİCİ: otonom motor (ccxt yok) başlamadığı için matris yalnız tarayıcı açıkken hesaplanıyordu; gece rank_bridge
+    #     bayatlayıp Darwin arena eski (momentum ödüllü) skora düşüyor, gölge giriş/haber/özellik laboratuvarı duruyordu. 40 sn'de bir hesaplanır
+    #     (6 sn önbellekli; tarayıcı da açıksa ek maliyet yok).
+    try:
+        async def _matrix_refresher():
+            await asyncio.sleep(40)
+            while True:
+                try:
+                    from routers.market_router import get_live_buy_sell_wait_matrix
+                    await get_live_buy_sell_wait_matrix()
+                except Exception as _e:
+                    logger.warning(f"[MATRİS YENİLEYİCİ] {_e}")
+                await asyncio.sleep(40)
+        asyncio.create_task(_matrix_refresher())
+        logger.info("🔄 [STARTUP] Canlı matris yenileyici başlatıldı (40 sn).")
+    except Exception as e:
+        logger.error(f"[STARTUP] Matris yenileyici başlatılamadı: {e}")
+
     # --- HAFTALIK MTF DOĞRULAMA (her Salı 13:30 TSİ; ayrı süreç, düşük öncelik) ---
     try:
         from services.engine.weekly_research import weekly_research

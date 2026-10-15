@@ -290,6 +290,10 @@ async def get_live_buy_sell_wait_matrix():
                 elif is_tp:
                     exit_reason = "Otonom TP (Kâr Alındı)"
                     lesson = f"Gölge Arena: Hedef kâr seviyesine ulaşıldı (+%{shadow_p.unrealized_pnl_pct:.2f})."
+                elif shadow_p.stop_loss_price >= shadow_p.entry_price:
+                    # Stop girişin ÜSTÜNDE (kâr kilidi: başa-baş+maliyet): bu bir 'zarar kes' değil, kâr korumasıdır
+                    exit_reason = "Kâr Kilidi (başa-baş+maliyet stop)"
+                    lesson = f"Gölge Arena: kâr kilidi stopu tetiklendi (%{shadow_p.unrealized_pnl_pct:.2f})."
                 else:
                     exit_reason = "Zarar Kes (Stop Loss)"
                     lesson = f"Gölge Arena: Stop seviyesi tetiklendi (%{shadow_p.unrealized_pnl_pct:.2f})."

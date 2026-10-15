@@ -301,6 +301,8 @@ class DarwinArenaRotation:
         exclude = exclude or set()
         now = time.time()
         out: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+        # Hisse/ETF'in kripto "tokenı" (GOOGLBUSDT, QQQBUSDT...) kripto adayı DEĞİLDİR: gerçek hissenin sembolüyle eşleşen 'B' sonekli taban elenir
+        stock_syms = {str(v.get("symbol") or k).upper() for k, v in ticks.items() if isinstance(v, dict) and group_of(v) == "NASDAQ"}
         for key, t in ticks.items():
             if not isinstance(t, dict):
                 continue
@@ -320,6 +322,10 @@ class DarwinArenaRotation:
                 pass
             if sym.endswith("_TRY") or (g == "CRYPTO" and sym.endswith("TRY")):
                 continue
+            if g == "CRYPTO" and sym.endswith("USDT"):
+                _base = sym[:-4]
+                if len(_base) > 2 and _base.endswith("B") and _base[:-1] in stock_syms:
+                    continue
             ts = t.get("last_updated_ts")
             if ts and now - _f(ts) > STALE_TICK_S:
                 continue                      # bayat veri ile seçim yapma
@@ -339,6 +345,10 @@ class DarwinArenaRotation:
                 sc["tier"] = int(brow.get("tier") or 0)
                 sc["source"] = "ROUTER"
             else:
+                # Köprü bayat/yok (canlı matris hesaplanmıyor): eski skor YÜKSELMİŞ varlığı ödüllendirir (momentum). Gece yarısı bu yolla
+                # ZK(+%15), DUSK, PYTH gibi zaten yükselmiş coinler seçildi. İvmelenmiş/aşırı alımlı varlık seçilmez (yalnız yedek yol).
+                if _f(t.get("change_pct")) >= 3.0 or _f(t.get("rsi_mtf", t.get("rsi")), 50.0) >= 65.0:
+                    continue
                 sc = self.score_asset(t, genes, regime)
                 sc["tier"] = 2
                 sc["source"] = "ARENA"
@@ -449,7 +459,7 @@ class DarwinArenaRotation:
                     "id": f"{cycle_id}:{r['symbol']}", "cycle_id": cycle_id, "kind": kind,
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
-                    "muazzam": muazzam, "entry": price, "peak": price, "trough": price,
+                    "muazzam": muazzam, "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
                     "tp_pct": lv["tp_pct"], "sl_pct": lv["sl_pct"], "trail_pct": lv["trail_pct"],
                     "trail_arm_pct": lv["trail_arm_pct"], "stop_pct": -lv["sl_pct"],
                     "opened_ts": now, "shadow_opened": bool(shadow_ok), "council": self._regime(),

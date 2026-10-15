@@ -100,8 +100,10 @@ for t in t2.values(): t["last_updated_ts"] = now
 r2 = {r["symbol"]: r["score"] for r in a.rank_assets(t2)["CRYPTO"]}
 ok("aynı router skoru -> aynı arena skoru", abs(r2["S1"] - r2["S2"]) < 1e-9, str(r2))
 RB.clear()
-r3 = a.rank_assets({"RISEN": ticks["RISEN"]})["CRYPTO"]
-ok("köprü bayatken eski davranış korunur", len(r3) == 1 and r3[0]["source"] == "ARENA")
+r3 = a.rank_assets({"SPRING": ticks["SPRING"]})["CRYPTO"]
+ok("köprü bayatken yedek yol çalışır (yükselmemiş aday, kaynak ARENA)", len(r3) == 1 and r3[0]["source"] == "ARENA")
+r3b = a.rank_assets({"RISEN": ticks["RISEN"]})["CRYPTO"]
+ok("köprü bayatken YÜKSELMİŞ (%7) varlık yedek yolda da seçilmez (gece ZK/DUSK/PYTH hatası)", r3b == [])
 
 print(f"\nTAMAM: {PASS} kontrol geçti")
 
