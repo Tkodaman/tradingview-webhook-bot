@@ -459,7 +459,15 @@ def test_fill_tops_up_shadow_quota_without_polluting_elite():
     assert len(fill) == min(9 - 4, R.FILL_PER_WAVE["CRYPTO"]) == 5, len(fill)
     assert [p["symbol"] for p in fill][:3] == ["F0USDT", "F1USDT", "F2USDT"], "önce yüksek tier/skor"
     assert all(p["explore"] and p["source"] == "ROUTER_FILL" for p in fill)
-    assert not any(p["symbol"] == "LATEUSDT" for p in res["picks"]), "geç kalınmış aday doldurmaya giremez"
+    assert not any(p["symbol"] == "LATEUSDT" for p in res["picks"]), "geç kalınmış aday, geç kalınmamışlar varken alınmaz"
+    # geç kalınmamış aday kalmayınca geç kalınmış (late=True, _LATE) EN SONA alınır: 'yüksekten alınmaz' kuralı ölçülebilir olsun
+    a3, _ = fresh()
+    a3.shadow_room_fn = lambda: {"CRYPTO": 24, "NASDAQ": 0, "BIST": 0}
+    a3.run_cycle(u, "ROTATION", NOW)
+    res3 = a3.run_cycle(u, "EXTRA", NOW + 1800)
+    lates = [p for p in res3["picks"] if p.get("late")]
+    assert [p["symbol"] for p in lates] == ["LATEUSDT"] and lates[0]["fill"], [(p["symbol"], p.get("late")) for p in res3["picks"]]
+    assert any("_LATE" in kw["reason"] for s_, kw in a3.calls if s_ == "LATEUSDT")
     assert all("_FILL" in kw["reason"] for s_, kw in a.calls if s_.startswith("F"))
     # oda yoksa doldurma yok
     a2, _ = fresh()

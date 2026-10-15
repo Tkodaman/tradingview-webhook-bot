@@ -418,6 +418,18 @@ class DarwinArenaRotation:
         now = time.time()
         out: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
         fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+
+        def _to_fill(g_, sym_, t_, ctx_, brow_, late_):
+            # Gölge arena TEST alanı: router'da podyum-dışı tier>=1 aday (geç kalınmış dahil, late=True ile EN SONA) doldurmaya girer.
+            # Geç kalınmış adayların ölçülmesi 'yüksekten alınmaz' kuralının kendisini sınar (elit karnesine katılmaz).
+            if int(brow_.get("tier") or 0) < 1:
+                return
+            tf = dict(t_)
+            tf["confidence"] = min(float(brow_.get("rank_key") or brow_.get("confidence_score") or 50.0), 110.0)
+            self._apply_plan(tf, brow_)
+            scf = self.score_asset(tf, genes, regime, use_momentum=False)
+            scf.update({"tier": int(brow_.get("tier") or 0), "source": "ROUTER_FILL", "late": bool(late_)})
+            fill_pool[g_].append({"symbol": sym_, "group": g_, "tick": tf, "ctx": ctx_, "feat": feat_of(brow_), **scf})
         # Hisse/ETF'in kripto "tokenı" (GOOGLBUSDT, QQQBUSDT...) kripto adayı DEĞİLDİR: gerçek hissenin sembolüyle eşleşen 'B' sonekli taban elenir
         stock_syms = {str(v.get("symbol") or k).upper() for k, v in ticks.items() if isinstance(v, dict) and group_of(v) == "NASDAQ"}
         for key, t in ticks.items():
@@ -463,6 +475,8 @@ class DarwinArenaRotation:
             if flags:
                 ab = self.state.setdefault("accel_blocked", {})
                 ab[g] = int(ab.get(g, 0)) + 1
+                if brow is not None:
+                    _to_fill(g, sym, t, ctx, brow, True)
                 continue                      # zaten ivmelenmiş: "erken tespit" değil, geç kalınmış
             if brow is not None:
                 # Canlı matris (router) bu varlığı değerlendirdi: TEK KAYNAK. Podyum-uygun değilse (tier<2, geç kalınmış,
@@ -471,13 +485,7 @@ class DarwinArenaRotation:
                 if not brow.get("podium_eligible"):
                     pk = self._probe_key(brow, g)
                     if pk is None:
-                        if int(brow.get("tier") or 0) >= 1 and not brow.get("is_late_fomo"):
-                            tf = dict(t)
-                            tf["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
-                            self._apply_plan(tf, brow)
-                            scf = self.score_asset(tf, genes, regime, use_momentum=False)
-                            scf.update({"tier": int(brow.get("tier") or 0), "source": "ROUTER_FILL"})
-                            fill_pool[g].append({"symbol": sym, "group": g, "tick": tf, "ctx": ctx, "feat": feat_of(brow), **scf})
+                        _to_fill(g, sym, t, ctx, brow, bool(brow.get("is_late_fomo")))
                         continue
                     t = dict(t)
                     t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
@@ -505,7 +513,7 @@ class DarwinArenaRotation:
             out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
         for g in out:
             out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
-            fill_pool[g].sort(key=lambda r: (r.get("tier", 1), r["score"]), reverse=True)
+            fill_pool[g].sort(key=lambda r: (not r.get("late"), r.get("tier", 1), r["score"]), reverse=True)   # önce geç kalınmamış
         self.last_fill_pool = fill_pool
         return out
 
@@ -733,12 +741,13 @@ class DarwinArenaRotation:
                 vol_r, xr_r = _f(t.get("volume_ratio"), 1.0), _f(t.get("xray_ratio"), 1.0)
                 muazzam = vol_r >= 2.5 and xr_r >= 1.0
                 probe = bool(r.get("probe"))
-                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam, probe, fill=bool(r.get("fill")))
+                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam, probe, fill=bool(r.get("fill")),
+                                               late=bool(r.get("late")))
                 pick = {
                     "id": f"{cycle_id}:{r['symbol']}", "cycle_id": cycle_id, "kind": kind,
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
-                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")),
+                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")), "late": bool(r.get("late")),
                     "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
                     "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
@@ -831,13 +840,13 @@ class DarwinArenaRotation:
                          _opt((br.get("mtf") or {}).get("composite"))]
         self.cycle_ctx[cycle_id] = {"ts": now, "picked": sorted(picked), "rows": rows}
 
-    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam, probe=False, fill=False) -> bool:
+    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam, probe=False, fill=False, late=False) -> bool:
         try:
             fn = self.open_shadow_fn
             if fn is None:
                 from services.market_feed.live_stream import live_trade_manager
                 fn = live_trade_manager.open_shadow_position
-            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}{'_T1PROBE' if probe else ''}{'_FILL' if fill else ''}"
+            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}{'_T1PROBE' if probe else ''}{'_FILL' if fill else ''}{'_LATE' if late else ''}"
             res = fn(symbol, side="BUY", tp_pct=lv["tp_pct"], sl_pct=lv["sl_pct"],
                      entry_price_override=price, reason=reason, market=group, bypass_quota=True)
             return res is not None
@@ -1329,7 +1338,9 @@ class DarwinArenaRotation:
                 "by_kind": {k: agg([r for r in rows if r["kind"] == k]) for k in ("ROTATION", "EXTRA")},
                 "muazzam_only": agg([r for r in rows if r.get("muazzam")]),
                 "probe_vs_main": {"probe": agg([r for r in rows if r.get("probe")]), "main": agg([r for r in rows if not r.get("probe")])},
-                "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill")]), "elite": agg([r for r in rows if not r.get("fill")])},
+                "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill") and not r.get("late")]),
+                                  "fill_late": agg([r for r in rows if r.get("fill") and r.get("late")]),
+                                  "elite": agg([r for r in rows if not r.get("fill")])},
                 "by_entry_chg_4h": {lab: agg([r for r in rows if self._bucket4h(r) == lab]) for lab in ("<0", "0-1", "1-3", ">3", "?")},
                 "accel_blocked": self.state.get("accel_blocked", {}),
                 "early_detection": self.early_detection_report(),
