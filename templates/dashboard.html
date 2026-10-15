@@ -6749,7 +6749,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 const pnlColor = isWin ? 'var(--up-color)' : 'var(--down-color)';
                 const pnlSign = isWin ? '+' : '';
                 
-                // Calculate duration & 6-Hour Time Stop Limit
+                // Süre & 24 saatlik azami ömür (kullanıcı kararı)
                 const openDate = new Date(t.opened_at);
                 const now = new Date();
                 const diffMs = Math.max(0, now - openDate);
@@ -6757,7 +6757,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 const hours = Math.floor(diffMins / 60);
                 const mins = diffMins % 60;
                 const durationStr = hours > 0 ? `${hours} sa ${mins} dk` : `${mins} dk`;
-                const isNearTimeout = hours >= 5;
+                const isNearTimeout = hours >= 22;
 
                 const sideColor = t.side === 'BUY' ? 'var(--up-color)' : 'var(--down-color)';
 
@@ -6802,7 +6802,7 @@ document.addEventListener("DOMContentLoaded", function() {
                     </td>
                     <td style="padding: 14px 12px; text-align:center; color:${isNearTimeout ? '#f59e0b' : '#cbd5e1'}; font-size:11px; font-weight:bold;">
                         <i class="fas fa-hourglass-half" style="color:${isNearTimeout ? '#f59e0b' : '#a78bfa'}; margin-right:4px;"></i>${durationStr}
-                        <span style="font-size:9px; color:#64748b; display:block; margin-top:2px;">(Max 6 sa)</span>
+                        <span style="font-size:9px; color:#64748b; display:block; margin-top:2px;">(Max 24 sa)</span>
                     </td>
                     <td style="padding: 14px 12px; text-align:right; color:#94a3b8; font-size:11px; border-radius: 0 8px 8px 0;">
                         ${t.opened_at.split(' ')[0]}<br>

@@ -83,7 +83,14 @@ class TradingViewAutoStrategyRunner:
             raw = {str(k).upper(): v for k, v in (regime_engine.current_regimes or {}).items()}
             try:
                 from services.engine import regime_consensus as _rc
-                stances = {mk: (d or {}).get("stance") for mk, d in (_rc.current().get("by_market") or {}).items()}
+                stances = {}
+                for mk, d in (_rc.current().get("by_market") or {}).items():
+                    d = d or {}
+                    if d.get("darwin_stale") and "darwin" in (d.get("sources") or {}):
+                        # 3 saatten eski Darwin kararı 'çelişkide bekle' kuralını sonsuza dek tetiklemesin (donukluk): onsuz yeniden karar
+                        src = {k: v for k, v in (d.get("sources") or {}).items() if k != "darwin"}
+                        d = _rc.decide(src)
+                    stances[mk] = d.get("stance")
             except Exception:
                 stances = {}
             for ch in scenario_playbook.update(raw, stances):
@@ -1529,8 +1536,20 @@ class TradingViewAutoStrategyRunner:
             # O2 DÜZELTİLDİ: Piyasa başı açık pozisyon limiti kontrolü (Agresif Limit Aşımı)
             open_pos_in_market = sum(
                 1 for p in live_trade_manager.positions.values()
-                if p.status == "OPEN" and p.market == _mtype_local
+                if p.status == "OPEN" and p.market == _mtype_local and settings.in_ledger(p)
             )
+            # 🇹🇷 TR GERÇEK ADAYI: kâğıt defterin kotası/bütçesi/senaryo payı dolu olsa da TR'nin AYRI kotası (tr_live_max_positions) ve
+            # bütçesi var. Böyle bir aday kâğıt limitlerinde elenmez; yalnız 'kâğıt dolu' işaretlenir ve TR kapısı reddederse gölgeye yazılır.
+            _tr_candidate, _paper_full = False, ""
+            if _paper_lane and settings.tr_live_entries:
+                try:
+                    from services.engine import tr_live_gate as _trg0
+                    from services.engine.scenario_playbook import scenario_playbook as _spb0
+                    _tr_candidate = (_spb0.tr_mode("CRYPTO")[0] != "KAPALI"
+                                     and len(_trg0.live_positions(live_trade_manager.positions.values())) < int(settings.tr_live_max_positions)
+                                     and _trg0.is_listed_on_tr(sym))
+                except Exception:
+                    _tr_candidate = False
             # Piyasa bazında maksimum pozisyon limiti: Kripto için 4 (Konsey kararı: Az ama öz), NASDAQ için 12
             # Kota TEK kaynaktan: settings.max_positions_for (order_router aynı değeri uygular; farklı sabitler
             # burada 'geçen' sinyalin router'da reddedilmesine yol açıyordu).
@@ -1558,7 +1577,9 @@ class TradingViewAutoStrategyRunner:
                             # Pozisyon kendi TP ve Trailing Stop planına göre yaşar; kota dolduysa yeni aday gölgede izlenir.
                             pass
 
-                if not slot_cleared:
+                if not slot_cleared and _tr_candidate:
+                    _paper_full = f"kâğıt kota {open_pos_in_market}/{max_pos_for_market}"
+                elif not slot_cleared:
                     msg = f"[MARKET LIMIT BLOCK] {sym} reddedildi. {_mtype_local} için maksimum ({open_pos_in_market}/{max_pos_for_market}) açık pozisyon limitine ulaşıldı."
                     logger.info(msg)
                     bot_thought_stream.add_throttled(
@@ -1585,7 +1606,9 @@ class TradingViewAutoStrategyRunner:
 
             total_open_pos = market_open_pos  # Loglarda pazar bazlı göster
 
-            if market_open_pos >= current_max:
+            if market_open_pos >= current_max and _tr_candidate:
+                _paper_full = _paper_full or f"kâğıt kota {market_open_pos}/{current_max}"
+            elif market_open_pos >= current_max:
                 msg = f"[GLOBAL LIMIT BLOCK] {sym} reddedildi. {_mtype_local} için maksimum ({market_open_pos}/{current_max}) açık pozisyon limitine ulaşıldı."
                 logger.info(msg)
                 bot_thought_stream.add_throttled(
@@ -1625,6 +1648,8 @@ class TradingViewAutoStrategyRunner:
                         "SUCCESS", cooldown_sec=300
                     )
                     vol_penalty *= 0.3
+                elif _tr_candidate:
+                    _paper_full = _paper_full or f"kâğıt bütçe {total_invested:.0f}/{active_budget_limit:.0f}$"
                 else:
                     msg = f"[BUDGET LIMIT BLOCK] {sym} reddedildi. {active_budget_limit}$ bütçe limitine ulaşıldı."
                     logger.info(msg)
@@ -1665,7 +1690,9 @@ class TradingViewAutoStrategyRunner:
                                              score=float(score), required_score=float(required_score))
             except Exception as _pb_err:
                 _pb, _pb_ok, _pb_why = {"scenario": "?", "tr_live": "ACIK", "tr_quality_bonus": 0.0}, True, f"HATA:{_pb_err}"
-            if not _pb_ok:
+            if not _pb_ok and _tr_candidate:
+                _paper_full = _paper_full or _pb_why        # senaryo kâğıt payını kısıtlıyor; TR'nin kendi senaryo modu (ELİT/AÇIK) ayrıca uygulanır
+            elif not _pb_ok:
                 msg = f"🎭 [SENARYO KAPISI] {sym} reddedildi: {_pb_why}"
                 logger.info(msg)
                 bot_thought_stream.add_throttled("🎭 Senaryo: Nakit Korunuyor", sym, f"Admin, {sym} fırsatını gördüm ama oyun planı izin vermiyor — {_pb_why}.", "INFO", cooldown_sec=300)
@@ -1957,6 +1984,11 @@ class TradingViewAutoStrategyRunner:
                                            f"net hedef %{float(dyn_tp_pct) - float(settings.crypto_round_trip_cost_pct):.2f}, ayrılacak ~{_caps['alloc_try']:.0f} TL, "
                                            f"kalan bütçe {_caps['remaining_try']:.0f} TL). Router'a gönderiliyor.")
                             res = await asyncio.to_thread(process_order, signal)
+                        elif _paper_lane and _paper_full:
+                            # TR adayıydı ama gerçek kapı reddetti ve kâğıt defter dolu: kâğıt pozisyon AÇILMAZ, öğrenme için gölgeye yazılır.
+                            logger.info(f"[KÂĞIT ŞERİT] {sym}: TR kapısı kapalı ({_tr_why}) ve {_paper_full} -> gölge deftere yazılıyor.")
+                            _sh = await asyncio.to_thread(live_trade_manager.open_shadow_position, sym, "BUY", dyn_tp_pct, dyn_sl_pct, price, "PAPER_FULL_TR_REJECTED", "CRYPTO")
+                            res = {"status": "shadow_success", "reason": "PAPER_FULL_TR_REJECTED"} if _sh else {"status": "rejected", "reason": f"PAPER_FULL:{_paper_full}"}
                         elif _paper_lane:
                             # Kâğıt şeridi (kullanıcı kararı: kâğıt modda TAM OTONOM al-sat): Binance TR'de gerçek girişe uymayan muazzam fırsat
                             # (TR'de listeli değil / kapı kapalı / bütçe yok) KÂĞIT pozisyon olarak alınır ve dinamik çıkışla yönetilir.

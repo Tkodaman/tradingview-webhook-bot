@@ -38,6 +38,26 @@ def _base_of(symbol: str) -> str:
 # Pozisyon başına `tp1_frac` ile değiştirilebilir. 0 / None yapılırsa eski davranış (TP'de %50 moonbag + +1R kademesi) döner.
 TP1_FRAC = 0.55
 
+SHADOW_MAX_HOLD_MIN = 24 * 60          # gölge arena pozisyonu en fazla 24 saat açık kalır
+
+
+def _shadow_age_min(pos) -> int:
+    """Gölge pozisyonun yaşı (dk). opened_at 'YYYY-MM-DD HH:MM UTC' veya ISO; okunamazsa 0."""
+    try:
+        oa = getattr(pos, "opened_at", None)
+        if not oa:
+            return 0
+        if "UTC" in oa:
+            dt = datetime.strptime(oa.replace(" UTC", ""), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        else:
+            dt = datetime.fromisoformat(oa)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        return int((datetime.now(timezone.utc) - dt).total_seconds() / 60)
+    except Exception:
+        return 0
+
+
 def _sim_crypto(pos) -> bool:
     """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde
     gerçek bir Binance bakiyesi varsa onu satmak/güncellemek olur."""
@@ -812,29 +832,20 @@ class LiveTradeManager:
             for pid, pos in list(self.shadow_positions.items()):
                 if "CLOSED" in pos.status:
                     continue
+                duration = _shadow_age_min(pos)
                 m_data = self.market_prices.get(pos.symbol)
-                if not m_data:
-                    continue
-                curr = float(m_data.get("price", pos.current_price) or pos.current_price)
+                curr = float(m_data.get("price", pos.current_price) or pos.current_price) if m_data else 0.0
                 if curr <= 0:
-                    continue
+                    # Fiyatı gelmeyen (kapalı seans / akıştan düşmüş) gölge pozisyon sonsuza dek açık kalmasın (zombi):
+                    # 24 saat dolunca son bilinen fiyattan arşive alınır.
+                    if duration < SHADOW_MAX_HOLD_MIN or float(pos.current_price or 0.0) <= 0:
+                        continue
+                    curr, m_data = float(pos.current_price), {}
                 pos.current_price = curr
                 pnl_pct = round(((curr - pos.entry_price) / pos.entry_price) * 100.0, 2)
                 pos.unrealized_pnl = round((curr - pos.entry_price) * pos.quantity, 2)
                 pos.unrealized_pnl_pct = pnl_pct
                 
-                # Süre Hesaplama (Zaman Stopu Denetimi)
-                try:
-                    if getattr(pos, 'opened_at', None):
-                        if 'UTC' in pos.opened_at:
-                            opened_dt = datetime.strptime(pos.opened_at.replace(' UTC', ''), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-                        else:
-                            opened_dt = datetime.fromisoformat(pos.opened_at)
-                        duration = int((datetime.now(timezone.utc) - opened_dt).total_seconds() / 60)
-                    else:
-                        duration = 0
-                except Exception:
-                    duration = 0
 
                 is_closed = False
                 is_success = False
@@ -951,11 +962,13 @@ class LiveTradeManager:
                     is_success = False
                     exit_reason = "CLOSED_FLASH_CRASH"
 
-                # ⏳ 2 SAATLİK (120 DAKİKA) DİNAMİK YARIŞ ROTASYONU (Kullanıcı Doktrini: 2 Saat Dolunca Rotasyon Tamamlanır)
-                if not is_closed and duration >= 120:
+                # ⏳ EN FAZLA 24 SAAT (kullanıcı kararı 2026-10-16): gölge arena test alanıdır; varlık kendi TP/SL/iz sürücüsüyle
+                # 24 saate kadar yaşar, sonra kapatılıp geçmişe alınır (eski 2 saatlik zorunlu rotasyon kısa vadeli veriyle sınırlıyordu).
+                # Arena karnesi (darwin_arena_rotation) kendi 2 sa ölçüm penceresini ayrıca tutar; bu yalnız gölge pozisyonun ömrüdür.
+                if not is_closed and duration >= SHADOW_MAX_HOLD_MIN:
                     is_closed = True
                     is_success = (pnl_pct > 0)
-                    exit_reason = "CLOSED_2H_ROTATION"
+                    exit_reason = "CLOSED_24H_MAX"
                     # Kapanan sembol 40 dakika dinlenme karantinasına alınır (yeni ilk 4 elit adaya yer açılır)
                     if not hasattr(self, "shadow_cooldown"):
                         self.shadow_cooldown = {}

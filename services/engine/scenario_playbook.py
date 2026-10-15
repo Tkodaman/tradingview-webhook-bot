@@ -42,15 +42,15 @@ PROTECT_BUFFER_PCT = 0.3       # kâr kilidi: stop = giriş x (1 + gidiş-dönü
 
 # rank: 0 en temkinli … 5 en saldırgan
 SCENARIOS: Dict[str, Dict[str, Any]] = {
-    "COKUS_PANIK":   dict(rank=0, posture="DEFANS", slot_frac=0.25, cash_floor=0.85, elite_delta=1.5, tr_live="KAPALI", tr_quality_bonus=0.0,
+    "COKUS_PANIK":   dict(rank=0, posture="DEFANS", slot_frac=0.25, cash_floor=0.85, elite_delta=1.0, tr_live="KAPALI", tr_quality_bonus=0.0,
                           protect_profits=True,
                           doctrine="Nakit kraldır. Yeni giriş neredeyse yok (yalnız elit, kotanın 1/4'ü), gerçek para kapalı, kârdaki pozisyonların stop'u kâra taşınır."),
     "AYI":           dict(rank=1, posture="DEFANS", slot_frac=0.375, cash_floor=0.70, elite_delta=0.5, tr_live="KAPALI", tr_quality_bonus=0.0,
                           protect_profits=True,
                           doctrine="Savunma. Kotanın en fazla ~%40'ı, sermayenin %70'i nakitte; gerçek para kapalı; kâr kilitlenir."),
-    "YATAY_TESTERE": dict(rank=2, posture="BEKLE", slot_frac=0.5, cash_floor=0.50, elite_delta=0.5, tr_live="ELIT", tr_quality_bonus=0.0,
+    "YATAY_TESTERE": dict(rank=2, posture="BEKLE", slot_frac=0.5, cash_floor=0.50, elite_delta=0.0, tr_live="ELIT", tr_quality_bonus=0.0,
                           protect_profits=False,
-                          doctrine="Bekle ve seç. Testere iki yönü de keser: kotanın yarısı, yarı nakit; gerçek para yalnız elit fırsata."),
+                          doctrine="Bekle ve seç. Testere iki yönü de keser: kotanın yarısı, yarı nakit (skor barajını rejim matrisi zaten yükseltir); gerçek para yalnız elit fırsata."),
     "TOPARLANMA":    dict(rank=3, posture="KADEMELI_ATAK", slot_frac=0.5, cash_floor=0.45, elite_delta=0.0, tr_live="ELIT", tr_quality_bonus=0.0,
                           protect_profits=False,
                           doctrine="Kademeli atak. Dipten dönüş teyitsiz: küçük ilk lokmalar (rejim matrisi x0.7), kotanın yarısı; gerçek para yalnız elit."),

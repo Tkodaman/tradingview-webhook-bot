@@ -78,7 +78,9 @@ ok("nakit tabanı rütbeyle azalır", [P.params(s)["cash_floor"] for s in ("COKU
 E = dict(open_count=1, quota=8, invested=300.0, budget=2000.0, score=7.0, required_score=6.0)
 ok("boğada normal giriş serbest", P.entry_check("BOGA", **E)[0])
 ok("yatayda kota yarıya iner: 4 açıkken giriş yok", not P.entry_check("YATAY_TESTERE", **{**E, "open_count": 4})[0])
-ok("yatayda elit skor: baraj+0.5 altı reddedilir", not P.entry_check("YATAY_TESTERE", **{**E, "score": 6.3})[0])
+ok("yatayda ek skor cezası yok (matris + REGIME GUARD zaten yükseltir; üst üste binmez)", P.entry_check("YATAY_TESTERE", **{**E, "score": 6.0})[0])
+ok("çöküşte yalnız elit: baraj+1 altı reddedilir", not P.entry_check("COKUS_PANIK", **{**E, "score": 6.9, "invested": 0.0})[0]
+   and P.entry_check("COKUS_PANIK", **{**E, "score": 7.0, "invested": 0.0})[0])
 ok("ayıda nakit tabanı %70: %35 kullanımda giriş yok", not P.entry_check("AYI", **{**E, "invested": 700.0})[0])
 r = P.entry_check("YATAY_TESTERE", **{**E, "invested": 1100.0, "score": 9.5})
 ok("BEKLE'de efsane fırsat (baraj+3) nakit tabanını delebilir", r[0], r)

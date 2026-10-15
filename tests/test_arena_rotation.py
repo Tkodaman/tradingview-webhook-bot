@@ -438,6 +438,45 @@ def test_tier1_probe_slot_keeps_quota_and_is_flagged():
     RB.clear()
 
 
+def test_fill_tops_up_shadow_quota_without_polluting_elite():
+    """Gölge kotasında boş yer varsa podyum-dışı (geç kalınmamış tier>=1) en iyi adaylar doldurulur; fill=True, evrim/isabet dışı."""
+    from services.engine import rank_bridge as RB
+    a, _ = fresh()
+    a.shadow_room_fn = lambda: {"CRYPTO": 9, "NASDAQ": 0, "BIST": 0}
+    u = universe(n_c=4)
+    rows = [_bridge_row(f"C{i}USDT", 3, "EARLY_EXPLOSION", True) for i in range(4)]
+    for i in range(10):
+        u[f"F{i}USDT"] = mk(f"F{i}USDT", "CRYPTO", 10, change_pct=0.3, mtf={"chg_1h": 0.1, "chg_4h": 0.5})
+        rows.append(_bridge_row(f"F{i}USDT", 2 if i < 3 else 1, "NEUTRAL", False, micro=0.0, rank_key=80 - i))
+    u["LATEUSDT"] = mk("LATEUSDT", "CRYPTO", 10, change_pct=0.3, mtf={"chg_1h": 0.1, "chg_4h": 0.5})
+    rows.append(_bridge_row("LATEUSDT", 2, "LATE_MOMENTUM", False, micro=0.0, is_late_fomo=True, rank_key=99))
+    RB.clear(); RB.publish(rows, now=time.time())
+    res = a.run_cycle(u, "ROTATION", NOW)
+    crypto = [p for p in res["picks"] if p["group"] == "CRYPTO"]
+    elite = [p for p in crypto if not p["fill"]]
+    fill = [p for p in crypto if p["fill"]]
+    assert {p["symbol"] for p in elite} == {f"C{i}USDT" for i in range(4)}, "elit çekirdek değişmez"
+    assert len(fill) == min(9 - 4, R.FILL_PER_WAVE["CRYPTO"]) == 5, len(fill)
+    assert [p["symbol"] for p in fill][:3] == ["F0USDT", "F1USDT", "F2USDT"], "önce yüksek tier/skor"
+    assert all(p["explore"] and p["source"] == "ROUTER_FILL" for p in fill)
+    assert not any(p["symbol"] == "LATEUSDT" for p in res["picks"]), "geç kalınmış aday doldurmaya giremez"
+    assert all("_FILL" in kw["reason"] for s_, kw in a.calls if s_.startswith("F"))
+    # oda yoksa doldurma yok
+    a2, _ = fresh()
+    a2.shadow_room_fn = lambda: {"CRYPTO": 0, "NASDAQ": 0, "BIST": 0}
+    assert not any(p.get("fill") for p in a2.run_cycle(u, "ROTATION", NOW)["picks"])
+    # doldurma kapanışları elit isabetine/evrime girmez
+    a.closed_picks = [dict(group="CRYPTO", fill=True, win=False, learn=True) for _ in range(12)]
+    assert a._rolling_hit("CRYPTO") is None
+    RB.clear()
+
+
+def test_shadow_room_respects_group_and_total_caps():
+    r =R.shadow_room_from({"CRYPTO": 24, "NASDAQ": 24, "BIST": 10}, {"CRYPTO": 6, "NASDAQ": 2, "BIST": 0}, 40)
+    assert sum(r.values()) <= 40 - 8 and all(v >= 0 for v in r.values()), r
+    assert R.shadow_room_from({"CRYPTO": 24}, {"CRYPTO": 24}, 40) == {"CRYPTO": 0}
+
+
 def test_missed_pump_audit_after_two_hours():
     """Dalga evreni 2 sa sonra taranır: patlayan + seçilmemiş varlık, patlamadan önceki rütbe/ivme bilgisiyle kaydedilir."""
     from services.engine import rank_bridge as RB

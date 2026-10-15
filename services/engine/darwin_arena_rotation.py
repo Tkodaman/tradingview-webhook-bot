@@ -95,6 +95,10 @@ EVOLVE_MIN_SAMPLES = 16
 EVOLVE_WINDOW = 60
 GENE_STEP = 0.04
 GENE_MIN, GENE_MAX = 0.4, 2.5
+# DOLDURMA (kullanıcı kararı 2026-10-16): gölge arena TEST alanıdır; elit+keşif seçimi gölge kotasını (shadow_quota_*) doldurmuyorsa
+# grubun SIRADAKİ en iyi adayları (router'da podyum-dışı ama geç kalınmamış tier>=1 dahil) boş yuvalara alınır -> her piyasa/rejimde
+# daha çok örnek. Dalga başına sınırlı (girişler zamana yayılır). fill=True işaretlidir: elit isabetine/evrime KATILMAZ, ayrı raporlanır.
+FILL_PER_WAVE = {"CRYPTO": 6, "NASDAQ": 6, "BIST": 3}
 PROBE_QUOTA = {"CRYPTO": 1, "NASDAQ": 1, "BIST": 0}   # tier-1 keşif slotu (BIST: kesit küçük, MTF kanıtı güvenilir değil -> yok)
 PROBE_PHASES = ("NEUTRAL", "PULLBACK")                 # tier-1 içinde yalnız nötr/geri çekilme; LATE/TRAP/PANIC probe olamaz
 PROBE_MICRO_MIN = 0.35                                 # mikro katman yüzdeliği (-1..+1) tetik yoksa asgari (TAHMİN; probe karnesiyle ayarlanır)
@@ -163,6 +167,16 @@ def feat_of(brow: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "entry_ready": b.get("entry_ready")}
 
 
+def shadow_room_from(quota: Dict[str, int], used: Dict[str, int], total_max: int) -> Dict[str, int]:
+    """Grup başına boş gölge yuvası; toplam tavanı aşmayacak şekilde oransal kırpılır (saf)."""
+    room = {g: max(0, int(quota.get(g, 0)) - int(used.get(g, 0))) for g in quota}
+    left = max(0, int(total_max) - sum(int(v) for v in used.values()))
+    s = sum(room.values())
+    if s > left:
+        room = {g: (room[g] * left) // s if s else 0 for g in room}
+    return room
+
+
 def _clip(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
@@ -229,6 +243,9 @@ class DarwinArenaRotation:
         self.market_open_fn: Optional[Callable[[str, str], bool]] = None
         self.regime_fn: Optional[Callable[[], Dict[str, str]]] = None
         self.macro_level_fn: Optional[Callable[[], int]] = None
+        # Gölge kotasında grup başına boş yer {grup: n}. None + gerçek gölge fonksiyonu = canlı defterden hesaplanır; test sahtesinde doldurma kapalı.
+        self.shadow_room_fn: Optional[Callable[[], Dict[str, int]]] = None
+        self.last_fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
 
         store = _read_json(self.picks_file, {})
         self.open_picks: List[Dict[str, Any]] = store.get("open", [])
@@ -400,6 +417,7 @@ class DarwinArenaRotation:
         exclude = exclude or set()
         now = time.time()
         out: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+        fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
         # Hisse/ETF'in kripto "tokenı" (GOOGLBUSDT, QQQBUSDT...) kripto adayı DEĞİLDİR: gerçek hissenin sembolüyle eşleşen 'B' sonekli taban elenir
         stock_syms = {str(v.get("symbol") or k).upper() for k, v in ticks.items() if isinstance(v, dict) and group_of(v) == "NASDAQ"}
         for key, t in ticks.items():
@@ -453,6 +471,13 @@ class DarwinArenaRotation:
                 if not brow.get("podium_eligible"):
                     pk = self._probe_key(brow, g)
                     if pk is None:
+                        if int(brow.get("tier") or 0) >= 1 and not brow.get("is_late_fomo"):
+                            tf = dict(t)
+                            tf["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
+                            self._apply_plan(tf, brow)
+                            scf = self.score_asset(tf, genes, regime, use_momentum=False)
+                            scf.update({"tier": int(brow.get("tier") or 0), "source": "ROUTER_FILL"})
+                            fill_pool[g].append({"symbol": sym, "group": g, "tick": tf, "ctx": ctx, "feat": feat_of(brow), **scf})
                         continue
                     t = dict(t)
                     t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
@@ -480,6 +505,8 @@ class DarwinArenaRotation:
             out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
         for g in out:
             out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
+            fill_pool[g].sort(key=lambda r: (r.get("tier", 1), r["score"]), reverse=True)
+        self.last_fill_pool = fill_pool
         return out
 
     @staticmethod
@@ -547,7 +574,7 @@ class DarwinArenaRotation:
 
     # ------------------------------------------------------------------ dalga kotası
     def _rolling_hit(self, group: str, n: int = 12) -> Optional[float]:
-        rows = [p for p in self.closed_picks if p.get("group") == group][-n:]
+        rows = [p for p in self.closed_picks if p.get("group") == group and not p.get("fill")][-n:]
         if len(rows) < n:
             return None
         return sum(1 for p in rows if p.get("win")) / len(rows)
@@ -589,6 +616,47 @@ class DarwinArenaRotation:
                 extra.append(dict(r, explore=True))
                 taken.add(r["symbol"])
                 got += 1
+        return extra
+
+    def _shadow_room(self) -> Dict[str, int]:
+        """Gölge kotasında grup başına boş yer. Test sahtesi (open_shadow_fn) bağlıyken ve room_fn yoksa 0 (doldurma kapalı)."""
+        zero = {g: 0 for g in QUOTA}
+        if self.shadow_room_fn is not None:
+            try:
+                return {g: max(0, int((self.shadow_room_fn() or {}).get(g, 0))) for g in QUOTA}
+            except Exception:
+                return zero
+        if self.open_shadow_fn is not None:
+            return zero
+        try:
+            from core.config import settings
+            from services.market_feed.live_stream import live_trade_manager
+            quota = {"CRYPTO": int(settings.shadow_quota_crypto), "NASDAQ": int(settings.shadow_quota_nasdaq), "BIST": int(settings.shadow_quota_bist)}
+            used = {g: 0 for g in QUOTA}
+            for p in list(live_trade_manager.shadow_positions.values()):
+                if "SHADOW_OPEN" not in str(p.status):
+                    continue
+                g = "NASDAQ" if p.market in ("NASDAQ", "US_STOCK", "STOCK") else p.market
+                if g in used:
+                    used[g] += 1
+            return shadow_room_from(quota, used, int(settings.shadow_total_max))
+        except Exception:
+            return zero
+
+    def _select_fill(self, chosen: List[Dict[str, Any]], room: Dict[str, int]) -> List[Dict[str, Any]]:
+        """Elit+keşif SONRASI gölge kotasındaki boş yuvaları grubun sıradaki en iyileriyle doldur (dalga başına FILL_PER_WAVE)."""
+        taken = {r["symbol"] for r in chosen}
+        extra: List[Dict[str, Any]] = []
+        for g in ("CRYPTO", "NASDAQ", "BIST"):
+            need = min(int(room.get(g, 0)) - sum(1 for r in chosen if r["group"] == g), FILL_PER_WAVE.get(g, 0))
+            for r in self.last_fill_pool.get(g, []):
+                if need <= 0:
+                    break
+                if r["symbol"] in taken:
+                    continue
+                extra.append(dict(r, explore=True, fill=True))
+                taken.add(r["symbol"])
+                need -= 1
         return extra
 
     def _wave_quota(self, kind: str) -> Dict[str, int]:
@@ -637,8 +705,10 @@ class DarwinArenaRotation:
             explore = self._explore_quota(kind)
             chosen += self._select_explore(ranked, chosen, explore)
             # Elit çekirdek ÖNCE (tavan daralırsa keşif slotları düşer, elit değil); aynı sınıfta skora göre
-            chosen.sort(key=lambda r: (bool(r.get("explore")), -r["score"]))
-            chosen = chosen[:min(TOTAL_MAX + sum(explore.values()), max(0, room))]
+            fill = self._select_fill(chosen, self._shadow_room())
+            chosen += fill
+            chosen.sort(key=lambda r: (bool(r.get("fill")), bool(r.get("explore")), -r["score"]))
+            chosen = chosen[:min(TOTAL_MAX + sum(explore.values()) + len(fill), max(0, room))]
             if not chosen:                       # veri yok / tavan dolu: SS ve seq üretme
                 self.state["cycle_seq"] = seq - 1
                 return {"cycle_id": cycle_id, "kind": kind, "picks": [], "snapshot": {}, "quota": quota}
@@ -663,12 +733,12 @@ class DarwinArenaRotation:
                 vol_r, xr_r = _f(t.get("volume_ratio"), 1.0), _f(t.get("xray_ratio"), 1.0)
                 muazzam = vol_r >= 2.5 and xr_r >= 1.0
                 probe = bool(r.get("probe"))
-                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam, probe)
+                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam, probe, fill=bool(r.get("fill")))
                 pick = {
                     "id": f"{cycle_id}:{r['symbol']}", "cycle_id": cycle_id, "kind": kind,
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
-                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")),
+                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")),
                     "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
                     "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
@@ -761,13 +831,13 @@ class DarwinArenaRotation:
                          _opt((br.get("mtf") or {}).get("composite"))]
         self.cycle_ctx[cycle_id] = {"ts": now, "picked": sorted(picked), "rows": rows}
 
-    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam, probe=False) -> bool:
+    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam, probe=False, fill=False) -> bool:
         try:
             fn = self.open_shadow_fn
             if fn is None:
                 from services.market_feed.live_stream import live_trade_manager
                 fn = live_trade_manager.open_shadow_position
-            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}{'_T1PROBE' if probe else ''}"
+            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}{'_T1PROBE' if probe else ''}{'_FILL' if fill else ''}"
             res = fn(symbol, side="BUY", tp_pct=lv["tp_pct"], sl_pct=lv["sl_pct"],
                      entry_price_override=price, reason=reason, market=group, bypass_quota=True)
             return res is not None
@@ -1184,7 +1254,7 @@ class DarwinArenaRotation:
 
     # ------------------------------------------------------------------ evrim
     def _maybe_evolve(self) -> Optional[Dict[str, Any]]:
-        learn = [p for p in self.closed_picks if p.get("learn", True)]
+        learn = [p for p in self.closed_picks if p.get("learn", True) and not p.get("fill")]
         if len(learn) - int(self.state.get("last_evolved_closed_n", 0)) < 8 or len(learn) < EVOLVE_MIN_SAMPLES:
             return None
         return self.evolve()
@@ -1204,7 +1274,7 @@ class DarwinArenaRotation:
 
     def evolve(self) -> Dict[str, Any]:
         with self._lock:
-            learn = [p for p in self.closed_picks if p.get("learn", True)][-EVOLVE_WINDOW:]
+            learn = [p for p in self.closed_picks if p.get("learn", True) and not p.get("fill")][-EVOLVE_WINDOW:]
             genes = self.get_genes()
             changes = {}
             genes_before = dict(genes)
@@ -1233,7 +1303,7 @@ class DarwinArenaRotation:
             win_rate = 100.0 * sum(1 for p in learn if p.get("win")) / max(1, len(learn))
             self._write_genes(genes, win_rate)
             self.state["evolutions"] = int(self.state.get("evolutions", 0)) + 1
-            self.state["last_evolved_closed_n"] = len([p for p in self.closed_picks if p.get("learn", True)])
+            self.state["last_evolved_closed_n"] = len([p for p in self.closed_picks if p.get("learn", True) and not p.get("fill")])
             res = {"gene_changes": changes, "provider_weight_changes": wchanges,
                    "samples": len(learn), "win_rate_pct": round(win_rate, 2)}
             logger.info(f"🧬 [ARENA EVOLUTION] {res}")
@@ -1259,6 +1329,7 @@ class DarwinArenaRotation:
                 "by_kind": {k: agg([r for r in rows if r["kind"] == k]) for k in ("ROTATION", "EXTRA")},
                 "muazzam_only": agg([r for r in rows if r.get("muazzam")]),
                 "probe_vs_main": {"probe": agg([r for r in rows if r.get("probe")]), "main": agg([r for r in rows if not r.get("probe")])},
+                "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill")]), "elite": agg([r for r in rows if not r.get("fill")])},
                 "by_entry_chg_4h": {lab: agg([r for r in rows if self._bucket4h(r) == lab]) for lab in ("<0", "0-1", "1-3", ">3", "?")},
                 "accel_blocked": self.state.get("accel_blocked", {}),
                 "early_detection": self.early_detection_report(),
