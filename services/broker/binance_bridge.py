@@ -390,8 +390,13 @@ class BinanceBroker(BaseBroker):
                 qty = None
             balance = self.client.get_asset_balance(asset=base_asset)
             free_qty = float((balance or {}).get('free', 0.0) or 0.0)
+            locked_qty = float((balance or {}).get('locked', 0.0) or 0.0)
             want = free_qty if qty is None else min(float(qty), free_qty)
             if want <= 0:
+                if locked_qty > 0:
+                    # Bakiye var ama açık bir emirde KİLİTLİ (ör. kullanıcının borsadan verdiği limit emir). 'ignored' dönmek
+                    # çağıranın pozisyonu 'zaten kapanmış' sanıp yerelde kapatmasına yol açardı; coin borsada duruyor.
+                    return {"status": "error", "message": f"Bakiye açık emirde kilitli (serbest {free_qty}, kilitli {locked_qty}); kapatma bekletildi"}
                 return {"status": "ignored", "message": f"Satılacak serbest bakiye yok (serbest {free_qty})", "free": free_qty}
             info = self.client.get_symbol_info(sym)
             step_size, min_qty = 1.0, 0.0
@@ -437,6 +442,35 @@ class BinanceBroker(BaseBroker):
         exq = float(last.get("executedQty") or 0.0)
         return {"status": st, "executed_qty": exq, "executed_quote": float(last.get("executedQuoteQty") or 0.0), "raw": last}
 
+    def _tr_market_order(self, sym: str, bside: str, qty: float, fmt_qty: str, info: dict) -> Dict[str, Any]:
+        """Binance TR piyasa emri. BUY: quoteOrderQty (harcanacak TRY, canlı orta fiyattan; borsa adetle alışı reddeder),
+        SELL: quantity. Her ikisinde dolum borsadan teyit edilir; dönen executed_qty GERÇEK dolumdur."""
+        if bside == "BUY":
+            live = float(self.client.get_symbol_ticker(symbol=sym).get("price", 0) or 0)
+            if live <= 0:
+                return {"status": "error", "message": f"{sym} TRY fiyatı alınamadı; alış yapılmadı"}
+            quote = float((Decimal(str(qty)) * Decimal(str(live))).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
+            min_notional = 0.0
+            for f in info.get("filters", []):
+                if f.get("filterType") in ("NOTIONAL", "MIN_NOTIONAL"):
+                    min_notional = float(f.get("minNotional") or 0.0)
+                    break
+            if quote <= 0 or quote < min_notional:
+                return {"status": "error", "message": f"{sym} alış tutarı {quote} TRY asgari işlem tutarının ({min_notional}) altında"}
+            logger.info(f"[BINANCE TR] Piyasa ALIŞ: {sym} ~{fmt_qty} adet, harcanacak {quote:.2f} TRY (fiyat {live})")
+            order = self.client.create_order(symbol=sym, side="BUY", type="MARKET", quoteOrderQty=f"{quote:.2f}")
+        else:
+            order = self.client.create_order(symbol=sym, side="SELL", type="MARKET", quantity=fmt_qty)
+        order_id = order.get("orderId") or order.get("id")
+        fill = self._confirm_fill(order_id)
+        exq = fill["executed_qty"]
+        if fill["status"] not in ("FILLED", "PARTIALLY_FILLED") or (exq is not None and exq <= 0):
+            logger.error(f"[BINANCE TR] Emir {order_id} borsada DOLMADI ({fill['status']}): {fill.get('raw')}")
+            return {"status": "error", "message": f"emir dolmadı: {fill['status']}", "order_id": order_id}
+        logger.info(f"[BINANCE TR] Emir doldu: {order_id} {bside} {exq} {sym} ({fill['status']})")
+        return {"status": "success", "order_id": order_id, "details": order, "executed_qty": exq,
+                "fill_status": fill["status"], "protected": False}
+
     def place_market_order(self, symbol: str, side: str, qty: float, limit_price: float = None) -> Dict[str, Any]:
         if not self.client:
             if getattr(self, "is_paper", False):
@@ -466,6 +500,9 @@ class BinanceBroker(BaseBroker):
                 
             fmt_qty = f"{formatted_qty:.{precision}f}" if precision > 0 else f"{int(formatted_qty)}"
             
+            if getattr(self, "is_tr", False) and bside == "BUY":
+                return self._tr_market_order(sym, bside, formatted_qty, fmt_qty, info)
+
             # Basit piyasa emri
             order = self.client.create_order(
                 symbol=sym,
@@ -495,7 +532,7 @@ class BinanceBroker(BaseBroker):
             return {"status": "error", "message": "Client not initialized"}
             
         sym = self._format_symbol(symbol)
-        bside = Client.SIDE_BUY if side.upper() in ["BUY", "LONG"] else Client.SIDE_SELL
+        bside = "BUY" if side.upper() in ["BUY", "LONG"] else "SELL"
         
         try:
             logger.info(f"[BINANCE BRACKET] Giris yapiliyor: {sym}")
@@ -515,11 +552,15 @@ class BinanceBroker(BaseBroker):
                 return {"status": "error", "message": "Formatted quantity is 0 or less"}
                 
             fmt_qty = f"{formatted_qty:.{precision}f}" if precision > 0 else f"{int(formatted_qty)}"
-                
+
+            if getattr(self, "is_tr", False):
+                # Binance TR'de OCO yok; çıkış bot tarafından yönetilir. Giriş: BUY quoteOrderQty + gerçek dolum teyidi.
+                return self._tr_market_order(sym, bside, formatted_qty, fmt_qty, info)
+
             entry_order = self.client.create_order(
                 symbol=sym,
                 side=bside,
-                type=Client.ORDER_TYPE_MARKET,
+                type="MARKET",
                 quantity=fmt_qty
             )
             
@@ -565,7 +606,7 @@ class BinanceBroker(BaseBroker):
                         tp_use *= ratio
                         sl_use *= ratio
                         logger.info(f"[BINANCE BRACKET] USDT→TRY ölçek oranı {ratio:.4f} uygulandı.")
-                    if bside == Client.SIDE_BUY and not (sl_use < live_try < tp_use):
+                    if bside == "BUY" and not (sl_use < live_try < tp_use):
                         raise RuntimeError(f"TP/SL piyasa ({live_try}) ile tutarsız: SL={sl_use} TP={tp_use}; OCO atlandı.")
                 take_profit_price, stop_loss_price = tp_use, sl_use
 
@@ -715,7 +756,7 @@ class BinanceBroker(BaseBroker):
                             ticker = client_to_use.get_symbol_ticker(symbol=sym)
                             try_p = float(ticker.get('price', 0.0))
                             usdt_tk = client_to_use.get_symbol_ticker(symbol="USDT_TRY")
-                            usdt_rate = float(usdt_tk.get('price', 0.0)) or 35.0
+                            usdt_rate = float(usdt_tk.get('price', 0.0) or 0.0)   # kur yoksa 0 -> aşağıda fiyat hesaplanmaz (eski sabit 35.0 ~%30 yanlıştı)
                             if try_p > 0 and usdt_rate > 0:
                                 usdt_price = round(try_p / usdt_rate, 4)
                         except Exception:

@@ -61,24 +61,31 @@ class ReversalEngine:
                 
             rsi_threshold = 28.0 if is_macro_crash else 45.0
 
+            def _num(v, default):
+                """Anahtar var ama değer None/boş olabilir (veri gecikmesi): varsayılana düş."""
+                try:
+                    return float(v) if v is not None else default
+                except (TypeError, ValueError):
+                    return default
+
             def calculate_reversal_score(metrics: dict) -> float:
                 """Oversold (Dip) + Akıllı Para Girişi (Hacim/CMF) Puanlaması"""
                 
                 # 1. ÖNERİ: YEŞİL MUM ONAYI (Price Action - Ölü Kedi Kalkanı)
-                price = float(metrics.get("price", 0.0))
-                candle_open = float(metrics.get("candle_open", 0.0))
+                price = _num(metrics.get("price"), 0.0)
+                candle_open = _num(metrics.get("candle_open"), 0.0)
                 # Fiyat açılışın altındaysa (mum hala kırmızıysa), kanama devam ediyordur. Reddet!
                 if candle_open > 0 and price < candle_open:
                     return -999.0
 
-                rsi = float(metrics.get("rsi", 50.0))
+                rsi = _num(metrics.get("rsi"), 50.0)
                 # 2. ÖNERİ: ŞELALE KALKANI KONTROLÜ
                 if rsi > rsi_threshold:
                     return -999.0
                     
-                vol_ratio = float(metrics.get("volume_ratio", 1.0))
-                cmf = float(metrics.get("cmf", 0.0))
-                macd = float(metrics.get("macd", 0.0))
+                vol_ratio = _num(metrics.get("volume_ratio"), 1.0)
+                cmf = _num(metrics.get("cmf"), 0.0)
+                macd = _num(metrics.get("macd"), 0.0)
                 
                 # Ne kadar dipte?
                 dip_score = (rsi_threshold - rsi) * 1.5

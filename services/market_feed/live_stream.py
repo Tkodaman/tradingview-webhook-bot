@@ -34,9 +34,9 @@ def _base_of(symbol: str) -> str:
 
 
 
-# TP1 KURALI (kullanıcı kararı 2026-10-15): pozisyon hedefe (TP1) değince %80 satılır, kalan %20 R-birimli iz sürücüyle koşar.
+# TP1 KURALI (kullanıcı kararı 2026-10-15): pozisyon hedefe (TP1) değince %55 satılır, kalan %45 R-birimli iz sürücüyle koşar (önce %80/%20 idi; kullanıcı %55/%45'e çekti).
 # Pozisyon başına `tp1_frac` ile değiştirilebilir. 0 / None yapılırsa eski davranış (TP'de %50 moonbag + +1R kademesi) döner.
-TP1_FRAC = 0.80
+TP1_FRAC = 0.55
 
 def _sim_crypto(pos) -> bool:
     """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde

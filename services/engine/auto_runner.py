@@ -1822,7 +1822,7 @@ class TradingViewAutoStrategyRunner:
                     continue
 
                 signal = WebhookSignal(
-                    passphrase=getattr(core_settings, "passphrase", "tolga_trading_key_123!"),
+                    passphrase=settings.passphrase,
                     action="BUY",
                     symbol=sym,
                     price=price,

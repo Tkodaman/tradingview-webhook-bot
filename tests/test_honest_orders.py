@@ -89,13 +89,13 @@ try:
 finally:
     F.get_broker = orig_gb
 
-# ── 3) TP1 kuralı: hedefte %80 sat, %20 koşsun (kullanıcı kararı); hedef yalnız satış gerçekleşirse uzağa taşınır
+# ── 3) TP1 kuralı: hedefte %55 sat, %45 koşsun (kullanıcı kararı); hedef yalnız satış gerçekleşirse uzağa taşınır
 import inspect
 src = inspect.getsource(LS.LiveTradeManager)
-ok("TP1 oranı %80", LS.TP1_FRAC == 0.80)
+ok("TP1 oranı %55 (kalan %45 koşar)", LS.TP1_FRAC == 0.55)
 ok("TP'de pozisyon başına tp1_frac / varsayılan TP1_FRAC kullanılır",
    'ratio=float(getattr(pos, "tp1_frac", None) or TP1_FRAC)' in src)
-ok("kalan %20'nin hedefi yalnız kısmi satış gerçekleştiyse uzağa taşınır",
+ok("kalan %45 in hedefi yalnız kısmi satış gerçekleştiyse uzağa taşınır",
    "if pos.partial_profit_taken:\n                                pos.target_profit_price" in src)
 
 print(f"\nTAMAM: {n} kontrol geçti")
