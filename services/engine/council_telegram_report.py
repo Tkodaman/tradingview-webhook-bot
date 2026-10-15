@@ -49,6 +49,8 @@ CHANGELOG: List[tuple] = [
     ("T11", "Piyasa Koklama Laboratuvarı: seans takvimi (Tokyo/HK/Londra/BIST/NYSE, yaz saati), ölçülmüş saatlik davranış, küresel tehdit radarı, olay-tepki defteri"),
     ("T11", "Gölge işlemler bağlam (seans/rejim/tehdit) etiketli; bağlam bazlı maliyet-düşülmüş beklenti öğrenilir; kötü bağlamda PROBE (laboratuvar durmaz)"),
     ("T11", "Folklor 'Kanlı Pazartesi/Salı trend günü' puanları kaldırıldı: yalnız ölçülmüş bağlam beklentisi (n>=8 puan, n>=30 lot [0.6,1.15])"),
+    ("T12", "Çok zaman dilimli kanıt: RSI/CMF/hacim/EMA200 her zaman diliminde AYRI (5m-15m mikro, 1h ara, 4h-1G makro), kesit yüzdeliği, canlı ölçümle uyarlanan pay oranları; geri test: sıralama IC≈0 -> +0.03..0.05"),
+    ("T12", "Muazzam tetik (hacim>=%90 & CMF>=%70): geri testte büyük hareketi 1.7-1.9x daha sık yakaladı; XR aşırı ucu faydasız bulundu (tükeniş uyarısı)"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
 CHANGELOG_SHOW = 6
@@ -218,6 +220,18 @@ class CouncilTelegramReporter:
             d["loss"] = None
 
         try:
+            from services.engine import rank_bridge as _rb
+            from services.engine.feature_lab import feature_lab as _fl
+            with _rb._lock:
+                _rows = list(_rb._state["rows"].values())
+            trig = [r["symbol"] for r in sorted(_rows, key=lambda x: x.get("rank_index") or 9999)
+                    if isinstance(r.get("mtf"), dict) and (r["mtf"].get("trigger") or {}).get("muazzam")]
+            n_mtf = sum(1 for r in _rows if isinstance(r.get("mtf"), dict))
+            d["mtf"] = {"trigger": trig[:6], "n_trigger": len(trig), "n_mtf": n_mtf, "lab": _fl.status(now)}
+        except Exception:
+            d["mtf"] = None
+
+        try:
             from services.engine.market_sniffer import market_sniffer
             sn = market_sniffer.snapshot(now)
             d["sniff"] = {"ctx": sn["context"], "next": sn["next_session_open"], "threat": sn["threat"]["level"],
@@ -309,6 +323,13 @@ class CouncilTelegramReporter:
         if d.get("xr"):
             L.append(f"• X-Ray kapsamı (kripto): {d['xr']['with_xr']}/{d['xr']['crypto']} varlıkta gerçek taker verisi")
 
+        mt = d.get("mtf")
+        if mt and mt["n_mtf"]:
+            L.append(f"• Çok zaman dilimli kanıt (mikro/ara/makro) {mt['n_mtf']} varlıkta; 🎯 muazzam tetik (hacim>=%90 & CMF>=%70): "
+                     + (", ".join(_esc(x) for x in mt["trigger"]) if mt["trigger"] else "yok") + (f" (+{mt['n_trigger'] - len(mt['trigger'])})" if mt["n_trigger"] > len(mt["trigger"]) else ""))
+            ad = mt["lab"]["adaptive"]
+            L.append("• Pay oranları: " + ", ".join(f"{k} {'canlı ölçümle uyarlanmış' if v else 'ön bilgi'}" for k, v in ad.items()) +
+                     f" (panel {mt['lab']['snapshots']} kesit, {mt['lab']['resolved_4h']} çözülmüş)")
         m = d.get("macro")
         L.append("")
         L.append("<b>3) Makro savunma</b>")

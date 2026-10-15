@@ -2,7 +2,7 @@
 echo ===================================================
 echo [1/4] KODLAR PAKETLENIYOR (Gereksiz dosyalar haric)...
 echo ===================================================
-tar -cf deploy.tar --exclude=".venv" --exclude="__pycache__" --exclude=".git" --exclude="*.log" --exclude="*.db" --exclude="experience_memory.json" --exclude="data/shadow_*.json" --exclude="data/darwin_*.json" --exclude="scratch/darwin_arena" * .env .agents
+tar -cf deploy.tar --exclude=".venv" --exclude="__pycache__" --exclude=".git" --exclude="*.log" --exclude="*.db" --exclude="experience_memory.json" --exclude="data/shadow_*.json" --exclude="data/darwin_*.json" --exclude="data/feature_panel.json" --exclude="data/market_clock.json" --exclude="data/event_reactions.json" --exclude="data/council_report_state.json" --exclude="data/backups" --exclude="scratch/darwin_arena" * .env .agents
 
 echo ===================================================
 echo [2/4] PAKET VPS'E (GOOGLE CLOUD) GONDERILIYOR...

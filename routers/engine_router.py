@@ -284,6 +284,18 @@ def market_sniffer_snapshot():
     return market_sniffer.snapshot()
 
 
+@router.get("/engine/mtf-lab")
+def mtf_lab_state():
+    """Çok zaman dilimli kanıt laboratuvarı: canlı panel durumu, özellik IC'leri (+4sa), uyarlanmış ağırlıklar, geri test sabitleri."""
+    from services.engine.feature_lab import feature_lab
+    from services.engine import mtf_evidence as ev
+    out = {"status": feature_lab.status(), "layer_share": ev.LAYER_SHARE, "trigger": {"vol_q": ev.TRIGGER_VOL_Q, "cmf_q": ev.TRIGGER_CMF_Q,
+           "boost": ev.TRIGGER_BOOST, "measured": ev.MEASURED}, "markets": {}}
+    for m in ("CRYPTO", "NASDAQ", "BIST"):
+        out["markets"][m] = {"ic_4h": feature_lab.stats(m), "weights": feature_lab.weights(m)}
+    return out
+
+
 @router.get("/engine/threat-radar")
 def threat_radar_state():
     """Küresel tehdit radarı (savaş/salgın/terör/yaptırım/afet/siber/bankacılık) — gerçek haber kanıtlarıyla."""

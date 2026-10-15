@@ -172,6 +172,29 @@ with sync_playwright() as p:
     ok("kapat düğmesi paneli kaldırır", pg.evaluate("document.getElementById('news-panel-modal')") is None)
     state["items"] = [ACC]
 
+    print("— F9 çok zaman dilimli kanıt rozeti")
+    MT = lambda m, v, h, mac, comp=0.7: {"composite": comp, "layers": {"micro": m, "inter": h, "macro": mac}, "coverage": {"micro": 1, "inter": 1, "macro": 1}, "pts": 30.0,
+                                         "weights_mode": "PRIOR", "trigger": {"muazzam": v, "vol_q": 0.93, "cmf_q": 0.81, "xr_exhaustion": False, "measured": True, "actionable": True}}
+    state["items"] = [dict(SPRING, mtf=MT(0.7, True, -0.4, 0.05)), dict(ACC, mtf=None), dict(LATE, mtf=MT(None, False, 0.5, 0.5)),
+                      dict(BLK, mtf=dict(MT(0.2, False, 0.1, 0.1), trigger={"muazzam": False, "vol_q": 0.2, "cmf_q": 0.2, "xr_exhaustion": True, "measured": True, "actionable": True}))]
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
+    chips = pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.mtf-chip')].map(c => [c.closest('[id^=heatmap-box-]').id.replace('heatmap-box-', ''), {t: c.innerText, title: c.title}]))""")
+    ok("tetikli varlık: 🎯 + katman okları (μ▲ H▼ M●)", "🎯" in chips["SPRINGUSDT"]["t"] and "μ▲" in chips["SPRINGUSDT"]["t"] and "H▼" in chips["SPRINGUSDT"]["t"] and "M●" in chips["SPRINGUSDT"]["t"], str(chips.get("SPRINGUSDT")))
+    ok("ipucu: katman skorları, pay, tetik yüzdeleri, dürüst uyarı", "Mikro 5-15m +0.70" in chips["SPRINGUSDT"]["title"] and "30.0/45" in chips["SPRINGUSDT"]["title"] and "garanti DEĞİL" in chips["SPRINGUSDT"]["title"] and "Hacim %93" in chips["SPRINGUSDT"]["title"])
+    ok("mtf yoksa rozet GÖSTERİLMEZ (uydurma yok)", "ACCUSDT" not in chips)
+    ok("eksik katman '·' ile gösterilir (uydurma değer yok)", "μ·" in chips["LATEUSDT"]["t"] and "🎯" not in chips["LATEUSDT"]["t"], str(chips.get("LATEUSDT")))
+    ok("XR aşırı uç uyarısı ipucunda", "XR aşırı uçta" in chips["BLKUSDT"]["title"])
+    state["items"] = [dict(SPRING, mtf=dict(MT(0.7, True, 0.1, 0.1), trigger={"muazzam": True, "vol_q": 0.95, "cmf_q": 0.9, "xr_exhaustion": False, "measured": False, "actionable": True})),
+                      dict(ACC, mtf=dict(MT(0.7, True, 0.1, 0.1), trigger={"muazzam": True, "vol_q": 0.95, "cmf_q": 0.9, "xr_exhaustion": False, "measured": True, "actionable": False}))]
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
+    chips2 = pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.mtf-chip')].map(c => [c.closest('[id^=heatmap-box-]').id.replace('heatmap-box-', ''), {t: c.innerText, title: c.title}]))""")
+    ok("ölçülmemiş piyasada (NASDAQ/BIST) 🎯 YOK, gri ⚡ ve 'ÖLÇÜLMEDİ' uyarısı", "🎯" not in chips2["SPRINGUSDT"]["t"] and "⚡" in chips2["SPRINGUSDT"]["t"] and "ÖLÇÜLMEDİ" in chips2["SPRINGUSDT"]["title"], str(chips2.get("SPRINGUSDT")))
+    ok("rütbe/kapı uygun değilse (actionable False) 🎯 YOK, 'destek verilmedi'", "🎯" not in chips2["ACCUSDT"]["t"] and "destek verilmedi" in chips2["ACCUSDT"]["title"], str(chips2.get("ACCUSDT")))
+    state["items"] = [dict(SPRING, mtf=MT(0.7, True, -0.4, 0.05)), dict(ACC, mtf=None), dict(LATE, mtf=MT(None, False, 0.5, 0.5)),
+                      dict(BLK, mtf=dict(MT(0.2, False, 0.1, 0.1), trigger={"muazzam": False, "vol_q": 0.2, "cmf_q": 0.2, "xr_exhaustion": True, "measured": True, "actionable": True}))]
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
+    ok("haber rozeti ile birlikte aynı satırda (news-badge-wrap)", pg.evaluate("document.querySelectorAll('.news-badge-wrap .mtf-chip').length") >= 3)
+    state["items"] = [ACC]
     real_errs = [e for e in errs if "Chart" not in e and not e.startswith("console:")]
     ok("sayfa JS hatası yok (Chart.js CDN engelli hariç)", not real_errs, str(real_errs[:3]))
     br.close()

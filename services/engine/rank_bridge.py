@@ -17,13 +17,15 @@ _state: Dict[str, Any] = {"ts": 0.0, "rows": {}, "top4": {}, "churn": []}
 CHURN_KEEP = 30
 
 FIELDS = ("tier", "confidence_score", "rank_key", "runway_pct", "momentum_phase", "decision_gate",
-          "peak_drawdown_pct", "is_late_fomo", "is_coiled_spring", "podium_eligible", "market", "rank_index")
+          "peak_drawdown_pct", "is_late_fomo", "is_coiled_spring", "podium_eligible", "market", "rank_index", "mtf")
 
 
 def publish(items: Iterable[Dict[str, Any]], now: Optional[float] = None) -> int:
     rows = {}
     for it in items:
         sym = str(it.get("symbol", "")).upper()
+        if sym and it.get("is_reversal") and sym in rows:
+            continue                      # DİP AVCISI kopya satırı: gerçek satırın (mtf, tier...) üstüne yazılmaz
         if sym:
             rows[sym] = {k: it.get(k) for k in FIELDS}
             rows[sym]["symbol"] = sym

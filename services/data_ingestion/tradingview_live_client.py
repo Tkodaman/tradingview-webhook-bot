@@ -10,6 +10,14 @@ from typing import Dict, Any, List, Optional
 from core.logger import logger
 from services.data_ingestion.asset_universe_manager import asset_universe_manager
 
+# [R12] Zaman dilimine özel ham veriler (ORTALAMA ALINMAZ): mikro 5m/15m, ara 1h, makro 4h/günlük. Mevcut sütunların SONUNA eklenir.
+MTF_EXTRA_COLUMNS = [
+    "RSI|5", "ChaikinMoneyFlow|5", "relative_volume_intraday|5",                                   # mikro (5m): RSI, CMF, zaman-düzeltmeli göreli hacim
+    "RSI|240", "ChaikinMoneyFlow|240", "EMA200|240", "ADX|240",                                    # makro (4h)
+    "RSI", "ChaikinMoneyFlow", "EMA200", "ADX", "relative_volume_10d_calc",                        # makro (günlük; sonek yok = 1D)
+]
+
+
 class TradingViewLiveClient:
     def __init__(self):
         self.last_fetch_time: float = 0.0
@@ -153,6 +161,32 @@ class TradingViewLiveClient:
             "missing_fields": self._missing_indicator_fields(vals)
         }
 
+    def _mtf(self, vals: List[Any], price: float, market: str) -> Dict[str, Optional[float]]:
+        """Zaman dilimine özel ham özellikler (4h/günlük/5m dahil). Eksik değer None (uydurma yok)."""
+        X = getattr(self, "_mtf_off", {}).get(market)
+
+        def g(i):
+            try:
+                v = vals[i]
+                return None if v is None else float(v)
+            except (IndexError, TypeError, ValueError):
+                return None
+
+        def dist(px, ema_):
+            return None if (not px or not ema_) else (px / ema_ - 1.0) * 100.0
+
+        m60, s60 = g(28), g(29)
+        out: Dict[str, Optional[float]] = {
+            "rsi_15": g(6), "cmf_15": g(18), "rsi_1h": g(27), "cmf_1h": g(39),
+            "macd_1h": None if (m60 is None or s60 is None or not price) else (m60 - s60) / price * 100.0,
+            "dist_ema20_1h": dist(price, g(30)),
+        }
+        if X is not None:
+            out.update({"rsi_5": g(X + 0), "cmf_5": g(X + 1), "volr_5": g(X + 2),
+                        "rsi_4h": g(X + 3), "cmf_4h": g(X + 4), "dist_ema200_4h": dist(price, g(X + 5)), "adx_4h": g(X + 6),
+                        "rsi_1d": g(X + 7), "cmf_1d": g(X + 8), "dist_ema200_1d": dist(price, g(X + 9)), "adx_1d": g(X + 10), "volr_1d": g(X + 11)})
+        return {k: (None if v is None else round(v, 5)) for k, v in out.items()}
+
     @staticmethod
     def _honest(row: Dict[str, Any], vals: List[Any], market: str) -> None:
         """SAHTE VERİ YOK: ham TradingView değeri yoksa varsayılan (RSI 50, CMF 0, ATR 1.5, hacim oranı 1.0 ...)
@@ -221,11 +255,13 @@ class TradingViewLiveClient:
         active_tickers = asset_universe_manager.get_active_tickers()
 
         # ABD/NASDAQ için Genişletilmiş Seans (Pre/Post Market) Kolonları
+        self._mtf_off = {"BIST": len(columns_mtf), "CRYPTO": len(columns_mtf)}
         columns_us = columns_mtf + [
             "premarket_close", "premarket_change", "premarket_volume", 
             "postmarket_close", "postmarket_change", "postmarket_volume"
         ]
 
+        self._mtf_off["NASDAQ"] = len(columns_us)
         # PARALEL ASENKRON AĞ ÇAĞRISI (3 Pazar Eşzamanlı Çekilir - Hız Tavan)
         import concurrent.futures
         res_us, res_tr, res_crypto = None, None, None
@@ -234,19 +270,19 @@ class TradingViewLiveClient:
                 fut_us = executor.submit(
                     self.http_client.post,
                     "https://scanner.tradingview.com/america/scan",
-                    json={"symbols": {"tickers": active_tickers["NASDAQ"]}, "columns": columns_us},
+                    json={"symbols": {"tickers": active_tickers["NASDAQ"]}, "columns": columns_us + MTF_EXTRA_COLUMNS},
                     headers=headers
                 )
                 fut_tr = executor.submit(
                     self.http_client.post,
                     "https://scanner.tradingview.com/turkey/scan",
-                    json={"symbols": {"tickers": active_tickers["BIST"]}, "columns": columns_mtf},
+                    json={"symbols": {"tickers": active_tickers["BIST"]}, "columns": columns_mtf + MTF_EXTRA_COLUMNS},
                     headers=headers
                 )
                 fut_crypto = executor.submit(
                     self.http_client.post,
                     "https://scanner.tradingview.com/crypto/scan",
-                    json={"symbols": {"tickers": active_tickers["CRYPTO"]}, "columns": columns_mtf},
+                    json={"symbols": {"tickers": active_tickers["CRYPTO"]}, "columns": columns_mtf + MTF_EXTRA_COLUMNS},
                     headers=headers
                 )
                 res_us = fut_us.result(timeout=12)
@@ -431,6 +467,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "NASDAQ")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "NASDAQ")
 
                     # =======================================================
                     # KAZAN-KAZAN: ALPACA HİBRİT GERÇEK ZAMANLI (IEX) OVERRIDE
@@ -604,6 +641,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "BIST")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "BIST")
                     self.cached_tr_data = {k: v for k, v in results.items() if v["market"] == "BIST"}
                 elif res_tr.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (BIST).")
@@ -818,6 +856,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "CRYPTO")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "CRYPTO")
                     self.cached_crypto_data = {k: v for k, v in results.items() if v["market"] == "CRYPTO"}
                 elif res_crypto.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (CRYPTO).")

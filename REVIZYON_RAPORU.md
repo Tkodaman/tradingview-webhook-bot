@@ -325,3 +325,49 @@ Testler: `test_loss_guard` (41), `test_router_live_matrix` (33; kapı entegrasyo
 **İlk koklama (VPS arşivi, 131 işlem, geriye dönük etiketlenmiş):** kripto + AB-ABD örtüşme seansı + PANIC_CRASH: n=13, net ort -%1.32, isabet %8 (en kötü bağlam); kripto OFF_HOURS ≈ nötr; NASDAQ ABD seansı +%0.42 (n=7, küçük örnek). Saatlik/seans takvimi ve olay-tepki profilleri canlı örnekle birkaç günde oluşacak.
 Testler: `test_market_lab` (48; DST, örnekleme matematiği, yanlış alarmlar, olay-tepki, bağlam öğrenme, sınırlar).
 **Sınırlar:** seans takvimi resmi tatilleri bilmez; tehdit sınıflaması anahtar-kelime tahminidir; bağlam beklentisi az örnekte sıfıra büzülür (n<8 nötr); olay-tepki profili için olayların birikmesi gerekir.
+
+---
+## 12. TUR — Çok zaman dilimli (MTF) adil yarış: gerçek veriyle ölçüm, katmanlı kanıt, uyarlanan pay oranları
+
+**Soru (admin):** XR, CMF, hacim vb. veriler "ortalamaya göre mi, doğru veri mi"? Mikro 5m-15m / ara 1h / makro 2h-4h-günlük için pay oranları ölçülsün, adil yarış kurulsun, muazzam fırsat erken tespit edilsin.
+
+### A) Mevcut yapının tespiti (kod)
+RSI 15m/1h **ORTALAMASI** (0.4/0.6; NASDAQ'ta 0.30/0.35/0.35); CMF/MACD/ADX/EMA/VWAP yalnız **15m**; 4h ve günlük gösterge **hiç yok**; hacim oranı günlük birikimli; XR 30-45 dk. Makro (4h-günlük, EMA200) payı ≈ %0 (yalnız günlük değişim %10).
+
+### B) Geri test (gerçek Binance mumları: taker alış hacmi = XR'nin tarihsel karşılığı; `tools/mtf_*.py`)
+Veri: 60 likit USDT çifti; 5m (14 gün), 15m (30 gün), 1h (41 gün), 4h (166 gün), 1d (400 gün). Karar anı = tam saat, yalnız kapanmış mumlar, maliyet %0.4, yürüyen-ileri (sızıntısız).
+| Bulgu | Sonuç |
+|---|---|
+| Mevcut skor (RSI harmanı + hacim/CMF) | sıralama IC ≈ 0 (-0.001/-0.010); muazzam hareket yakalamada lift **0.76-0.82** (<1 = rastgeleden kötü) |
+| Harman (ortalama) vs ayrı zaman dilimi | harman her zaman daha zayıf/eşit; her gösterge kendi diliminde daha iyi |
+| Piyasa geneline göre (idiosinkratik) vs ham | kesit yüzdeliği zaten piyasa etkisini siler; ayrıca gerekmedi |
+| Tek gösterge | hiçbiri güçlü ve rejimden bağımsız değil (|IC|<0.04); **işaretler aylara göre değişiyor** (CMF 4h: Mayıs +0.11, Ekim -0.08; kısa örnekte ters, uzun örnekte düz) -> sabit ağırlık adil değil |
+| XR | aşırı ucu (>= %95) faydasız/tükeniş (lift ≈ 1.0); orta bölge zayıf pozitif |
+| Katmanlı + kesit yüzdelikli skor | IC **+0.017** (statik) / **+0.033, t=2.9** (uyarlanan); 166 gün 4h panelinde adaptif IC +0.047 (t=8.5) |
+| Katmanların işi farklı | makro/ara: sıralama IC'si yüksek ama muazzam hareket yakalamada zayıf; **mikro tetik** muazzam hareketi yakalamada en iyisi |
+| **Muazzam tetik** (hacim >= %90 ve CMF >= %70, hacim oranı >= 1.2, CMF > 0) | kendi oynaklığına göre >= 1.5σ yukarı hareketi 1sa **1.94 kat** [GA 1.68-2.20], 4sa **1.72 kat** [1.50-1.96] daha sık yakaladı; ilk/ikinci yarıda ayrı: 1.76/2.14 (1sa), 1.57/1.90 (4sa); ilk yarıda seçilen eşik ikinci yarıda 2.0 |
+| Tetik sıralama desteği (+%10 ≈ 4.5 puan) | en iyi-4 fazla getiri +0.14% -> +0.31% (t 1.3 -> 2.5); zaman bölünmüşte yön aynı ama t yalnız 1.0-1.5 (anlamlılık sınırda) |
+| **Maliyet sonrası kâr** | **hiçbir tasarım** %0.4 maliyeti güvenilir biçimde aşan net getiri üretmedi: bu yapı sıralama/tetik kalitesini artırır, kâr garantisi vermez |
+
+### C) Tasarım (kod)
+`mtf_evidence.py`: her gösterge **kendi zaman diliminde** (mikro 5m-15m: CMF, hacim, XR · ara 1h: MACD, CMF, RSI, EMA20 mesafesi · makro 4h-günlük: RSI, CMF, EMA200 mesafesi), piyasa grubu **kesit yüzdeliği**, katman payı mikro %40 / ara %35 / makro %25; eksik özellik atlanır (uydurma yok); kesit < 15 varlıkta yüzdelik yok (eski mutlak-bant mantığı). `feature_lab.py`: her saat kesit kaydı, +4sa getiriyle sıra korelasyonu (örtüşmesiz örnekleme), büzülmeli uyarlama; işaret çevirme yalnız >= 24 gözlem ve |t| >= 3. `tradingview_live_client.py`: 5m/4h/günlük sütunlar eklendi (`mtf` alanı). Router: RSI(20)+Hacim/CMF(25) dilimleri yerine 45 puanlık MTF dilimi; **tetik desteği tier kapısına bağlı** (rütbe 2+, giriş izni, geç kalınmamış) ve yalnız ölçülmüş piyasada (kripto). Arayüz: μ/H/M okları, 🎯 (yalnız etkin tetik), gri ⚡ (destek yok), dürüst ipuçları. Telegram raporu + `/api/engine/mtf-lab`.
+
+### D) Konsey: bağımsız denetim ve düzeltmeler
+Üç bağımsız denetçi ajan (nicel yöntem, kod/entegrasyon, adil yarış mantığı) çalıştı; nicel denetçi oturum limitine takıldı, kontrollerini (zaman bölünmüş doğrulama, bootstrap, kaynak betik) ben yaptım.
+| Bulgu | Düzeltme |
+|---|---|
+| 🎯 tier kapısından bağımsızdı: canlı 6 tetiğin hiçbiri podyum-uygun değildi (düşenler, geç kalınmışlar) | `actionable` (rütbe/kapı) şartı; destek tier belli olduktan sonra; arayüzde 🎯 yalnız etkin tetikte |
+| Yüzdelik tetik sakin günde de hep birkaç varlık işaretliyor (BIST hacim medyanı 0.74 iken 🎯) | mutlak taban (hacim oranı >= 1.2, CMF > 0) |
+| Tetik yalnız kriptoda test edildi | NASDAQ/BIST "ölçülmedi": destek yok, ipucu dürüst |
+| `MEASURED` sayıları kaynaksızdı | `tools/mtf_trigger_study.py` (yeniden üretilebilir, bootstrap GA, yarı yarıya) |
+| Kapalı piyasa bayat veriyle tetik/kayıt üretiyordu | kapalı piyasa kesite ve panele girmez |
+| Katman normalizasyonu ağırlık küçülmesini siliyordu | payda tabanı (ön ağırlığın %50'si) |
+| Saatlik IC'ler 4 kat örtüşüp t'yi şişiriyordu; gürültüde işaret dönüyordu | 4 saatte bir örnekleme, işaret çevirme >= 24 gözlem ve |t| >= 3 (saf gürültü testi) |
+| Bozuk panel dosyası sessizce MTF'i kapatıyordu | şema doğrulama + `weights_fn` hatasında ön bilgiye dönüş |
+| Panel yazımı olay döngüsünü ~0.5 sn bloklardı; deploy canlı paneli yerel dosyayla eziyordu | arka plan iş parçacığı + 30 dk; deploy'da panel/saat/olay dosyaları hariç |
+| Eksik `mtf`'de harman RSI "rsi_1h" diye etiketleniyordu | etiketlenmez; <4 özellikli varlık için kanıt yok |
+| DİP AVCISI kopya satırı rank_bridge'de gerçek satırı eziyordu | kopya satır ezmez |
+| Testler sahte sütun ofseti kullanıyordu (gerçek 75/81) | gerçek `fetch` ile gönderilen sütun sayısından doğrulanır; test panelleri izole |
+
+**Bilinen sınırlar / karar sizde:** (1) Tüm sonuçlar tek rejimli ~30 günlük (kısa) ve 166 günlük (uzun) örnek; evren bugünün en likit çiftleri (hayatta kalma yanlılığı olası). (2) Günlük değişim bilgisi router'da hâlâ 4-5 yerde sayılıyor (slice_change, geç kalındı kapısı, state_bonus, FOMO tavanı, tepe geri çekilmesi): çift sayım temizliği ayrı, daha büyük bir yeniden tasarım. (3) Hisse tier kapısı (runway >= %4) hisselerde pratikte kapalı görünüyor (kapalı piyasa anlık görüntüsünde ölçüldü; açık piyasada yeniden ölçülmeli). (4) "Yükselmemiş" ilkesi ile veri çelişiyor: tetik, kendi oynaklığına göre zaten güçlü varlıklarda biraz daha iyi çalıştı (lift ~1.55-1.8 vs ~1.25-1.35); tier kapısı admin ilkesini korur, bu gerilim bilgi olarak raporlanır.
+Testler: `test_mtf_evidence` (53), `test_router_live_matrix` (45), `test_frontend_dashboard` (52) + önceki tüm paketler geçti.

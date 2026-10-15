@@ -721,6 +721,7 @@ async def get_live_buy_sell_wait_matrix():
             "xray_window_min": data.get("xray_window_min"),
             "xray_imbalance": data.get("xray_imbalance"),
             "xray_source": data.get("xray_source"),
+            "mtf_raw": data.get("mtf"),
             "adx": adx_value if data.get("adx") is not None else None,
             "cmf": cmf_value if data.get("cmf") is not None else None,                    # ← Kurumsal para akışı
             "atr_pct": atr_pct_value if data.get("atr_pct") is not None else None,             # ← Dinamik TP için ATR
@@ -744,6 +745,22 @@ async def get_live_buy_sell_wait_matrix():
     confidence_data = experience_memory_engine.get_asset_confidence_index()
     confidence_map = {item["symbol"].upper(): item for item in confidence_data}
     
+    # [R12] ÇOK ZAMAN DİLİMLİ KANIT: göstergeler kendi zaman diliminde (ortalama YOK), piyasa grubu kesitinde yüzdelik; katman payları
+    # mikro %40 / ara %35 / makro %25; katman içi ağırlık canlı ölçümle (feature_lab) uyarlanır. Kesit <10 varlıksa eski mutlak-bant mantığı.
+    try:
+        from services.engine import mtf_evidence as _mtf
+        from services.engine.feature_lab import feature_lab as _flab
+        _ev_rows = {r_["symbol"].upper(): dict(r_, mtf=r_.get("mtf_raw")) for r_ in matrix_results
+                    if r_.get("decision_gate") != "DATA_BLOCKED" and r_.get("is_market_open") and not r_.get("is_reversal")}
+        mtf_ev = _mtf.cross_section(_ev_rows, weights_fn=_flab.weights)
+        try:
+            _flab.record(_ev_rows)
+        except Exception as _fe:
+            logger.debug(f"[FEATURE LAB] kayıt atlandı: {_fe}")
+    except Exception as _me:
+        logger.warning(f"[MTF] kanıt hesaplanamadı, eski mantık: {_me}")
+        _mtf, mtf_ev = None, {}
+
     for m in matrix_results:
         sym = m["symbol"].upper()
         ai_data = confidence_map.get(sym, {})
@@ -896,6 +913,17 @@ async def get_live_buy_sell_wait_matrix():
         # Nihai Hacim+CMF dilim skoru (piyasaya özel ağırlıklar ile)
         slice_volume = ((vol_raw * vol_weight) + (cmf_raw * cmf_weight)) * 25.0
 
+        # [R12] MTF kanıt dilimi: eski RSI(15m/1h HARMANI) + hacim/CMF(15m) dilimlerini (toplam 45 puan) değiştirir. Çifte sayım yok.
+        _ev = mtf_ev.get(sym) if mtf_ev else None
+        slice_mtf = 0.0
+        if _ev and _ev.get("available"):
+            slice_mtf = _mtf.score01(_ev) * 45.0
+            m["mtf"] = {"composite": _ev["composite"], "layers": _ev["layers"], "coverage": _ev["coverage"], "trigger": _ev["trigger"],
+                        "htf": _mtf.htf_context(_ev), "weights_mode": _ev["weights_mode"], "pts": round(slice_mtf, 2)}
+            slice_rsi, slice_volume = 0.0, 0.0
+        else:
+            m["mtf"] = None
+
 
         # ── DİLİM 3: TEKNİK İNDİKATÖRLER (%20) ──────────────────────────────
         # ADX, Stoch K, SuperTrend, Gün içi fiyat pozisyonu
@@ -978,6 +1006,7 @@ async def get_live_buy_sell_wait_matrix():
 
         # ── NİHAİ SKOR: 6 DİLİMİN ORANSAL TOPLAMI ───────────────────────────
         base_raw_score = (
+            slice_mtf        +  # %45 (MTF kanıt) — varsa RSI+Hacim/CMF dilimlerinin yerine
             slice_rsi        +  # %20
             slice_volume     +  # %25
             slice_technical  +  # %20
@@ -1222,6 +1251,13 @@ async def get_live_buy_sell_wait_matrix():
         except Exception:
             _nw = {"scanned": False, "items": [], "pts": 0.0, "score": 0.0, "n": 0, "sources": [], "evidence_ok": False}
         smoothed_score += _nw["pts"]
+        # [R12] MUAZZAM TETİK sıralama desteği: yalnız (a) tetik, (b) ÖLÇÜLMÜŞ piyasa (kripto), (c) rütbe 2+ / giriş izni var / geç kalınmamış.
+        # Düşen (PANIC_DUMP), tuzak veya geç kalınmış varlık 'hacim sıçraması' yaşasa da destek ALMAZ (rütbe 0/1 kapısı korunur).
+        if m.get("mtf"):
+            _trg = m["mtf"]["trigger"]
+            _trg["actionable"] = bool(tier >= 2 and m.get("decision_gate") == "ALLOW_ENTRY" and semantic_phase not in _fr.LATE_PHASES)
+            m["mtf"]["boost_pts"] = round(_mtf.TRIGGER_BOOST * 45.0, 2) if _mtf.boost_active({"trigger": _trg}) else 0.0
+            smoothed_score += m["mtf"]["boost_pts"]
         m["news_scanned"] = bool(_nw["scanned"])
         m["news_n"] = _nw["n"]
         m["news_score"] = _nw["score"] if _nw["evidence_ok"] else None
@@ -1281,6 +1317,7 @@ async def get_live_buy_sell_wait_matrix():
         # Dilim dağılımını sakla
         m["score_breakdown"] = {
             "news_pts": m.get("news_pts", 0.0),
+            "mtf_evidence":  round(slice_mtf, 2),
             "rsi_momentum":  round(slice_rsi, 2),
             "volume_cmf":    round(slice_volume, 2),
             "technical":     round(slice_technical, 2),

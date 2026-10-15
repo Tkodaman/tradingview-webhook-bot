@@ -69,6 +69,9 @@ except Exception:
     stub("fastapi", APIRouter=_AR, HTTPException=Exception, Request=object, Query=lambda *a, **k: None, Body=lambda *a, **k: None)
 
 import routers.market_router as MR
+import tempfile as _tf
+from services.engine.feature_lab import feature_lab as _FL
+_FL.data_dir = _tf.mkdtemp(); _FL.path = os.path.join(_FL.data_dir, "feature_panel.json"); _FL.snaps = []   # repo data/ klasörünü kirletme
 from services.engine import rank_bridge
 
 PASS = 0
@@ -171,7 +174,7 @@ ok("geri test: girdi sırasından bağımsız (adil)", viol["perm"] == 0, str(vi
 ok("geri test: yeterli podyum örneği", n_snap >= 100, str(n_snap))
 mc, mr, nc, nr = statistics.fmean(top_chg), statistics.fmean(top_rsi), statistics.fmean(naive_chg), statistics.fmean(naive_rsi)
 print(f"  geri test özeti: {n_snap} anlık görüntü | podyum ort. değişim %{mc:+.2f}, RSI {mr:.1f} | (kapısız skor-sıralaması: %{nc:+.2f}, RSI {nr:.1f})")
-ok("geri test: kapılı podyum kapısızdan daha 'yükselmemiş'", mc < nc and mr < nr + 0.01, f"{mc} {nc} {mr} {nr}")
+ok("geri test: kapılı podyum kapısızdan daha 'yükselmemiş' (değişim) ve aşırı alımda değil (RSI<=58; MTF skor düşük RSI'ı zaten öne alır)", mc < nc and mr <= 58.0, f"{mc} {nc} {mr} {nr}")
 
 # Eklenti-1 uçtan uca: arena dosyası -> router okuyucusu
 import json, tempfile
@@ -241,4 +244,51 @@ ltm.shadow_positions.clear()
 res4 = run()
 by4 = {r["symbol"]: r for r in (res4.get("CRYPTO") or res4["grouped"]["CRYPTO"])}
 ok("boğa rejiminde kapı NORMAL", all(r["loss_guard"]["mode"] == "NORMAL" for r in by4.values() if r.get("loss_guard")))
+# ── [R12] MTF kanıt dilimi router entegrasyonu (kesit >= 10 varlık): RSI+Hacim/CMF dilimlerinin YERİNE geçer
+LIVE.clear(); ltm.shadow_positions.clear(); _arch.archive_history = []
+LGd.current_regime = lambda: "TRENDING_BULL"; LGd._cache["k"] = None
+import random as _rnd
+_rnd.seed(3)
+def mtf_raw(i, vol=1.0, cmf15=0.0):
+    return {"rsi_15": 50.0, "cmf_15": cmf15, "rsi_1h": 45.0 + i % 9, "cmf_1h": 0.0 + (i % 5) * 0.02, "macd_1h": 0.0, "dist_ema20_1h": 0.0,
+            "rsi_5": 50.0, "cmf_5": 0.0, "volr_5": vol, "rsi_4h": 45.0 + i % 11, "cmf_4h": 0.0, "dist_ema200_4h": 0.0, "rsi_1d": 50.0, "cmf_1d": 0.0, "dist_ema200_1d": 2.0}
+for i in range(24):
+    mk(f"M{i:02d}USDT", "CRYPTO", mtf=mtf_raw(i, vol=0.5 + i * 0.1, cmf15=-0.2 + i * 0.015))
+mk("TRIGUSDT", "CRYPTO", mtf=mtf_raw(3, vol=9.0, cmf15=0.30))          # hacim ve CMF kesitte en üst: tetik
+mk("BLOCKEDUSDT", "CRYPTO", mtf=mtf_raw(3, vol=9.0, cmf15=0.30), _stale=True)
+res5 = run()
+by5 = {r["symbol"]: r for r in (res5.get("matrix") or res5["grouped"]["CRYPTO"])}
+ok("kesit>=10: satırlar mtf kanıtı taşır", by5["M10USDT"]["mtf"] is not None and set(by5["M10USDT"]["mtf"]["layers"]) == {"micro", "inter", "macro"})
+bd = by5["M10USDT"]["score_breakdown"]
+ok("MTF dilimi aktif; eski RSI+Hacim/CMF dilimleri SIFIR (çifte sayım yok)", bd["mtf_evidence"] > 0 and bd["rsi_momentum"] == 0 and bd["volume_cmf"] == 0, str(bd))
+ok("MTF dilimi en çok 45 puan", all((r.get("score_breakdown") or {}).get("mtf_evidence", 0) <= 45.0 + 1e-6 for r in by5.values()))
+ok("muazzam tetik varlığı işaretlenir ve +%10 destek alır", by5["TRIGUSDT"]["mtf"]["trigger"]["muazzam"] is True and by5["M10USDT"]["mtf"]["trigger"]["muazzam"] is False)
+ok("veri-bloklu varlık kesite/skora girmez (mtf yok, skor 0)", by5["BLOCKEDUSDT"]["mtf"] is None and by5["BLOCKEDUSDT"]["rank_key"] == 0.0)
+ok("yüksek mikro kanıt (CMF+hacim) düşük olandan yüksek kompozit alır", by5["M22USDT"]["mtf"]["composite"] > by5["M01USDT"]["mtf"]["composite"])
+_rk = sorted([r for r in by5.values() if r["symbol"].startswith("M") and r["tier"] == by5["M22USDT"]["tier"]], key=lambda r: r["rank_key"])
+ok("aynı rütbede sıralama MTF kanıtını izler", by5["M22USDT"]["rank_key"] >= by5["M01USDT"]["rank_key"], str((by5['M22USDT']['rank_key'], by5['M01USDT']['rank_key'])))
+# [R12-düzeltme] tetik tier kapısına bağlı + kapalı piyasa kesite girmez
+tg = by5["TRIGUSDT"]
+ok("tetik 'actionable' = rütbe>=2 & giriş izni & geç kalınmamış", tg["mtf"]["trigger"]["actionable"] == (tg["tier"] >= 2 and tg["decision_gate"] == "ALLOW_ENTRY" and tg["momentum_phase"] not in ("LATE_MOMENTUM", "TRAP_DISTRIBUTION", "PANIC_DUMP")), str((tg["tier"], tg["momentum_phase"])))
+ok("kripto + actionable tetik: sıralama desteği +4.5 puan (tetikli varlık gerçekten actionable: test anlamlı)", tg["mtf"]["trigger"]["actionable"] is True and tg["mtf"]["boost_pts"] == 4.5 and tg["mtf"]["trigger"]["measured"] is True, str((tg["tier"], tg["momentum_phase"], tg["mtf"]["trigger"])))
+LIVE.clear()
+for i in range(24):
+    mk(f"L{i:02d}USDT", "CRYPTO", mtf=mtf_raw(i, vol=0.5 + i * 0.1, cmf15=-0.2 + i * 0.015))
+mk("LATETRIGUSDT", "CRYPTO", mtf=mtf_raw(3, vol=9.0, cmf15=0.30), change_pct=4.0, rsi=72.0, high=107, low=99, candle_high=107, price=106.0)
+res7 = run()
+by7 = {r["symbol"]: r for r in (res7.get("matrix") or [])}
+lt = by7["LATETRIGUSDT"]
+ok("geç kalınmış varlık hacim/CMF sıçraması yaşasa da DESTEK ALMAZ (tier<2 / LATE)", lt["mtf"]["trigger"]["muazzam"] is True and lt["mtf"]["trigger"]["actionable"] is False and lt["mtf"]["boost_pts"] == 0.0, str((lt["tier"], lt["momentum_phase"], lt["mtf"]["trigger"])))
+LIVE.clear()
+for i in range(20):
+    mk(f"BIS{i:02d}", "BIST", mtf=mtf_raw(i, vol=0.5 + i * 0.1, cmf15=-0.2 + i * 0.015))
+res8 = run()
+by8 = {r["symbol"]: r for r in (res8.get("matrix") or []) if r["symbol"].startswith("BIS")}
+ok("kapalı piyasa (BIST kapalı): kesite/yüzdeliğe GİRMEZ (bayat mikro veri tetik üretmesin)", by8 and all(r.get("mtf") is None for r in by8.values()), str([r.get("mtf") for r in list(by8.values())[:1]]))
+LIVE.clear()
+for i in range(4):
+    mk(f"F{i}USDT", "CRYPTO", mtf=mtf_raw(i))
+res6 = run()
+by6 = {r["symbol"]: r for r in (res6.get("matrix") or res6["grouped"]["CRYPTO"])}
+ok("kesit<10: eski mutlak-bant mantığına düşer (mtf None, eski dilimler dolu)", all(r.get("mtf") is None for r in by6.values() if r["symbol"].startswith("F")) and by6["F1USDT"]["score_breakdown"]["rsi_momentum"] > 0)
 print(f"\nTAMAM: {PASS} kontrol geçti")

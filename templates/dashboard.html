@@ -3443,6 +3443,28 @@
 
         // <FAIR_RANK_VIEW_START>
         // [R6] Kutucuk kararları için SAF yardımcılar (Node/tarayıcı testleri bu bloğu doğrudan çalıştırır).
+        // ── [R12] ÇOK ZAMAN DİLİMLİ KANIT rozeti: mikro(5-15m) / ara(1h) / makro(4h-1G) katmanları + muazzam tetik (veri yoksa gösterilmez)
+        function mtfBadgeHtml(item) {
+            const m = item && item.mtf;
+            if (!m || !m.layers) return '';
+            const arrow = v => (v === null || v === undefined) ? '·' : (v > 0.15 ? '▲' : (v < -0.15 ? '▼' : '●'));
+            const col = v => (v === null || v === undefined) ? '#64748b' : (v > 0.15 ? '#4ade80' : (v < -0.15 ? '#f87171' : '#94a3b8'));
+            const L = m.layers;
+            const f = v => (v === null || v === undefined) ? '—' : (v >= 0 ? '+' : '') + Number(v).toFixed(2);
+            const part = (lab, v) => '<span style="color:' + col(v) + ';">' + lab + arrow(v) + '</span>';
+            const trig = !!(m.trigger && m.trigger.muazzam && m.trigger.actionable && m.trigger.measured);
+            const spike = !!(m.trigger && m.trigger.muazzam && !trig);
+            let tip = 'Çok zaman dilimli kanıt (piyasa kesit yüzdeliği, ortalama YOK): Mikro 5-15m ' + f(L.micro) + ' • Ara 1h ' + f(L.inter) + ' • Makro 4h-1G ' + f(L.macro) +
+                ' • Bileşik ' + Number(m.composite).toFixed(2) + ' • Skora payı ' + Number(m.pts || 0).toFixed(1) + '/45 puan • Ağırlık: ' + (m.weights_mode === 'ADAPTIVE' ? 'canlı ölçümle uyarlanmış' : 'ön bilgi');
+            if (m.trigger) tip += ' • Hacim %' + Math.round((m.trigger.vol_q || 0) * 100) + ', CMF(15m) %' + Math.round((m.trigger.cmf_q || 0) * 100);
+            if (trig) tip += ' → MUAZZAM TETİK (geri test, YALNIZ kripto, 60 sembol, tek rejimli 30 gün: kendi oynaklığına göre büyük yukarı hareketi daha sık yakaladı; garanti DEĞİL)';
+            if (spike) tip += ' • Hacim/CMF sıçraması var AMA ' + (!m.trigger.measured ? 'bu piyasada tetik ÖLÇÜLMEDİ (geri test yalnız kripto)' : 'rütbe/kapı uygun değil (geç kalınmış, düşüş ya da giriş izni yok)') + ': sıralamaya destek verilmedi';
+            if (m.trigger && m.trigger.xr_exhaustion) tip += ' • UYARI: XR aşırı uçta (geri testte aşırı XR tükeniş gibi davrandı)';
+            const html = ' <span class="mtf-chip" style="display:inline-flex; gap:2px; align-items:center; font-size:8.5px; font-weight:800; margin-right:4px; padding:0 4px; height:16px; line-height:1; border-radius:3px; flex-shrink:0; border:1px solid ' +
+                (trig ? '#fbbf24' : '#33415588') + ';" title="' + _escHtml(tip) + '">' + (trig ? '<span style="color:#fbbf24;">🎯</span>' : (spike ? '<span style="color:#64748b;" title="sıçrama (destek yok)">⚡</span>' : '')) +
+                part('μ', L.micro) + part('H', L.inter) + part('M', L.macro) + '</span>';
+            return html;
+        }
         // ── [R9] GERÇEK HABER: kutucuk rozeti + tıklanınca haber paneli (yalnız gerçek kaynaklar; veri yoksa uydurma yok) ──
         function _escHtml(t) { return String(t === null || t === undefined ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
         function newsBadgeHtml(item) {
@@ -3458,8 +3480,9 @@
                 label = '📰' + item.news_n + (pts ? (pts > 0 ? ' +' : ' ') + pts.toFixed(1) : '');
                 tip = item.news_n + ' haber • sıralamaya payı ' + (pts >= 0 ? '+' : '') + pts.toFixed(1) + ' puan (sınır −4/+3)';
             }
+            let bg = color === '#4ade80' ? 'rgba(74, 222, 128, 0.15)' : (color === '#f43f5e' ? 'rgba(244, 63, 94, 0.15)' : 'rgba(100, 116, 139, 0.15)');
             if (item.news_top) tip += ' • ' + _escHtml(item.news_top);
-            return ' <span class="news-chip" data-sym="' + sym + '" style="cursor:pointer; display:inline-flex; align-items:center; color:' + color + '; border:1px solid ' + color + '55; padding:1px 4px; border-radius:4px; font-weight:700; font-size:9px; margin-left:4px;" title="' + tip + '" onclick="openNewsPanel(this.dataset.sym, event)">' + label + '</span>';
+            return '<span class="news-chip" data-sym="' + sym + '" style="cursor:pointer; display:inline-flex; align-items:center; gap:2px; color:' + color + '; background:' + bg + '; border:1px solid ' + color + '44; padding:0 4px; height:16px; border-radius:3px; font-weight:700; font-size:8.5px; flex-shrink:0; line-height:1; user-select:none;" title="' + tip + '" onclick="openNewsPanel(this.dataset.sym, event)">' + label + '</span>';
         }
         async function openNewsPanel(sym, ev, refresh) {
             if (ev) { ev.stopPropagation(); }
@@ -3868,13 +3891,13 @@
                 let box = document.getElementById('heatmap-box-' + item.symbol);
                 const currentLayoutVer = box ? box.dataset.layoutVer : null;
 
-                if (!box || currentLayoutVer !== 'v_classic_screenshot_v4') {
+                if (!box || currentLayoutVer !== 'v_classic_screenshot_v5') {
                     if (!box) {
                         box = document.createElement('div');
                         box.id = 'heatmap-box-' + item.symbol;
                     }
                     box.dataset.symbol = item.symbol;
-                    box.dataset.layoutVer = 'v_classic_screenshot_v4';
+                    box.dataset.layoutVer = 'v_classic_screenshot_v5';
                     box.onclick = () => { document.getElementById('newPosSymbol').value = item.symbol; openNewPositionModal(); };
                     
                     // FERAHLATILMIŞ 3 SATIRLI DİZAYN (ORANSAL BÜYÜTÜLMÜŞ, NEFES ALAN VE SOLA YANAŞIK İÇ DÜŞÜNCE)
@@ -3892,9 +3915,12 @@
                             '<div class="vol-rsi" style="display:flex; align-items:center; gap:4px; overflow:hidden;"></div>' +
                             '<div class="hedef-price" style="display:flex; align-items:center; gap:4px; flex-shrink:0;"></div>' +
                         '</div>' +
-                        '<div class="card-line-3" style="display:flex; align-items:center; justify-content:flex-start; font-size:10px; overflow:hidden; white-space:nowrap; color:#94a3b8; gap:5px;">' +
-                            '<span class="status-dot" style="width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0;"></span>' +
-                            '<span class="ai-rec-text" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; flex:1; text-align:left;"></span>' +
+                        '<div class="card-line-3" style="display:flex; align-items:center; justify-content:space-between; font-size:10px; overflow:hidden; white-space:nowrap; color:#94a3b8; gap:6px;">' +
+                            '<div style="display:flex; align-items:center; gap:5px; min-width:0; flex:1; overflow:hidden;">' +
+                                '<span class="status-dot" style="width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0;"></span>' +
+                                '<span class="ai-rec-text" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; text-align:left;"></span>' +
+                            '</div>' +
+                            '<div class="news-badge-wrap" style="flex-shrink:0; display:inline-flex; align-items:center;"></div>' +
                         '</div>';
                 }
 
@@ -4018,7 +4044,7 @@
                     volRsiEl.innerHTML = 
                         '<span>RSI(MTF):<span style="color:' + rsiColor + '; font-weight:700;">' + rsiStr + '</span></span>' +
                         '<span>Hac:<span style="color:#e2e8f0; font-weight:700;">' + volStr + (volVal !== null ? 'x' : '') + '</span></span>' +
-                        xrayStr + newsBadgeHtml(item);
+                        xrayStr;
                 }
 
                 const hedefPriceEl = box.querySelector('.hedef-price');
@@ -4065,6 +4091,11 @@
                     recEl.innerText = aiRec;
                     recEl.style.color = reasonColor;
                     recEl.title = aiRec;
+                }
+
+                const newsWrapEl = box.querySelector('.news-badge-wrap');
+                if (newsWrapEl) {
+                    newsWrapEl.innerHTML = mtfBadgeHtml(item) + newsBadgeHtml(item);
                 }
                 
                 // TITREME VE AKIŞKANLIK FIX: Kutu mevcutsa DOM'dan koparmadan sırasını CSS ile değiştir
