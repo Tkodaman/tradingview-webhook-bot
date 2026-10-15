@@ -371,3 +371,14 @@ Veri: 60 likit USDT çifti; 5m (14 gün), 15m (30 gün), 1h (41 gün), 4h (166 g
 
 **Bilinen sınırlar / karar sizde:** (1) Tüm sonuçlar tek rejimli ~30 günlük (kısa) ve 166 günlük (uzun) örnek; evren bugünün en likit çiftleri (hayatta kalma yanlılığı olası). (2) Günlük değişim bilgisi router'da hâlâ 4-5 yerde sayılıyor (slice_change, geç kalındı kapısı, state_bonus, FOMO tavanı, tepe geri çekilmesi): çift sayım temizliği ayrı, daha büyük bir yeniden tasarım. (3) Hisse tier kapısı (runway >= %4) hisselerde pratikte kapalı görünüyor (kapalı piyasa anlık görüntüsünde ölçüldü; açık piyasada yeniden ölçülmeli). (4) "Yükselmemiş" ilkesi ile veri çelişiyor: tetik, kendi oynaklığına göre zaten güçlü varlıklarda biraz daha iyi çalıştı (lift ~1.55-1.8 vs ~1.25-1.35); tier kapısı admin ilkesini korur, bu gerilim bilgi olarak raporlanır.
 Testler: `test_mtf_evidence` (53), `test_router_live_matrix` (45), `test_frontend_dashboard` (52) + önceki tüm paketler geçti.
+
+---
+## 13. TUR — Haftalık otomatik MTF doğrulama (her Salı 13:30 TSİ)
+
+**Amaç:** geri test tek rejimli bir örneğe dayanıyor; rejim değişince katmanlı skorun ve 🎯 tetiğin ölçülen üstünlüğü kaybolabilir. Bot bunu her hafta kendisi yeniden ölçer.
+- **Zamanlama** (`services/engine/weekly_research.py`): Salı 13:30 Europe/Istanbul (UTC+3; yaz/kış saati yok). Bot o saatte kapalıysa aynı Salı günü açılınca yakalar; kaçırılan hafta sonraki Salı'ya kalır. Aynı hafta ikinci kez çalışmaz (durum dosyası `data/weekly_research_state.json`, yeniden başlatmada da korunur).
+- **Hat** (`tools/mtf_weekly.py`, AYRI süreç, `nice -n 15`, en çok 100 dk): gerçek Binance mumları indir -> kısa örnek (30 gün) -> uzun örnek (166 gün) -> tetik çalışması (bootstrap GA, yarı yarıya) -> `data/research/summary.json`; ağır ara dosyalar silinir.
+- **Sapma uyarısı:** tetik 4sa lift'inin %95 GA alt sınırı <= 1.0, ölçülen değerden >%25 sapma, yarı örneklerden biri < 1.1, katmanlı skor eski skordan iyi değil -> Telegram'da UYARI; ayrıca geçen haftaya göre fark.
+- **Hata yolu:** hat başarısız/zaman aşımı -> Telegram'a HATA, sayı uydurulmaz; aynı hafta tekrar denenmez.
+- **Uçlar:** `GET /api/engine/weekly-research` (sonraki çalışma, son sonuç), `POST /api/engine/weekly-research/run` (elle başlat; bu haftanın hakkını tüketir).
+Test: `tests/test_weekly_research.py` (37: zamanlama/saat dilimi/hafta kilidi/yeniden başlatma, sapma kuralları, rapor, hata ve eşzamanlılık yolları).

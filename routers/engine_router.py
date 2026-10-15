@@ -284,6 +284,24 @@ def market_sniffer_snapshot():
     return market_sniffer.snapshot()
 
 
+@router.get("/engine/weekly-research")
+def weekly_research_status():
+    """Haftalık MTF doğrulama zamanlayıcısı: sonraki çalışma (Salı 13:30 TSİ), son sonuç ve uyarılar."""
+    from services.engine.weekly_research import weekly_research
+    return weekly_research.status()
+
+
+@router.post("/engine/weekly-research/run")
+async def weekly_research_run_now():
+    """Haftalık hattı ŞİMDİ başlat (arka planda; durum için GET /engine/weekly-research). Bu haftanın hakkını tüketir."""
+    import asyncio
+    from services.engine.weekly_research import weekly_research
+    if weekly_research.running:
+        return {"started": False, "reason": "zaten çalışıyor"}
+    asyncio.create_task(weekly_research.run_once())
+    return {"started": True, "note": "Yaklaşık 20-40 dk sürer; bitince Telegram'a özet gider."}
+
+
 @router.get("/engine/mtf-lab")
 def mtf_lab_state():
     """Çok zaman dilimli kanıt laboratuvarı: canlı panel durumu, özellik IC'leri (+4sa), uyarlanmış ağırlıklar, geri test sabitleri."""

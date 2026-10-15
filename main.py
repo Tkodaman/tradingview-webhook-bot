@@ -411,6 +411,13 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- HAFTALIK MTF DOĞRULAMA (her Salı 13:30 TSİ; ayrı süreç, düşük öncelik) ---
+    try:
+        from services.engine.weekly_research import weekly_research
+        asyncio.create_task(weekly_research.run_loop())
+    except Exception as e:
+        logger.error(f"[STARTUP] Haftalık araştırma zamanlayıcısı başlatılamadı: {e}")
+
     # --- PİYASA KOKLAMA LABORATUVARI (seans/tehdit/olay-tepki, bağlam bazlı öğrenme) ---
     try:
         from services.engine.market_sniffer import market_sniffer

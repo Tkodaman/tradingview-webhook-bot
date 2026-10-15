@@ -65,9 +65,9 @@ def klines(symbol, interval, total):
     return out
 
 
-def main(path, workers=6):
+def main(path, workers=6, n=80):
     from concurrent.futures import ThreadPoolExecutor
-    syms = universe()
+    syms = universe(n)
     print(f"evren: {len(syms)} sembol: {syms[:8]}...", flush=True)
     data = {"symbols": syms, "fetched_at": time.time(), "klines": {}}
 

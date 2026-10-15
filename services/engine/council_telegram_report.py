@@ -51,6 +51,7 @@ CHANGELOG: List[tuple] = [
     ("T11", "Folklor 'Kanlı Pazartesi/Salı trend günü' puanları kaldırıldı: yalnız ölçülmüş bağlam beklentisi (n>=8 puan, n>=30 lot [0.6,1.15])"),
     ("T12", "Çok zaman dilimli kanıt: RSI/CMF/hacim/EMA200 her zaman diliminde AYRI (5m-15m mikro, 1h ara, 4h-1G makro), kesit yüzdeliği, canlı ölçümle uyarlanan pay oranları; geri test: sıralama IC≈0 -> +0.03..0.05"),
     ("T12", "Muazzam tetik (hacim>=%90 & CMF>=%70): geri testte büyük hareketi 1.7-1.9x daha sık yakaladı; XR aşırı ucu faydasız bulundu (tükeniş uyarısı)"),
+    ("T13", "Haftalık otomatik MTF doğrulama: her Salı 13:30 (TSİ) gerçek Binance mumlarıyla geri test yenilenir; tetik/katmanlı skor üstünlüğü kaybolursa Telegram'da uyarı"),
     ("T8", "2 saatlik otomatik Telegram konsey raporu (bu mesaj) devreye alındı"),
 ]
 CHANGELOG_SHOW = 6
