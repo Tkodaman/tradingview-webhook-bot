@@ -1125,6 +1125,8 @@ async def get_live_buy_sell_wait_matrix():
         _band["btc_adj"] = _c4_rel is not None and _raw.get("chg_4h") is not None and abs(_c4_rel - float(_raw.get("chg_4h"))) > 1e-6
         m["band"] = _band
         accel_list = _fr.accel_reasons(_raw.get("chg_1h"), _c4_rel, None, m.get("market") or "CRYPTO", scale=_band["scale"])
+        # KIYAS: eski sabit kural (ölçek 1.0, mutlak 4s) ne derdi? Tahta raporu bandın kâra katkısını buradan ölçer.
+        m["accel_static"] = _fr.accel_reasons(_raw.get("chg_1h"), _raw.get("chg_4h"), None, m.get("market") or "CRYPTO")
         is_accelerated = bool(accel_list)
         m["accel"] = accel_list
         _tp_ = _rs_ = _sq_ = _cat_ = None

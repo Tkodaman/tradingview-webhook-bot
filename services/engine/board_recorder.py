@@ -30,7 +30,11 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "catalyst": it.get("catalyst"), "persist_s": it.get("persist_s"), "cell_pts": it.get("cell_pts"), "entry_ready": it.get("entry_ready"),
             "rank_delta": it.get("rank_delta"), "podium": bool(it.get("podium_eligible")), "late": bool(it.get("is_late_fomo")),
             "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h"),
-            "social": it.get("social_pulse"), "news_pulse": it.get("news_pulse")}   # sosyal/haber nabzı: puana etkisiz gözlem (etki ölçülecek)
+            "social": it.get("social_pulse"), "news_pulse": it.get("news_pulse"),   # sosyal/haber nabzı: puana etkisiz gözlem (etki ölçülecek)
+            # dinamik bant (dynamic_bands): ölçek + kaynağı + statik kuralın hükmü -> rapor bandın etkisini ayırır
+            "vol_d": it.get("vol_d"), "band_scale": (it.get("band") or {}).get("scale"), "band_k": (it.get("band") or {}).get("k_vol"),
+            "band_src": (it.get("band") or {}).get("src"), "band_tape": (it.get("band") or {}).get("tape"),
+            "accel_static": it.get("accel_static") or []}
 
 
 class BoardRecorder:

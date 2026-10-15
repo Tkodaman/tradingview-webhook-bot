@@ -3,13 +3,16 @@ TAHTA ÇIKTI RAPORU — yarış listesindeki adaylar gerçekten NET +%X'e (stopa
 ====================================================================================================================
 Çalıştır:
   python tools/board_outcome_report.py [data/board_snapshots.jsonl] [--target 4.0] [--sl 2.0] [--hold 180] [--cost 0.2]
-                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json]
+                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json] [--band-exits]
 
 Girdi: services/engine/board_recorder.py'nin yazdığı jsonl (tahta anlık görüntüleri; VPS'te data/board_snapshots.jsonl).
 Her örnek için girişten sonraki 5 dk mumları alınır; etiket yol-bağımlıdır (önce TP mi SL mi; aynı mumda ikisi = SL, muhafazakâr).
 Örnekler (sembol, faz) başına 30 dk'da bir seyreltilir (ardışık turlar bağımsız değildir). Raporlanan dilimler:
   faz, sıra kovası, giriş-hazır (kalıcılık), gerçek yol kovası, günlük değişim kovası, RSI kovası, 4s değişim kovası.
 Okuma kuralı: 'hit_lo' (Wilson alt sınır) başabaş isabetin ÜSTÜNDE değilse o dilimin kârlı olduğu KANITLANMAMIŞTIR.
+Dinamik bant (dynamic_bands): 'bant ölçeği' ve 'bant etkisi' dilimleri. 'bant etkisi' = sabit kural ivme yüzünden geç derdi ama bant
+ise kabul etti (GENİŞLETTİ) / bant sıkılaştırdı / ikisi aynı. --band-exits: her örnek kendi oynaklığından TP/SL ile (canlıdaki gibi)
+etiketlenir; o zaman başabaş satır başına değişir, ortalama net'e bakın.
 Eşik ayarı için yalnız n >= 30 dilimlere güven; küçük n = gürültü. Bu araç hiçbir şeyi otomatik değiştirmez.
 """
 import json
@@ -68,7 +71,32 @@ DIMS = {
     "günlük chg %": lambda r: bucket(r.get("chg"), (0, 1.5, 3, 6), ("<0", "0-1.5", "1.5-3", "3-6", "6+")),
     "RSI": lambda r: bucket(r.get("rsi"), (45, 55, 62), ("<45", "45-55", "55-62", "62+")),
     "4s chg %": lambda r: bucket(r.get("chg_4h"), (0, 1, 3), ("<0", "0-1", "1-3", "3+")),
+    "bant ölçeği": lambda r: ("veri yok" if r.get("band_scale") is None or r.get("band_src") != "VOL_D"
+                              else bucket(r.get("band_scale"), (0.85, 1.15, 1.6), ("<0.85 sakin", "0.85-1.15 tipik", "1.15-1.6 oynak", "1.6+ çok oynak"))),
+    "bant etkisi": lambda r: band_effect(r),
 }
+
+
+def band_effect(r):
+    """Sabit ivme kuralı ile bandın hükmü farklı mı? (yalnız bant alanları kaydedilmiş örnekler)"""
+    if "accel_static" not in r or r.get("band_src") is None:
+        return "kayıt yok"
+    st, dy = bool(r.get("accel_static")), bool(r.get("accel"))
+    if st and not dy:
+        return "GENİŞLETTİ"
+    if dy and not st:
+        return "SIKILAŞTIRDI"
+    return "aynı (geç)" if st else "aynı (temiz)"
+
+
+def exits_for(r, target, sl, cost, band_exits):
+    """(net hedef, stop). --band-exits ve oynaklık ölçülmüşse canlıdaki bant TP/SL'si; aksi halde sabit."""
+    if band_exits and r.get("vol_d"):
+        from services.engine.dynamic_bands import vol_tp_sl
+        v = vol_tp_sl(r.get("vol_d"), "CRYPTO", r.get("band_tape"))
+        if v:
+            return max(0.3, v["tp"] - cost), v["sl"]
+    return target, sl
 
 
 def main():
@@ -77,6 +105,7 @@ def main():
     target, sl, hold, cost = arg("--target", 4.0), arg("--sl", 2.0), arg("--hold", 180.0), arg("--cost", 0.2)
     hours, cap = arg("--hours", 72.0), int(arg("--max", 600))
     min_rank = int(arg("--min-rank", 0))
+    band_exits = "--band-exits" in sys.argv
     now = time.time()
     rows = [r for r in load(path, now - hours * 3600) if r["ts"] + hold * 60 <= now and (not min_rank or (r.get("rank") or 9999) <= min_rank)]
     rows = OL.thin(rows)
@@ -91,7 +120,8 @@ def main():
         except Exception as e:
             print(f"  {r['symbol']}: mum alınamadı ({e})")
             continue
-        lab = OL.label_path(float(r["price"]), c, target, sl, cost, hold)
+        tg_r, sl_r = exits_for(r, target, sl, cost, band_exits)
+        lab = OL.label_path(float(r["price"]), c, tg_r, sl_r, cost, hold)
         if lab:
             labeled.append({**r, **lab})
         time.sleep(0.08)
@@ -101,10 +131,12 @@ def main():
     be = OL.breakeven_hit_rate(target, sl, cost)
     allr = OL.aggregate(labeled, lambda r: "TÜMÜ")["TÜMÜ"]
     amb = sum(1 for r in labeled if r["ambiguous"])
-    print(f"\nBAŞABAŞ isabet = %{100 * be:.1f}  (kazanç +{target:g}, kayıp -{sl + cost:g}, zaman aşımı ~0 varsayımı)")
+    print(f"\nBAŞABAŞ isabet = %{100 * be:.1f}  (kazanç +{target:g}, kayıp -{sl + cost:g}, zaman aşımı ~0 varsayımı)"
+          + ("  [--band-exits: TP/SL satır başına; başabaş yaklaşık, ORT.NET'e bakın]" if band_exits else ""))
     print(f"GENEL: n={allr['n']} TP={allr['tp']} SL={allr['sl']} TO={allr['timeout']} isabet %{allr['hit_pct']} (alt sınır %{allr['hit_lo_pct']}) "
           f"ort.net %{allr['avg_net_pct']:+.2f}  | aynı-mumda-belirsiz {amb}")
-    report = {"params": {"target": target, "sl": sl, "hold": hold, "cost": cost}, "breakeven_pct": round(100 * be, 1), "overall": allr, "dims": {}}
+    report = {"params": {"target": target, "sl": sl, "hold": hold, "cost": cost, "band_exits": band_exits},
+              "breakeven_pct": round(100 * be, 1), "overall": allr, "dims": {}}
     for dim, fn in DIMS.items():
         agg = OL.aggregate(labeled, fn)
         report["dims"][dim] = {str(k): v for k, v in agg.items()}
