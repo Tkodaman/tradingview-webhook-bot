@@ -1,0 +1,332 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from typing import List
+from services.engine.auto_runner import tv_auto_runner
+from services.engine.autonomous_lab import autonomous_lab
+from services.data_ingestion.tradingview_live_client import tradingview_live_client
+from core.security import verify_ip
+
+router = APIRouter(dependencies=[Depends(verify_ip)])
+
+class AutoRunnerToggleRequest(BaseModel):
+    enabled: bool = Field(True, description="Otonom strateji motorunu aç/kapat")
+    capital_per_trade: float = Field(100.0, description="İşlem başına kullanılacak bakiye")
+
+class TradingModeRequest(BaseModel):
+    mode: str = Field(..., description="PAPER veya LIVE")
+
+@router.post("/trading-mode")
+def toggle_trading_mode(req: TradingModeRequest):
+    from core.config import settings
+    if req.mode.upper() not in ["PAPER", "LIVE"]:
+        return {"status": "error", "message": "Geçersiz mod. PAPER veya LIVE olmalı."}
+    settings.apply_trading_mode(req.mode)
+    
+    # KULLANICI GÜVENLİK BARIYERİ: Gölge ve Gerçek pozisyonlar asla karıştırılmamalı!
+    # Mod değiştiği an (Paper -> Live veya tam tersi) eski hafızayı ve pozisyonları tamamen yok et.
+    from services.market_feed.live_stream import live_trade_manager
+    live_trade_manager.reset_account()
+    
+    return {"status": "success", "mode": settings.trading_mode, "message": f"Trading Mode {settings.trading_mode} olarak ayarlandı ve hafıza sıfırlandı."}
+
+
+@router.post("/auto-runner/toggle")
+@router.post("/engine/auto-runner/toggle")
+async def toggle_auto_runner(req: AutoRunnerToggleRequest):
+    """
+    TradingView ücretli alarmına gerek kalmadan otonom 12-indikatör tarayıcısını başlatır/durdurur.
+    """
+    tv_auto_runner.is_running = req.enabled
+    tv_auto_runner.trade_capital = req.capital_per_trade
+    triggers = await tv_auto_runner.evaluate_live_market_and_trigger() if req.enabled else []
+    return {
+        "status": "success",
+        "is_running": tv_auto_runner.is_running,
+        "capital_per_trade": tv_auto_runner.trade_capital,
+        "immediate_triggers": triggers,
+        "message": "Otonom TradingView Canlı Strateji Motoru AKTİF!" if req.enabled else "Otonom Motor Durduruldu."
+    }
+
+@router.get("/auto-runner/status")
+@router.get("/engine/auto-runner/status")
+def get_auto_runner_status():
+    """
+    7/24 Kesintisiz Otonom Motorun Çalışma Durumu
+    """
+    try:
+        from services.engine.ha_manager import ha_manager
+        leader_status = ha_manager.is_leader
+    except:
+        leader_status = False
+
+    return {
+        "status": "success",
+        "is_running": tv_auto_runner.is_running,
+        "scan_interval_seconds": getattr(tv_auto_runner, "scan_interval_seconds", 3.0),
+        "capital_per_trade": tv_auto_runner.trade_capital if hasattr(tv_auto_runner, 'trade_capital') else 100.0,
+        "recent_triggers": [],
+        "is_leader": leader_status
+    }
+
+class AutonomousLabRequest(BaseModel):
+    base_capital: float = Field(100.0, description="İşlem başı mikro sermaye ($ / ₺)")
+    trial_count: int = Field(50, description="Otonom deneme sayısı")
+
+@router.post("/autonomous-lab/run")
+def run_autonomous_lab_experiment(req: AutonomousLabRequest):
+    """
+    10-Skill, 12-İndikatör ve Makro Verilerle Otonom $100 Algoritma Havuzu Denemeleri Yığını Çalıştırır
+    """
+    return autonomous_lab.run_autonomous_experiment_pool(
+        base_capital=req.base_capital,
+        trial_count=req.trial_count
+    )
+
+@router.get("/autonomous-lab/latest")
+def get_latest_autonomous_lab_experiment():
+    """
+    En son çalıştırılan otonom algoritma havuzu sonuçlarını döndürür
+    """
+    if not autonomous_lab.last_run_result:
+        return autonomous_lab.run_autonomous_experiment_pool(100.0, 50)
+    return autonomous_lab.last_run_result
+
+class RiskModeRequest(BaseModel):
+    mode: str = Field(..., description="Strateji Modu (AGGRESSIVE, NORMAL, TIGHT, CONSERVATIVE)")
+
+@router.get("/engine/risk-mode")
+def get_risk_mode():
+    from core.config import settings
+    return {
+        "status": "success",
+        "current_mode": settings.current_risk_mode
+    }
+
+@router.post("/engine/risk-mode")
+def set_risk_mode(req: RiskModeRequest):
+    from core.config import settings
+    from services.market_feed.live_stream import live_trade_manager
+    try:
+        settings.apply_risk_mode(req.mode)
+
+        # Bir Risk & Frekans Modu secmek, kullanicinin acikca "otonom devral" niyetidir.
+        # Her iki otonom yurutme kapisini da acip ani bir degerlendirme dongusu tetikliyoruz.
+        tv_auto_runner.is_running = True
+        live_trade_manager.auto_trade_enabled = True
+        live_trade_manager.save_auto_trade_flag()
+        immediate_triggers = tv_auto_runner.evaluate_live_market_and_trigger()
+
+        return {
+            "status": "success",
+            "message": f"Risk Modu '{settings.current_risk_mode}' olarak güncellendi. Otonom motor AKTİF, anlık tarama yapıldı.",
+            "current_mode": settings.current_risk_mode,
+            "max_risk_allowed": settings.max_risk_score_allowed,
+            "high_risk_threshold": settings.high_risk_threshold,
+            "volume_anomaly_ratio_threshold": settings.volume_anomaly_ratio_threshold,
+            "max_capital_per_trade_pct": settings.max_capital_per_trade_pct,
+            "auto_trade_enabled": live_trade_manager.auto_trade_enabled,
+            "immediate_triggers": immediate_triggers,
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+class CapitalAllocationRequest(BaseModel):
+    allocation_pct: float = Field(..., description="Kasa üzerinden işlem başına kullanılacak bakiye yüzdesi (örn: 10.0)")
+
+@router.post("/engine/capital-allocation")
+def set_capital_allocation(req: CapitalAllocationRequest):
+    from core.config import settings
+    import dotenv
+    from pathlib import Path
+    try:
+        # Bellekte güncelle
+        settings.dynamic_capital_allocation_pct = req.allocation_pct
+        
+        # Kalıcı olması için .env dosyasına yaz
+        env_path = Path(".env")
+        if not env_path.exists():
+            env_path.touch()
+        dotenv.set_key(str(env_path), "DYNAMIC_CAPITAL_ALLOCATION_PCT", str(req.allocation_pct))
+        
+        return {
+            "status": "success",
+            "message": f"Sermaye yönetimi %{req.allocation_pct} olarak güncellendi ve kaydedildi.",
+            "dynamic_capital_allocation_pct": settings.dynamic_capital_allocation_pct
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+class BacktestRequest(BaseModel):
+    symbols: List[str] = Field(..., description="Sembol listesi (Örn: AAPL, TSLA)")
+    timeframe: str = Field("15Min", description="Zaman dilimi: 1Min, 5Min, 15Min, 1Hour, 1Day")
+    days_back: int = Field(30, description="Kaç günlük geçmiş veri çekilecek?")
+
+@router.post("/engine/run-backtest")
+def run_backtest_endpoint(req: BacktestRequest):
+    try:
+        from services.agents.backtest_engine import BacktestEngine
+        engine = BacktestEngine(symbols=req.symbols, timeframe=req.timeframe, days_back=req.days_back)
+        results = engine.run_sweep()
+        return {"status": "success", "data": [r.model_dump() for r in results]}
+    except Exception as e:
+        import traceback
+        logger.error(f"Backtest failed: {e}\n{traceback.format_exc()}")
+        return {"status": "error", "message": str(e)}
+
+
+@router.get("/shadow-trades")
+def get_shadow_trades():
+    from services.engine.trade_journal_learning import trade_journal_engine
+    return {"status": "success", "shadow_trades": trade_journal_engine.shadow_journal_entries}
+
+@router.get("/shadow-cache")
+def get_shadow_cache():
+    from services.analyzer.agent import analyzer_agent
+    return {"status": "success", "shadow_cache": analyzer_agent.shadow_analysis_cache}
+
+class AiModelRequest(BaseModel):
+    provider: str = Field(..., description="LLM Provider: 'openai' veya 'gemini'")
+    model_name: str = Field("gpt-6-astra", description="Model ismi (örn: gpt-6-astra, gemini-2.5-pro)")
+
+@router.post("/engine/ai-model")
+def set_ai_model(req: AiModelRequest):
+    import os
+    import dotenv
+    from pathlib import Path
+    try:
+        # Bellekte güncelle
+        os.environ["LLM_PROVIDER"] = req.provider
+        os.environ["OPENAI_MODEL_NAME"] = req.model_name
+        
+        # Kalıcı olması için .env dosyasına yaz
+        env_path = Path(".env")
+        if not env_path.exists():
+            env_path.touch()
+            
+        dotenv.set_key(str(env_path), "LLM_PROVIDER", req.provider)
+        dotenv.set_key(str(env_path), "OPENAI_MODEL_NAME", req.model_name)
+        
+        return {
+            "status": "success",
+            "message": f"Yapay Zeka Motoru başarıyla güncellendi: {req.provider.upper()} ({req.model_name})",
+            "provider": req.provider,
+            "model_name": req.model_name
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.get("/market/regime")
+def get_market_regime():
+    """
+    Canli Piyasa Rejimi (MEGA_BULL / BULL / SIDEWAYS / BEAR / CRASH)
+    Risk Modu x Rejim kombinasyonuyla olusan ticaret profili ve trailing parametrelerini dondurur.
+    Dashboard icin her 30s'de cagirilir.
+    """
+    try:
+        from services.engine.market_regime_engine import regime_engine
+        from services.market_feed.live_stream import live_trade_manager
+        from core.config import settings
+        import time
+
+        # 60 saniyeden eskiyse yeniden hesapla
+        if time.time() - regime_engine._last_update > 60:
+            regime_engine.compute_regime(live_trade_manager.market_prices)
+
+        display = regime_engine.get_regime_display()
+        current_mode = settings.current_risk_mode
+
+        from services.risk_engine.market_hours import market_hours_validator
+        market_overview = market_hours_validator.get_market_overview()
+        
+        # Her piyasa icin aktif ticaret profilini de ekle
+        profiles = {}
+        market_status = {}
+        for market in ["CRYPTO", "NASDAQ", "BIST"]:
+            try:
+                profiles[market] = regime_engine.get_trade_profile(current_mode, market)
+                market_status[market] = market_overview.get(market, {}).get("is_open", True)
+            except Exception:
+                pass
+
+        return {
+            "status": "success",
+            "current_risk_mode": current_mode,
+            "regimes": display,
+            "trade_profiles": profiles,
+            "market_is_open": market_status,
+            "last_updated": regime_engine._last_update
+        }
+    except Exception as e:
+        import traceback
+        return {"status": "error", "message": str(e), "trace": traceback.format_exc()}
+
+
+# ---------------------------------------------------------------------------
+# DARWIN ARENA ROTASYONU (2s Canlı Podyum + 30dk ekstra dalga) — telemetri
+# ---------------------------------------------------------------------------
+@router.get("/engine/darwin-arena/status")
+def darwin_arena_status():
+    """Doğruluk karnesi: grup / sıra kutusu / dalga türü / alfa; açık seçimler; aktif genler."""
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    return {
+        "accuracy": arena.accuracy_report(),
+        "open_picks": [
+            {k: p[k] for k in ("symbol", "group", "rank", "kind", "entry", "tp_pct", "sl_pct", "stop_pct", "muazzam", "opened_ts")}
+            for p in arena.open_picks
+        ],
+        "recent_closed": [
+            {k: p.get(k) for k in ("symbol", "group", "rank", "kind", "outcome", "net_pct", "alpha_pct", "win")}
+            for p in arena.closed_picks[-20:]
+        ],
+        "last_error": arena.state.get("last_error", ""),
+    }
+
+
+@router.post("/engine/darwin-arena/cycle")
+def darwin_arena_force_cycle(kind: str = "EXTRA"):
+    """Elle dalga tetikle (ROTATION veya EXTRA)."""
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    from services.market_feed.live_stream import live_trade_manager
+    kind = kind.upper() if kind.upper() in ("ROTATION", "EXTRA") else "EXTRA"
+    res = arena.run_cycle(dict(getattr(live_trade_manager, "market_ticks", {}) or {}), kind)
+    return {"cycle_id": res["cycle_id"], "kind": kind, "count": len(res["picks"]),
+            "symbols": [p["symbol"] for p in res["picks"]]}
+
+
+# ---------------------------------------------------------------------------
+# MAKRO OLAY RADARI + HABER NABZI — telemetri ve elle giriş
+# ---------------------------------------------------------------------------
+class MacroActualRequest(BaseModel):
+    event_id: str
+    actual: float
+
+
+class MacroEventRequest(BaseModel):
+    title: str
+    ts_utc: float = Field(..., description="Olay zamanı (unix, UTC)")
+    importance: int = Field(3, ge=1, le=3)
+    forecast: float | None = None
+    previous: float | None = None
+
+
+@router.get("/engine/macro-radar/status")
+def macro_radar_status():
+    """Savunma seviyesi, yaklaşan olaylar, son haber/sosyal akış, öncü göstergeler, kaynak sağlığı."""
+    from services.engine.news_pulse import news_pulse
+    return news_pulse.status()
+
+
+@router.post("/engine/macro-radar/actual")
+def macro_radar_actual(req: MacroActualRequest):
+    """Gerçekleşen değeri elle gir (ör. TÜFE açıklandı): sürpriz skoru ve savunma seviyesi anında hesaplanır."""
+    from services.engine.macro_event_radar import macro_event_radar
+    ev = macro_event_radar.set_actual(req.event_id, req.actual)
+    return {"ok": ev is not None, "event": ev, "defense": macro_event_radar.get_defense()}
+
+
+@router.post("/engine/macro-radar/event")
+def macro_radar_event(req: MacroEventRequest):
+    """Takvime elle olay ekle (ücretsiz takvim kaynağı çalışmazsa)."""
+    from services.engine.macro_event_radar import macro_event_radar
+    return macro_event_radar.add_event(req.title, req.ts_utc, req.importance, req.forecast, req.previous)

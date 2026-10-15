@@ -803,8 +803,9 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     # Boyutlandırma bu NİHAİ mesafeye göre yapılmazsa gerçek risk hedeflenen %1'in üstüne çıkar.
     effective_sl_pct = sl_pct
     try:
-        from services.risk_engine.levels import finalize_levels
-        _ftp, effective_sl_pct, _lv = finalize_levels(signal.symbol, market, signal.price, atr_abs, tp_pct, sl_pct)
+        from services.risk_engine.levels import finalize_levels, plan_for
+        _ftp, effective_sl_pct, _lv = finalize_levels(signal.symbol, market, signal.price, atr_abs, tp_pct, sl_pct,
+                                                      plan=plan_for(signal.symbol))
         logger.info(f"[LEVELS] {signal.symbol}: nihai TP %{_ftp:.2f} / SL %{effective_sl_pct:.2f} (net R:R {_lv['net_rr']:.2f}, arketip {_lv['archetype']})")
     except Exception as _ae:
         logger.debug(f"[SIZING] nihai seviye hesaplanamadı: {_ae}")

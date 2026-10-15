@@ -8,7 +8,7 @@ from services.data_ingestion import xray_feed as XF
 PASS = 0
 def ok(n, c, x=""):
     global PASS
-    assert c, f"FAIL: {n} {x}"; PASS += 1; print(f"  ✓ {n}")
+    assert c, f"FAIL: {n} {x}"; PASS += 1; print(f"  [OK] {n}")
 
 NOW = 1_800_000_000.0
 d = tempfile.mkdtemp(); path = os.path.join(d, "c.json")

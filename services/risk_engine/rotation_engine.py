@@ -72,4 +72,26 @@ class OpportunityRotationEngine:
             
         return {"rotate": False, "reason": f"Puan farkı ({new_score} vs {weakest_score}) rotasyon riskini göze alacak kadar yüksek değil."}
 
+    STALL_MIN_T, STALL_MAX_P = 0.5, 0.25      # süresinin yarısı geçti ve hedefe ilerlemesi %25'in altında
+    STALL_MIN_TIER = 3                        # taze aday en az 'taze erken kırılım' rütbesinde olmalı
+
+    def evaluate_stall_rotation(self, new_symbol: str, new_row: Optional[Dict[str, Any]], active_positions: List[Any]) -> Dict[str, Any]:
+        """FIRSAT MALİYETİ: durağan pozisyon sermayeyi bağlıyor. SIFIR ZARAR doktrini korunur: yalnız kârda/başabaş (>=0) durağan pozisyon kapatılır.
+        Aday: router köprüsünden TAZE satır, rütbe>=3, podyum uygun, piyasa kapısı açık, katalizör çürümemiş."""
+        r = new_row or {}
+        if not r:
+            return {"rotate": False, "reason": "aday için taze köprü satırı yok"}
+        if int(r.get("tier") or 0) < self.STALL_MIN_TIER or not r.get("podium_eligible") or r.get("tape_block") or r.get("catalyst") is False:
+            return {"rotate": False, "reason": f"{new_symbol} durağan pozisyonun yerini almaya yetecek kanıtta değil"}
+        stalled = [p for p in active_positions
+                   if getattr(p, "dx_t", None) is not None and p.dx_t >= self.STALL_MIN_T
+                   and (getattr(p, "dx_p", 1.0) or 0.0) < self.STALL_MAX_P and getattr(p, "unrealized_pnl_pct", -1.0) >= 0.0]
+        if not stalled:
+            return {"rotate": False, "reason": "kârda/başabaş durağan pozisyon yok (zararla rotasyon yasak)"}
+        worst = min(stalled, key=lambda p: (getattr(p, "dx_p", 0.0) or 0.0, -(getattr(p, "dx_t", 0.0) or 0.0)))
+        return {"rotate": True, "target_to_close": worst.symbol, "target_to_open": new_symbol,
+                "reason": f"{worst.symbol} durağan (süre %{round(worst.dx_t * 100)}, hedefe ilerleme %{round((worst.dx_p or 0) * 100)}, "
+                          f"PnL %{getattr(worst, 'unrealized_pnl_pct', 0.0):+.2f}); yerine kanıtlı aday {new_symbol} (rütbe {r.get('tier')})."}
+
+
 rotation_engine = OpportunityRotationEngine()

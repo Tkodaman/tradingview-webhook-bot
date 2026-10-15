@@ -765,6 +765,24 @@ async def get_live_buy_sell_wait_matrix():
         logger.warning(f"[MTF] kanıt hesaplanamadı, eski mantık: {_me}")
         _mtf, mtf_ev = None, {}
 
+    # [F8-F11] ERKEN SİNYAL KANITLARI (early_signal.py): piyasa yönü (tape), sıkışma yaşı (kendi geçmişi / akran kesiti), katalizör,
+    # rölatif güç, girişe uygun çıkış planı. Ölçülemeyen kanıt cezalandırılmaz; ölçülmüş ve olumsuz kanıt kapıyı kapatır.
+    try:
+        from services.engine import early_signal as _es
+        _bb_by_mkt: dict = {}
+        for r_ in matrix_results:
+            if r_.get("is_market_open") and not r_.get("is_reversal") and r_.get("decision_gate") != "DATA_BLOCKED":
+                _bbv = float(r_.get("bb_width") or 0.0)
+                if _bbv > 0:
+                    _bb_by_mkt.setdefault(r_["market"], []).append(_bbv)
+                    _es.squeeze_tracker.record(r_["symbol"], _bbv)
+        _es.squeeze_tracker.maybe_save()
+        _tape = _es.tape_state([{"symbol": r_["symbol"], "market": r_["market"], "chg_4h": (r_.get("mtf_raw") or {}).get("chg_4h")}
+                                for r_ in matrix_results if r_.get("is_market_open") and not r_.get("is_reversal")])
+    except Exception as _ee:
+        logger.warning(f"[ERKEN SİNYAL] kanıtlar hesaplanamadı, eski mantık: {_ee}")
+        _es, _tape, _bb_by_mkt = None, {}, {}
+
     for m in matrix_results:
         sym = m["symbol"].upper()
         ai_data = confidence_map.get(sym, {})
@@ -1032,6 +1050,20 @@ async def get_live_buy_sell_wait_matrix():
         if high > low and price > 0 and (price - low) / (high - low) > 0.85:
             runway_pct = min(runway_pct, max(0.5, round(resistance_gap, 1)))
         m["runway_pct"] = runway_pct
+        # [R13] GERÇEK YOL: saatlik tepe (resistance_gap) direnç değil; üstteki 4s/1g EMA200 duvarı + 48 sa salınım tepesi + ATR payı.
+        # Salınım duvarı arka plan önbelleğinden okunur (ağ beklenmez); yoksa None = ölçülemedi, ceza yok.
+        _rmtf = m.get("mtf_raw") or {}
+        _swing = None
+        if market == "CRYPTO" and str(sym).upper().endswith("USDT") and price > 0:
+            try:
+                from services.engine.wall_cache import wall_cache as _wc
+                _swing = _wc.get(sym, price)
+                _wc.request(sym)
+            except Exception:
+                _swing = None
+        _rr = _fr.real_runway(atr_pct, _rmtf.get("dist_ema200_4h"), _rmtf.get("dist_ema200_1d"), _swing)
+        m["runway_real"], m["runway_wall"], m["runway_wall_swing"] = _rr["room"], _rr["wall"], _rr["wall_swing"]
+        _wall_ok = _rr["wall_ema"] is None or _rr["wall_ema"] >= 2.5      # fiyat 4s/1g EMA200 duvarının hemen altındaysa 'önü açık' denmez (salınım duvarı VCP/füzeyi engellemez)
 
         # 🚨 KESİN ÖLÜMCÜL TUZAK TESPİTİ (MAL DAĞITIMI / BALİNA BOŞALTIMI):
         # Fiyat yeşil olsa bile Taker Satıcılar ezici çoğunluktaysa veya aşırı satış hacmi varsa tuzaktır.
@@ -1047,11 +1079,26 @@ async def get_live_buy_sell_wait_matrix():
         # Fiyat çoktan primlenmişse (>%1.8), RSI şişmişse (>56), zirveden iğne atmışsa (>%1.2)
         # veya gün içi aralığın tavanındaysa (>%68) KESİNLİKLE PODYUMUN TEPESİNE GEÇEMEZ!
         pos_in_candle = ((price - low) / (high - low)) if (high > low and price > 0) else 0.5
+        # [F7] İVME: son 1s/4s'te zaten fırlamış varlık, günlük değişimi küçük görünse bile 'erken' değildir (günlük % tek başına yanıltır).
+        _raw = m.get("mtf_raw") or {}
+        accel_list = _fr.accel_reasons(_raw.get("chg_1h"), _raw.get("chg_4h"), None, m.get("market") or "CRYPTO")
+        is_accelerated = bool(accel_list)
+        m["accel"] = accel_list
+        _tp_ = _rs_ = _sq_ = _cat_ = None
+        tape_block = False
+        if _es is not None:
+            _tp_ = _tape.get(m.get("market"))
+            _rs_ = _es.relative_strength(_raw.get("chg_4h"), _tp_)
+            _sq_ = _es.squeeze_tracker.evidence(sym, m.get("bb_width"), _bb_by_mkt.get(m.get("market")))
+            _cat_ = _es.catalyst((m.get("mtf") or {}).get("trigger"), _raw)
+            tape_block = _es.tape_blocks(_tp_, _rs_)
+        _sq_ok = (_sq_ or {}).get("ok")
         is_late_fomo = (
             chg_pct > 1.8 
             or rsi > 56.0 
             or peak_drawdown_pct > 1.2
             or pos_in_candle > 0.68
+            or is_accelerated
         )
 
         # 💎 1. VCP SIKIŞMASI (YAY GERİLDİ - EN ÖNCELİKLİ PODYUM #1 ADAYI)
@@ -1064,7 +1111,12 @@ async def get_live_buy_sell_wait_matrix():
             and peak_drawdown_pct <= 1.2
             and pos_in_candle <= 0.65
             and runway_pct >= 4.0
+            and _wall_ok
             and not is_deadly_trap
+            and not is_accelerated
+            and _sq_ok is not False          # [F9] ölçüldü ve sıkışma YOK (bant geniş): düz duran her varlık 'yay gerildi' değildir
+            and _cat_ is not False           # [F10] ölçüldü ve katalizör YOK (5dk hacim/CMF sönük)
+            and not tape_block               # [F8] piyasa zayıfken piyasadan iyi olmayan aday yay sayılmaz
         )
 
         # 🚀 2. TAZE ERKEN KIRILIM (Sadece taze dip kırılımında, RSI<=55 ve Chg<=1.6 iken geçerli!)
@@ -1077,6 +1129,7 @@ async def get_live_buy_sell_wait_matrix():
             and peak_drawdown_pct <= 1.2
             and pos_in_candle <= 0.65
             and runway_pct >= 4.0
+            and _wall_ok
             and not is_deadly_trap
             and not is_coiled_spring
         )
@@ -1105,6 +1158,27 @@ async def get_live_buy_sell_wait_matrix():
             and not is_deadly_trap
         )
 
+        # DEVAM adayı: geç-kalma kapısına takılan ama ölçülü akışla sürenler (VCP/FÜZE/BİRİKİM zaten ayrı dallarda)
+        _cl = _fr.cont_limits()
+        # Mikro (5 dk) akış kanıtı + yön: dakikalık mumun rengi gürültüdür (+%7 yükselen 'kırmızı mum' sayılıp eleniyordu) -> yön 1 saatlik değişimden.
+        _flow_micro = _fr.micro_flow(_raw.get("volr_5"), _raw.get("cmf_5"))
+        _c1h = _raw.get("chg_1h")
+        _cont_green = bool(is_green_candle) if _c1h is None else (_c1h >= -0.5)
+        # Duvarın hemen altında hacimli+para girişli yükselen = kırılım adayı: duvar tek başına eleme sebebi değil (ATR payının %60'ı yol).
+        _room_eff, _breakout_try = _fr.breakout_runway(_rr, _flow_micro, _cl["min_runway"])
+        m["breakout_try"] = bool(_breakout_try)
+        _accel_wide = bool(_fr.accel_reasons(_raw.get("chg_1h"), _raw.get("chg_4h"), None,
+                                             m.get("market") or "CRYPTO", scale=_cl["accel_scale"]))
+        _cont_args = dict(
+            chg_pct=chg_pct, rsi=rsi, peak_drawdown_pct=peak_drawdown_pct, pos_in_candle=pos_in_candle,
+            runway_pct=_room_eff, vol_ratio=vol_ratio, cmf=cmf, xray_ratio=xray_ratio,
+            is_green_candle=_cont_green, is_trap=is_deadly_trap, tape_block=tape_block, limits=_cl,
+            accel_wide=_accel_wide, flow_micro=_flow_micro)
+        is_continuation = bool(is_late_fomo and not is_coiled_spring and not is_early_missile and _fr.is_continuation(**_cont_args))
+        # 'Neden elendi' (yalnız geç-kalma kapısına takılıp DEVAM olamayanlar): panel şeridi + kapı bazlı kaçırma sayacı
+        m["cont_fail"] = (_fr.continuation_diagnosis(**_cont_args, accel_txt=",".join(accel_list))
+                          if (is_late_fomo and not is_coiled_spring and not is_early_missile and not is_continuation) else [])
+
         # ── TEKİL OTORİTER ATAMA (BİR VARLIK SADECE VE SADECE TEK ROZET VE DİREKTİF ALIR) ──
         if is_deadly_trap:
             semantic_badge = "🚨 TUZAK"
@@ -1122,6 +1196,17 @@ async def get_live_buy_sell_wait_matrix():
             tier = 0
             state_bonus = -20.0
             decision = "WAIT"
+
+        elif is_continuation:
+            # 📈 DEVAM MOMENTUMU: yükselmiş AMA kâr-alma/tükenme belirtisi yok, alım akışı baskın, önünde yol var.
+            # Eskiden tek bir OR kapısı (chg>1.8 | RSI>56 | konum>0.68) bunları 'GEÇ KALINDI' yapıp yarıştan eliyordu.
+            semantic_badge = "📈 DEVAM MOMENTUMU"
+            semantic_directive = (f"📈 Yükseldi (%{chg_pct:+.1f}) ama bitmedi: XR {xray_ratio:.2f} | CMF {cmf:.2f} | Hacim {vol_ratio:.1f}x | "
+                                  f"İğne yok (%{peak_drawdown_pct:.1f}) | Önü açık +%{_rr['room']:.1f} — erken adaylarla skorla yarışır.")
+            semantic_phase = "CONTINUATION"
+            tier = 2
+            state_bonus = +10.0   # BİRİKİM(+12)/FÜZE(+16)/VCP(+25) altında: aynı kanıtta 'daha erken' olan önde kalır
+            decision = "BUY"
 
         elif is_late_fomo and not is_coiled_spring:
             # ⏸️ TEPEDEN ALMA & İĞNE TUZAĞI ENGELİ: Podyuma ASLA giremez!
@@ -1199,6 +1284,16 @@ async def get_live_buy_sell_wait_matrix():
             state_bonus = 0.0
             decision = "WAIT"
 
+        # [F8] PİYASA YÖNÜ KAPISI: RISK_OFF tahtada piyasa medyanından açıkça iyi olmayan aday podyuma çıkamaz (rütbe 1, 'TAPE_BLOCK').
+        if tape_block and tier >= 2:
+            semantic_badge = "🌊 PİYASA ZAYIF"
+            semantic_directive = (f"🌊 Piyasa yönü zayıf (4s medyan %{(_tp_ or {}).get('median_4h')}, yükselen oranı {(_tp_ or {}).get('breadth')}): "
+                                  f"rölatif güç yetersiz (RS {_rs_}), aday bekletiliyor.")
+            semantic_phase = "TAPE_BLOCK"
+            tier = 1
+            state_bonus = min(state_bonus, 0.0)
+            decision = "WAIT"
+
         # [ADİL YARIŞ R5-F1] Veri kapısı kapalı varlık, semantik rütbesi ne olursa olsun podyumda yer alamaz.
         _tier_before_gate = tier
         tier = _fr.gate_tier(tier, m.get("decision_gate", "ALLOW_ENTRY"))
@@ -1241,12 +1336,34 @@ async def get_live_buy_sell_wait_matrix():
             if all(s >= 55.0 for s in prev_scores_for_bonus[-2:]):
                 smoothed_score += 3.0  # 🏆 Tutarlı Momentum Bonusu
 
+        # [R13] KALICILIK (duvar saati): kesintisiz podyum-uygun süre >= 2 dk +2, >= 5 dk +3. Tek tur spike bonus almaz.
+        try:
+            from services.engine.persistence import persistence as _pers
+            _pt = _pers.touch(sym, bool(tier >= 2 and m.get("decision_gate") == "ALLOW_ENTRY" and semantic_phase not in _fr.LATE_PHASES))
+            smoothed_score += _pt["bonus"]
+            m["persist_s"] = _pt["age_s"]
+        except Exception:
+            m["persist_s"] = 0.0
+        # [R14] ÖĞRENİLMİŞ HÜCRE PUANI: tahta etiketlerinden (faz/kalıcılık/gerçek yol/seans/piyasa yönü) kanıtlı kötü -3 / kanıtlı iyi +2, [-6,+4].
+        # Kanıt yoksa 0. Hücre kapatılmaz (keşif sürer); yalnız kripto (etiket kaynağı Binance).
+        m["cell_pts"] = 0.0
+        if market == "CRYPTO" and tier >= 1:
+            try:
+                from services.engine import board_learner as _bl
+                m["cell_pts"] = _bl.cell_points(_bl.dims_of({"phase": semantic_phase, "persist_s": m.get("persist_s"), "runway_real": m.get("runway_real"),
+                                                             "tape": (_tp_ or {}).get("state"), "ts": time.time()}))
+                smoothed_score += m["cell_pts"]
+            except Exception:
+                m["cell_pts"] = 0.0
+
         # [ADİL YARIŞ R5-F6] Darwin bonusu FOMO tavanlarından ÖNCE eklenir (tavan delinmez).
         # ── [DARWINİSTİK ÖĞRENME KAPALI DEVRE MUTASYONU] ──────────────────────
         # Her 2 saatte bir podyum adaylarının kâr/zarar performansına göre
         # 'data/darwin_learned_weights.json' dosyasından okunan aktif bonus/cezalar.
-        darwin_boost = _fr.clamp_darwin_boost(_get_darwin_learned_boost(sym, market_name=market))  # sınırlı [-8,+5]
+        darwin_boost = _fr.clamp_darwin_boost(_get_darwin_learned_boost(sym, market_name=m.get("market") or ""))  # sınırlı [-8,+5]
         smoothed_score += darwin_boost
+        # [F11] Rölatif güç (4s, grup medyanına göre): sınırlı ±3 puan. Piyasadan iyi giden aday öne, geri kalan arkaya.
+        smoothed_score += _es.rs_points(_rs_) if _es is not None else 0.0
         # [R9] GERÇEK HABER PAYI: sembol bazlı gerçek haber (Yahoo/Google/KAP haberleri). Sınırlı [-4,+3], kanıt şartlı
         # (>=2 bilgilendirici haber, >=2 kaynak); haber yoksa 0. Tier kapısını değiştirmez; FOMO tavanından ÖNCE eklenir.
         try:
@@ -1301,6 +1418,10 @@ async def get_live_buy_sell_wait_matrix():
             ranking_score = 0.0
             confidence_score = 0.0
             rank_key = 0.0
+            # Bloklu satır 'Konsolidasyon / yön bekleniyor' gibi sahte bir piyasa yorumu taşımaz: gerçek neden (eksik veri) görünür.
+            _miss_txt = ", ".join(m.get("missing_fields") or []) or "güncel anlık görüntü"
+            semantic_badge = "⛔ VERİ EKSİK"
+            semantic_directive = f"⛔ Veri eksik ({_miss_txt}): güven puanı hesaplanamadı, adil yarışa alınmadı."
 
         # Nihai Otoriter Alanları Yaz (Tekil ve Sarsılmaz)
         m["badge"] = semantic_badge
@@ -1315,8 +1436,20 @@ async def get_live_buy_sell_wait_matrix():
         m["rank_key"] = round(rank_key, 3)
         # [R5] Ölü bayraklar düzeltildi: VCP rütbesi 4'tür (eskiden ==3 -> hep False); is_late_fomo hiç saklanmıyordu.
         m["is_coiled_spring"] = bool(tier == 4 and semantic_phase == "COILED_SPRING")
-        m["is_late_fomo"] = bool(is_late_fomo and not is_coiled_spring)
+        m["is_late_fomo"] = bool(is_late_fomo and not is_coiled_spring and semantic_phase != "CONTINUATION")
+        m["is_continuation"] = bool(semantic_phase == "CONTINUATION")
         m["podium_eligible"] = _fr.podium_eligible(m)
+        # Erken-sinyal kanıt alanları (köprüye ve arena karnesine de gider)
+        m["tape"] = (_tp_ or {}).get("state")
+        m["tape_block"] = bool(tape_block)
+        m["rs_4h"] = _rs_
+        m["squeeze_pct"] = (_sq_ or {}).get("pct")
+        m["squeeze_min"] = (_sq_ or {}).get("minutes")
+        m["squeeze_src"] = (_sq_ or {}).get("src")
+        m["catalyst"] = _cat_
+        _clow = float(m.get("candle_low") or 0.0)
+        _swing = ((price - _clow) / price * 100.0) if (_clow > 0 and price > _clow) else None
+        m["plan"] = _es.exit_plan(m.get("atr_pct"), m.get("market") or "CRYPTO", _sq_ok, _swing) if _es is not None else None
 
         # Dilim dağılımını sakla
         m["score_breakdown"] = {
@@ -1562,7 +1695,22 @@ async def get_live_buy_sell_wait_matrix():
         for _lst in (final_crypto, final_bist, final_nasdaq):
             for _i, _it in enumerate(_lst):
                 _it["rank_index"] = _i + 1
+        try:
+            from services.engine.persistence import persistence as _pers2
+            for _it in matrix_results:
+                if _it.get("is_reversal") or not _it.get("symbol"):
+                    continue
+                _pers2.note_rank(_it["symbol"], int(_it.get("rank_index") or 9999))
+                _ps = _pers2.state(_it["symbol"])
+                _it["rank_delta"], _it["entry_ready"] = _ps["rank_delta"], bool(_ps["entry_ready"] and _it.get("podium_eligible"))
+        except Exception:
+            pass
         rank_bridge.publish(matrix_results)
+        try:
+            from services.engine.board_recorder import board_recorder as _br_
+            _br_.maybe_record(matrix_results)           # etiketleme raporu için tahta anlık görüntüsü (5 dk'da bir, jsonl)
+        except Exception:
+            pass
     except Exception as _e:
         print("Rank köprüsü hatası:", _e)
 
@@ -1673,6 +1821,12 @@ async def get_live_buy_sell_wait_matrix():
         "grouped": grouped_matrix,
         "matrix": matrix_results
     }
+    # Son 2 saatin en çok yükselenleri + elenme nedenleri + kapı bazlı kanıt (hata panoyu düşürmez)
+    try:
+        from services.engine.missed_risers import missed_risers as _mr
+        result["missed_risers"] = _mr.update(matrix_results)
+    except Exception as _e_mr:
+        logger.warning(f"[KAÇIRILAN YÜKSELENLER] güncellenemedi: {_e_mr}")
     # Cache'e kaydet
     _matrix_cache["data"] = result
     _matrix_cache["ts"] = time.time()

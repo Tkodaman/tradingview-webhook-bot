@@ -385,6 +385,39 @@ def darwin_arena_status():
     }
 
 
+@router.get("/engine/missed-risers")
+def missed_risers_status():
+    """Kaçırılan yükselenler defteri: kapı bazlı kanıt (tek engel girişler), son kayıtlar, fiyat-geçmişi kapsamı. Öneri yalnız n>=30'da."""
+    from services.engine.missed_risers import missed_risers
+    from services.engine.rise_tracker import rise_tracker
+    return {"gates": missed_risers.gate_stats(), "recent": missed_risers.entries[-40:], "price_history": rise_tracker.stats()}
+
+
+@router.get("/engine/early-signal/status")
+def early_signal_status():
+    """Erken-teşhis panosu: piyasa yönü (tape) ve kapı sayıları, sıkışma geçmişi kapsamı, kaçırılan patlamalar, probe-ana karnesi,
+    kayıp otopsisi ve 'ders' özeti. Eşik değişikliği önerileri yalnız yeterli kanıt (n>=20) varsa üretilir."""
+    from services.engine import early_signal, rank_bridge
+    from services.engine.learning_governor import learning_governor as gov
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    acc = arena.accuracy_report()
+    snap = rank_bridge.snapshot()
+    lessons = []
+    lc = acc.get("loss_causes", {})
+    for tag, n in list(lc.get("tags", {}).items())[:3]:
+        if lc.get("losers"):
+            lessons.append(f"{tag}: kayıpların %{round(100 * n / lc['losers'])}'inde ({n}/{lc['losers']})")
+    pm = acc.get("probe_vs_main", {})
+    if pm.get("probe", {}).get("n", 0) >= 10 and pm.get("main", {}).get("n", 0) >= 10:
+        lessons.append(f"tier-1 probe isabeti %{pm['probe'].get('hit_rate_pct')} vs ana seçim %{pm['main'].get('hit_rate_pct')}")
+    return {"tape": {m: {"state": v.get("tape"), "blocked": v.get("tape_blocked")} for m, v in snap.get("markets", {}).items()},
+            "squeeze_history": early_signal.squeeze_tracker.coverage(), "accel_blocked": acc.get("accel_blocked", {}),
+            "early_detection": acc.get("early_detection"), "probe_vs_main": pm, "loss_causes": lc,
+            "by_entry_chg_4h": acc.get("by_entry_chg_4h"), "exit_rules": acc.get("exit_rules"),
+            "policy_tournament": acc.get("policy_tournament"), "ranker_race": acc.get("ranker_race"),
+            "governor": {k: gov.state.get(k) for k in ("params", "verdicts", "health", "history", "updated", "runs")}, "lessons": lessons}
+
+
 @router.post("/engine/darwin-arena/cycle")
 def darwin_arena_force_cycle(kind: str = "EXTRA"):
     """Elle dalga tetikle (ROTATION veya EXTRA)."""

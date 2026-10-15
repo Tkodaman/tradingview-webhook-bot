@@ -1,0 +1,75 @@
+"""
+TAHTA KAYDEDİCİ — yarış listesinin (canlı matris) kripto anlık görüntüsünü diske yazar (jsonl, 5 dk'da bir)
+===========================================================================================================
+Neden: 'hangi faz / sıra / kanıt kombinasyonu gerçekten net +%4'e gidiyor?' sorusu ancak tahta ANINDAKİ özelliklerle, sonrasında
+oluşan fiyat yolu birlikte tutulursa cevaplanır. Bellek-içi döngü bağlamı (arena cycle_ctx) yeniden başlatmada kaybolur ve yol-bağımlı
+(TP mi SL mi) etiket içermez. Etiketleme tools/board_outcome_report.py ile Binance mumlarından (çevrimdışı) yapılır.
+Yalnız KRİPTO (etiket kaynağı Binance). Her satır: ts, sembol, faz, rütbe, sıra, skor, fiyat ve karar özellikleri. Boyut sınırlı (döner).
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from typing import Any, Dict, Iterable, List, Optional
+
+INTERVAL_S = 300.0
+TOP_N = 30
+MAX_BYTES = 40 * 1024 * 1024
+
+
+def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
+    raw = it.get("mtf_raw") or {}
+    return {"ts": round(now, 1), "symbol": str(it.get("symbol", "")).upper(),
+            "phase": it.get("momentum_phase"), "tier": it.get("tier"), "rank": it.get("rank_index"), "rank_key": it.get("rank_key"),
+            "price": it.get("price"), "chg": it.get("change_pct"), "rsi": it.get("rsi"), "vol": it.get("volume_ratio"),
+            "xr": it.get("xray_ratio"), "cmf": it.get("cmf"), "atr_pct": it.get("atr_pct"), "runway": it.get("runway_pct"),
+            "runway_real": it.get("runway_real"), "wall": it.get("runway_wall"), "wall_swing": it.get("runway_wall_swing"), "peak_dd": it.get("peak_drawdown_pct"),
+            "accel": it.get("accel") or [], "tape": it.get("tape"), "rs_4h": it.get("rs_4h"), "squeeze_pct": it.get("squeeze_pct"),
+            "catalyst": it.get("catalyst"), "persist_s": it.get("persist_s"), "cell_pts": it.get("cell_pts"), "entry_ready": it.get("entry_ready"),
+            "rank_delta": it.get("rank_delta"), "podium": bool(it.get("podium_eligible")), "late": bool(it.get("is_late_fomo")),
+            "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h")}
+
+
+class BoardRecorder:
+    def __init__(self, path: Optional[str] = None, interval_s: float = INTERVAL_S, top_n: int = TOP_N, max_bytes: int = MAX_BYTES):
+        self.path = path or os.path.join(os.getcwd(), "data", "board_snapshots.jsonl")
+        self.interval_s, self.top_n, self.max_bytes = interval_s, top_n, max_bytes
+        self._last = 0.0
+        self._lock = threading.Lock()
+
+    def select(self, rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out = []
+        for it in rows:
+            if str(it.get("market")).upper() != "CRYPTO" or it.get("is_reversal") or not it.get("symbol"):
+                continue
+            if it.get("decision_gate") != "ALLOW_ENTRY" or not (it.get("price") or 0) > 0:
+                continue
+            if it.get("podium_eligible") or (it.get("rank_index") or 9999) <= self.top_n:
+                out.append(it)
+        return out
+
+    def maybe_record(self, rows: Iterable[Dict[str, Any]], now: Optional[float] = None) -> int:
+        """Aralık dolmadıysa 0. Hata sessiz (ticaret hattını etkilemez). Dönen: yazılan satır sayısı."""
+        now = now if now is not None else time.time()
+        with self._lock:
+            if now - self._last < self.interval_s:
+                return 0
+            self._last = now
+        try:
+            sel = [row_of(it, now) for it in self.select(rows)]
+            if not sel:
+                return 0
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            if os.path.exists(self.path) and os.path.getsize(self.path) > self.max_bytes:
+                os.replace(self.path, self.path + ".1")
+            with open(self.path, "a", encoding="utf-8") as fh:
+                for r in sel:
+                    fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+            return len(sel)
+        except Exception:
+            return 0
+
+
+board_recorder = BoardRecorder()

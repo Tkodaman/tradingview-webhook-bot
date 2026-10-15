@@ -15,7 +15,13 @@ MTF_EXTRA_COLUMNS = [
     "RSI|5", "ChaikinMoneyFlow|5", "relative_volume_intraday|5",                                   # mikro (5m): RSI, CMF, zaman-düzeltmeli göreli hacim
     "RSI|240", "ChaikinMoneyFlow|240", "EMA200|240", "ADX|240",                                    # makro (4h)
     "RSI", "ChaikinMoneyFlow", "EMA200", "ADX", "relative_volume_10d_calc",                        # makro (günlük; sonek yok = 1D)
+    "change|60", "change|240",                                                                     # İVME: son 1s / 4s fiyat değişimi % (erken-teşhis: zaten ivmelenmiş mi?)
 ]
+
+
+# market_hours_validator ana seansı "REGULAR" döndürür; istemci eskiden yalnız "RTH" bekliyordu -> BIST'te (ve NASDAQ ana seansında)
+# hacim oranı HEP None, tüm satırlar DATA_BLOCKED / güven %0.0 oluyordu.
+_RTH_SESSIONS = ("RTH", "REGULAR")
 
 
 class TradingViewLiveClient:
@@ -161,7 +167,7 @@ class TradingViewLiveClient:
             "missing_fields": self._missing_indicator_fields(vals)
         }
 
-    def _mtf(self, vals: List[Any], price: float, market: str) -> Dict[str, Optional[float]]:
+    def _mtf(self, vals: List[Any], price: float, market: str, sym: Optional[str] = None) -> Dict[str, Optional[float]]:
         """Zaman dilimine özel ham özellikler (4h/günlük/5m dahil). Eksik değer None (uydurma yok)."""
         X = getattr(self, "_mtf_off", {}).get(market)
 
@@ -184,7 +190,21 @@ class TradingViewLiveClient:
         if X is not None:
             out.update({"rsi_5": g(X + 0), "cmf_5": g(X + 1), "volr_5": g(X + 2),
                         "rsi_4h": g(X + 3), "cmf_4h": g(X + 4), "dist_ema200_4h": dist(price, g(X + 5)), "adx_4h": g(X + 6),
-                        "rsi_1d": g(X + 7), "cmf_1d": g(X + 8), "dist_ema200_1d": dist(price, g(X + 9)), "adx_1d": g(X + 10), "volr_1d": g(X + 11)})
+                        "rsi_1d": g(X + 7), "cmf_1d": g(X + 8), "dist_ema200_1d": dist(price, g(X + 9)), "adx_1d": g(X + 10), "volr_1d": g(X + 11),
+                        "chg_1h": g(X + 12), "chg_4h": None})
+            # TradingView `change|240` = `change|60` (doğrulandı): 4 saatlik değişim GERÇEK fiyat serisinden (rise_tracker) hesaplanır.
+            # Seri yetmezse None (uydurma yok; eksik ufuk kapılarca atlanır). 2 saatlik değişim 'kaçırılan yükselen' şeridi içindir.
+            if sym:
+                try:
+                    from services.engine.rise_tracker import rise_tracker as _rt
+                    _rt.observe(sym, price)
+                    _rt.request_backfill(sym)
+                    out["chg_4h"] = _rt.change(sym, 240, price)
+                    out["chg_2h"] = _rt.change(sym, 120, price)
+                    if out.get("chg_1h") is None:
+                        out["chg_1h"] = _rt.change(sym, 60, price)
+                except Exception:
+                    pass
         return {k: (None if v is None else round(v, 5)) for k, v in out.items()}
 
     @staticmethod
@@ -395,7 +415,7 @@ class TradingViewLiveClient:
                                     vol = 0.0
                                     vol_ratio = 0.0
 
-                            elif is_open and session_type == "RTH":
+                            elif is_open and session_type in _RTH_SESSIONS:
                                 elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
                                 elapsed_minutes = max(15, min(390, elapsed_minutes))
                                 expected_cumulative_vol = vol_avg * (elapsed_minutes / 390.0)
@@ -467,7 +487,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "NASDAQ")
-                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "NASDAQ")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "NASDAQ", clean_sym)
 
                     # =======================================================
                     # KAZAN-KAZAN: ALPACA HİBRİT GERÇEK ZAMANLI (IEX) OVERRIDE
@@ -565,7 +585,7 @@ class TradingViewLiveClient:
                             is_open = status_tuple[0]
                             session_type = status_tuple[2].get("session", "RTH")
                             
-                            if is_open and session_type == "RTH":
+                            if is_open and session_type in _RTH_SESSIONS:
                                 import datetime
                                 now_utc = datetime.datetime.utcnow()
                                 
@@ -641,7 +661,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "BIST")
-                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "BIST")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "BIST", clean_sym)
                     self.cached_tr_data = {k: v for k, v in results.items() if v["market"] == "BIST"}
                 elif res_tr.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (BIST).")
@@ -856,7 +876,7 @@ class TradingViewLiveClient:
                                 "missing_fields": self._missing_indicator_fields(vals)
                             }
                             self._honest(results[clean_sym], vals, "CRYPTO")
-                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "CRYPTO")
+                            results[clean_sym]["mtf"] = self._mtf(vals, results[clean_sym]["price"], "CRYPTO", clean_sym)
                     self.cached_crypto_data = {k: v for k, v in results.items() if v["market"] == "CRYPTO"}
                 elif res_crypto.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (CRYPTO).")

@@ -19,6 +19,9 @@ class QuantitativeIndicatorMatrix:
             
         try:
             # Bireysel indikatör hesaplamaları (daha güvenli ve uyumlu)
+            # data_fetcher.get_ohlcv sütunları KÜÇÜK harfli (open/high/low/close/volume). Eskiden 'Volume'/'Open' aranıyordu ->
+            # her sembolde KeyError('Volume') ve quant_score hep 0.0 dönüyordu (hacim anomalisi hiç çalışmadı). Büyük harfli kaynak da desteklenir.
+            df = df.rename(columns={c: str(c).lower() for c in df.columns})
             df.ta.rsi(length=14, append=True)
             df.ta.macd(fast=12, slow=26, signal=9, append=True)
             df.ta.ema(length=20, append=True)
@@ -90,10 +93,10 @@ class QuantitativeIndicatorMatrix:
                 elif cci < -100: bearish += 1
                 
             # 7. Volume Anomaly (Smart Money Influx / Balina Ayak İzi)
-            df['Volume_SMA20'] = df['Volume'].rolling(window=20).mean()
+            df['Volume_SMA20'] = df['volume'].rolling(window=20).mean()
             vol_sma = df['Volume_SMA20'].iloc[-1]
-            vol_current = last_row.get("Volume", 0)
-            open_price = last_row.get("Open", 0)
+            vol_current = last_row.get("volume", 0)
+            open_price = last_row.get("open", 0)
             
             volume_bonus = 0.0
             if pd.notna(vol_sma) and vol_sma > 0:

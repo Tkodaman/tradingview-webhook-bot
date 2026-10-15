@@ -17,7 +17,9 @@ _state: Dict[str, Any] = {"ts": 0.0, "rows": {}, "top4": {}, "churn": []}
 CHURN_KEEP = 30
 
 FIELDS = ("tier", "confidence_score", "rank_key", "runway_pct", "momentum_phase", "decision_gate",
-          "peak_drawdown_pct", "is_late_fomo", "is_coiled_spring", "podium_eligible", "market", "rank_index", "mtf")
+          "peak_drawdown_pct", "is_late_fomo", "is_coiled_spring", "podium_eligible", "market", "rank_index", "mtf", "accel",
+          "tape", "tape_block", "rs_4h", "squeeze_pct", "squeeze_min", "squeeze_src", "catalyst", "plan",
+          "runway_real", "runway_wall", "runway_wall_swing", "persist_s", "cell_pts", "rank_delta", "entry_ready", "is_continuation")
 
 
 def publish(items: Iterable[Dict[str, Any]], now: Optional[float] = None) -> int:
@@ -81,11 +83,13 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
     per: Dict[str, Any] = {}
     for r in rows:
         m_ = str(r.get("market"))
-        d = per.setdefault(m_, {"total": 0, "eligible": 0, "blocked": 0, "late": 0, "clamp_ties": 0, "tiers": {}})
+        d = per.setdefault(m_, {"total": 0, "eligible": 0, "blocked": 0, "late": 0, "clamp_ties": 0, "tiers": {}, "tape": None, "tape_blocked": 0})
         d["total"] += 1
         d["eligible"] += 1 if r.get("podium_eligible") else 0
         d["blocked"] += 1 if r.get("decision_gate") != "ALLOW_ENTRY" else 0
         d["late"] += 1 if r.get("is_late_fomo") else 0
+        d["tape"] = r.get("tape") or d["tape"]
+        d["tape_blocked"] += 1 if r.get("tape_block") else 0
         t = str(r.get("tier"))
         d["tiers"][t] = d["tiers"].get(t, 0) + 1
         if (r.get("confidence_score") or 0) >= 95.0:

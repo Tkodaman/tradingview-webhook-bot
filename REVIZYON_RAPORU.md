@@ -382,3 +382,43 @@ Testler: `test_mtf_evidence` (53), `test_router_live_matrix` (45), `test_fronten
 - **Hata yolu:** hat başarısız/zaman aşımı -> Telegram'a HATA, sayı uydurulmaz; aynı hafta tekrar denenmez.
 - **Uçlar:** `GET /api/engine/weekly-research` (sonraki çalışma, son sonuç), `POST /api/engine/weekly-research/run` (elle başlat; bu haftanın hakkını tüketir).
 Test: `tests/test_weekly_research.py` (37: zamanlama/saat dilimi/hafta kilidi/yeniden başlatma, sapma kuralları, rapor, hata ve eşzamanlılık yolları).
+
+---
+## 14. TUR — Erken sinyal kanıtları, dinamik çıkış ve otonom öğrenme düzeneği
+
+**Gözlem:** BERA/LDO podyumdan alındı, yükselmedi; otomatik işlemlerde isabet %38.9. Kök nedenler: VCP tanımı düz duran her varlığı yakalıyordu (katalizör/sıkışma/piyasa yönü yok), TP/SL arketip tabanından (altcoin için hep %7/%3.5) geliyordu, alındıktan sonra pozisyon yönetilmiyordu, öğrenme yalnız elle bakılan raporlardan ibaretti.
+
+| Bileşen | Dosya | Özet |
+|---|---|---|
+| Erken sinyal kanıtları | `services/engine/early_signal.py` | piyasa yönü (tape/RISK_OFF kapısı), sıkışma yaşı (kendi geçmişi / akran kesiti), katalizör (tri-state), rölatif güç, ATR'den çıkış planı + yapısal stop |
+| İvme kapısı | `fair_rank.accel_reasons` | 1s/4s/24s limitleri (router + arena ortak); `accel_scale` ile öğrenilmiş ölçek |
+| Dinamik çıkış | `services/risk_engine/dynamic_exit.py` | SL yalnız sıkılaşır (R1-R7), TP daralır/genişler (T1-T3), +1R'de 1/3 kademe; canlı + arena AYNI kural |
+| Politika yarışı | `services/risk_engine/exit_policies.py` | aynı fiyat yolunda FIXED/TRAIL/DYN/DYN_PLUS (+probe için ölçekli giriş), eşleştirilmiş fark |
+| Sıralayıcı yarışı | `darwin_arena_rotation._ranker_race` | router sırası vs RS/sıkışma/mikro/katalizör-önce/rastgele, aynı havuzda 2 sa ileri getiri alfası |
+| Tier-1 probe + kayıp otopsisi + kaçırılan patlama denetimi | `darwin_arena_rotation.py` | keşif slotu, kayıp nedeni etiketleri, patlayanların ön-durumu |
+| Öğrenme yöneticisi | `services/engine/learning_governor.py` | 10 dk'da bir KENDİLİĞİNDEN: politika seçimi, `rs_weight`, `accel_scale`, probe/ölçekli giriş kararı, öz-denetim (sağlık) |
+| Okuyucu | `services/engine/learned_params.py` | sınırlı/önbellekli; dosya yoksa varsayılanlar (sistem yöneticisiz de çalışır) |
+| Fırsat maliyeti rotasyonu | `rotation_engine.evaluate_stall_rotation` | durağan + kârda/başabaş pozisyon yerine kanıtlı taze aday (SIFIR ZARAR doktrini korunur) |
+
+**Otonomi ilkesi:** hiçbir yarış/denetim/ayar elle tetiklenmez. Arena dalgası, politika/sıralayıcı yarışları ve 2 sa denetimi mevcut döngülerin içinde çalışır; yönetici main.py'den bir kez başlatılır. Karar kuralları: asgari örnek (politika n>=40, RS n>=30, ivme n>=20/20) + anlamlılık (t) + asgari etki + küçük adım + sınır + histerezis (politika 24 sa); her karar kanıtıyla `data/learning_governor.json > history`.
+
+**Karar sizde / sınırlar:** (1) Tüm eşikler TAHMİNDİR; yeterli kanıt birikene dek varsayılanlar geçerli. (2) Canlı çıkış politikası varsayılanı DYN_PLUS; yönetici anlamlı biçimde kötü bulursa kendiliğinden değiştirir (`/api/engine/early-signal/status`). (3) Tier-1 ölçekli giriş yalnız arenada ölçülür; canlı tier-1 giriş yolu bağlı değildir. (4) Dinamik yönetim yalnız LONG; kapatmak için `DYNAMIC_EXIT=0`. (5) Wick-shield (3 dk teyit) doktrini değişmedi.
+
+Testler: `test_learning_loop` (18), `test_dynamic_exit` (10), `test_early_signal` (8), `test_arena_rotation` (22), `test_router_live_matrix` (52) + önceki paketler geçti. `test_order_router` içindeki 4 başarısızlık bu turdan ÖNCE de vardı.
+
+---
+## 15. TUR — Dürüst 4 saatlik değişim, kalıcı ısınma verisi, kaçırılan yükselenler şeridi
+
+**Gözlem (canlı VPS, 2026-10-15):** podyumda yükselenler yoktu. Teşhis: (1) TradingView `change|240` sütunu `change|60` ile birebir aynı (60 kriptonun 59'unda; doğrudan sorguyla doğrulandı) → piyasa yönü, rölatif güç ve ivme kapıları yanlış besleniyordu; (2) DEVAM kapısı `is_green_candle`'ı dakikalık mumdan alıyordu (+%7 yükselen "kırmızı mum" sayılıyordu); (3) 48 sa salınım duvarı yükselenlerin yolunu %1'in altına indiriyordu (kripto medyan yol ≈ %1.3); (4) her deploy WSS daemon'ı silip yeniden başlattığı için tüm X-Ray (XR) verisi ≥5 dk boş kalıyordu.
+
+| Bileşen | Dosya | Özet |
+|---|---|---|
+| Gerçek 1s/2s/4s değişim | `services/engine/rise_tracker.py` + `tradingview_live_client._mtf` | gerçek fiyat serisinden (60 sn örnek, 6 sa, **diske kalıcı**); soğuk başlangıçta Binance 5 dk mumlarıyla arka plan geri doldurma; kapsama yetmezse `None` (uydurma yok) |
+| DEVAM kapısı | `fair_rank.micro_flow / breakout_runway / continuation_diagnosis`, router | yön 1 saatlik değişimden; XR/CMF yokken 5 dk hacim+CMF kanıtı; duvar altında hacimli+para girişli aday = "kırılım denemesi" (yol = ATR payının %60'ı, EMA200 duvarı varsa uygulanmaz); her elenen için **neden kodları** |
+| Kalıcılık | `persistence.py`, `wall_cache.py`, `rise_tracker.py`, `missed_risers.py`, `early_signal.SqueezeTracker` | restart/deploy sonrası geçmiş diskten gelir; kalıcılık serisi ≤15 dk kesintiyi bozmaz; kapanışta (shutdown) hepsi diske yazılır |
+| XR ısınma | `wss_xray_daemon._backfill_missing` | açılışta son 2 kapanmış 15 dk mum REST'ten alınır → XR hemen hazır |
+| Deploy | `deploy_to_vps.bat` | WSS daemon yalnız kodu değiştiyse yeniden başlar; durum dosyaları pakete girmez (VPS verisi yerel eskiyle ezilmez) |
+| Panel | `dashboard.html`, `missed_risers.py`, `/engine/missed-risers` | "Son 2 Saatin Yükselenleri" şeridi: durum, kırmızı neden etiketleri, 2 sa sonra sonuç (KAÇIRILDI/DOĞRU), kapı bazlı kanıt (yalnız tek-engelli girişler, öneri n≥30'da), "Co-Pilot'a sor" düğmesi; Co-Pilot sistem bağlamı aynı veriyi görür; KAÇIRILDI olaylar düşünce akışına düşer |
+
+**Sınırlar:** yeni eşikler (mikro akış 1.5x/0.05, kırılım payı %60) TAHMİNDİR; şerit/defter kanıt biriktirir, hiçbir eşiği otomatik değiştirmez. Hisse/BIST 4 saatlik değişimi yalnız yeterli fiyat geçmişi birikince ölçülür (öncesinde `None`).
+Testler: `test_rise_missed` (44), `test_router_live_matrix` (56), `test_frontend_dashboard` (57) + önceki paketler.

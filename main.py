@@ -402,6 +402,15 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Darwin Arena Rotasyonu başlatılamadı: {e}")
 
+    # --- ÖĞRENME YÖNETİCİSİ: çıkış politikası/sıralayıcı yarışı, eşik ayarı ve öz-denetim (10 dk'da bir, elle tetikleme YOK) ---
+    try:
+        from services.engine.learning_governor import learning_governor
+        from services.engine.darwin_arena_rotation import darwin_arena_rotation as _arena
+        asyncio.create_task(learning_governor.run_loop(_arena, lambda: dict(getattr(live_trade_manager, 'market_ticks', {}) or {})))
+        logger.info("🧠 [STARTUP] Öğrenme Yöneticisi (otonom yarıştırma + öz-denetim) başlatıldı.")
+    except Exception as e:
+        logger.error(f"[STARTUP] Öğrenme Yöneticisi başlatılamadı: {e}")
+
     # --- MAKRO OLAY RADARI + HABER NABZI (ücretsiz kaynaklar; savunma merdiveni) ---
     try:
         from services.engine.news_pulse import news_pulse
@@ -682,6 +691,14 @@ async def simulate_trade_lifecycle(req: TradeLifecycleRequest):
 async def shutdown_event():
     from services.engine.ha_manager import ha_manager
     ha_manager.stop()
+    # Deploy/restart bilgi kaybettirmez: ısınma gerektiren tüm izleyiciler kapanırken diske yazılır (açılışta yüklenir).
+    for _mod, _obj in (("services.engine.early_signal", "squeeze_tracker"), ("services.engine.persistence", "persistence"),
+                       ("services.engine.wall_cache", "wall_cache"), ("services.engine.rise_tracker", "rise_tracker"),
+                       ("services.engine.missed_risers", "missed_risers")):
+        try:
+            getattr(__import__(_mod, fromlist=[_obj]), _obj).save()
+        except Exception:
+            pass
 
 @app.on_event("startup")
 async def startup_accountability_check():

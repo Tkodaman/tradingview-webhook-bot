@@ -1613,6 +1613,16 @@
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
             <span style="font-size:14px;font-weight:700;color:#facc15;">🔥 [A2] Otonom Alım Isı Haritası & Momentum (Canlı)</span>
         </div>
+
+        <!-- Kaçırılan Yükselenler Şeridi: son 2 saatin en çok yükselenleri + elenme nedenleri + kapı bazlı kanıt -->
+        <div id="missedRisersWrap" style="margin:0 0 12px 0;padding:10px;border:1px solid rgba(248,113,113,0.35);border-radius:6px;background:rgba(127,29,29,0.12);">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <span style="font-size:13px;font-weight:800;color:#f87171;">🔻 Son 2 Saatin Yükselenleri — neden podyumda değil?</span>
+                <span id="missedRisersMeta" style="font-size:10px;color:#94a3b8;">veri bekleniyor…</span>
+            </div>
+            <div id="missedRisersStrip" style="display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;"></div>
+            <div id="missedGateEvidence" style="margin-top:6px;font-size:10px;color:#cbd5e1;line-height:1.6;"></div>
+        </div>
         
 
         
@@ -3242,6 +3252,57 @@
             }
         }
         
+        function _mrPx(p) {
+            const v = Number(p);
+            if (!isFinite(v)) return '--';
+            return v >= 100 ? v.toFixed(2) : (v >= 1 ? v.toFixed(3) : v.toPrecision(3));
+        }
+        function askCopilotAboutRiser(sym) {
+            const it = ((window.latestDashboardData || {}).missed_risers || {}).items || [];
+            const r = it.find(x => x.symbol === sym);
+            if (!r) return;
+            const why = (r.reasons || []).map(x => x.text).join('; ') || 'engel yok (aday)';
+            const q = `${r.symbol} son 2 saatte %${r.pct_2h} yükseldi ama durumu ${r.status}. Elenme nedenleri: ${why}. ` +
+                      `Faz: ${r.phase}, RSI: ${r.rsi}, hacim: ${r.vol}x. Bu eleme doğru mu, hangi kapı gevşetilmeli? Kanıta dayalı, kısa cevap ver.`;
+            const win = document.getElementById('copilotWindow');
+            if (win && win.style.display !== 'flex' && typeof toggleCopilot === 'function') toggleCopilot();
+            if (typeof sendQuickPrompt === 'function') sendQuickPrompt(q);
+        }
+        function renderMissedRisers(mr) {
+            const strip = document.getElementById('missedRisersStrip');
+            if (!strip) return;
+            const meta = document.getElementById('missedRisersMeta');
+            const ev = document.getElementById('missedGateEvidence');
+            const items = (mr && mr.items) || [];
+            if (meta) meta.textContent = items.length ? `${items.length} varlık ≥ %${mr.min_pct_2h} • canlı` : 'şu an ≥ %' + ((mr && mr.min_pct_2h) || 1.5) + ' yükselen yok (veya fiyat geçmişi ısınıyor)';
+            strip.innerHTML = items.map(it => {
+                const ok = it.status === 'ADAY';
+                const chips = (it.reasons || []).map(r => `<span title="${_escHtml(r.code)}" style="display:inline-block;background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.45);border-radius:4px;padding:1px 5px;margin:2px 3px 0 0;font-size:10px;">${_escHtml(r.text)}</span>`).join('');
+                const brk = it.breakout_try ? `<span style="display:inline-block;background:rgba(250,204,21,0.15);color:#facc15;border:1px solid rgba(250,204,21,0.5);border-radius:4px;padding:1px 5px;margin:2px 3px 0 0;font-size:10px;">⚡ duvar kırılım denemesi</span>` : '';
+                let vd = '';
+                if (it.verdict === 'KAÇIRILDI') vd = `<div style="color:#f87171;font-weight:700;">❌ KAÇIRILDI (görüldükten sonra %${it.since_seen_pct >= 0 ? '+' : ''}${it.since_seen_pct})</div>`;
+                else if (it.verdict === 'DOĞRU') vd = `<div style="color:#4ade80;font-weight:700;">✅ Doğru elendi</div>`;
+                else if (it.first_seen_ago_min !== undefined) vd = `<div style="color:#94a3b8;">👁 ${it.first_seen_ago_min} dk önce deftere yazıldı${it.since_seen_pct !== null && it.since_seen_pct !== undefined ? ` • o günden %${it.since_seen_pct >= 0 ? '+' : ''}${it.since_seen_pct}` : ''}</div>`;
+                return `<div style="min-width:230px;max-width:260px;border:1px solid ${ok ? 'rgba(74,222,128,0.5)' : 'rgba(248,113,113,0.5)'};border-radius:6px;padding:7px 8px;background:rgba(0,0,0,0.25);font-size:11px;">
+                    <div style="display:flex;justify-content:space-between;align-items:baseline;">
+                        <b style="color:#fff;">${_escHtml(it.symbol)} <span style="color:#64748b;font-weight:400;font-size:9px;">${_escHtml(it.market)}</span></b>
+                        <span style="color:#4ade80;font-weight:800;">▲ %${it.pct_2h} <span style="color:#64748b;font-weight:400;font-size:9px;">2sa</span></span>
+                    </div>
+                    <div style="color:#94a3b8;font-size:10px;">$${_mrPx(it.price)} • gün %${it.pct_day} • RSI ${it.rsi ?? '--'} • hacim ${it.vol ?? '--'}x</div>
+                    <div style="margin:3px 0;"><span style="font-weight:800;color:${ok ? '#4ade80' : '#f87171'};">${ok ? '🟢 PODYUM ADAYI' : '🔴 ELENDİ'}</span></div>
+                    <div>${chips}${brk}</div>
+                    <div style="margin-top:4px;font-size:10px;">${vd}</div>
+                    <div style="margin-top:4px;"><button onclick="askCopilotAboutRiser('${_escHtml(it.symbol)}')" style="background:#1e293b;color:#93c5fd;border:1px solid #334155;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;">🤖 Co-Pilot'a sor</button></div>
+                </div>`;
+            }).join('') || '<div style="color:#64748b;font-size:11px;">Elenen yükselen yok.</div>';
+            if (ev) {
+                const gs = (mr && mr.gates) || [];
+                ev.innerHTML = gs.length ? '<b style="color:#e2e8f0;">Kapı kanıtı</b> (2 saat sonra ölçülen, tek engelli elenenler): ' + gs.map(g =>
+                    `<span style="display:inline-block;margin-right:10px;"><b>${_escHtml(g.label)}</b> n=${g.n}, kaçırılan ${g.missed} (%${Math.round(g.rate * 100)}), ort. sonra %${g.avg_after} → <i style="color:${g.advice.startsWith('GEVŞETME') ? '#facc15' : '#94a3b8'};">${_escHtml(g.advice)}</i></span>`).join('')
+                    : '<span style="color:#64748b;">Kapı kanıtı birikiyor: elenen yükselenler 2 saat sonra ölçülüp deftere işlenecek (öneri için asgari n=' + ((mr && mr.min_n) || 30) + ').</span>';
+            }
+        }
+
         async function fetchLiveMatrix() {
             if (window.isUIFrozen) return;
             try {
@@ -3255,6 +3316,7 @@
                 
                 // Zeka ajanları için global kaydet
                 window.latestDashboardData = data;
+                try { renderMissedRisers(data.missed_risers); } catch (e) { console.warn('missedRisers', e); }
 
                 // Market Overviews & Badges
                 const ov = data.markets_overview || {};
@@ -3549,6 +3611,7 @@
             EARLY_EXPLOSION:    ['#fde047', '⚡ ERKEN PATLAMA'],
             ACCUMULATION:       ['#4ade80', '🌟 BİRİKİM'],
             RELATIVE_STRENGTH:  ['#38bdf8', '🛡️ GÖRECELİ GÜÇ'],
+            CONTINUATION:       ['#22d3ee', '📈 DEVAM'],
             LATE_MOMENTUM:      ['#fb923c', '⏸️ GEÇ KALINDI'],
             TRAP_DISTRIBUTION:  ['#ef4444', '🚨 TUZAK'],
             WHALE_WAVE:         ['#60a5fa', '🐋 BALİNA'],
@@ -4017,17 +4080,27 @@
                         phaseBadgeHtml = "<span style='color:#c084fc; font-weight:800; font-size:8px;'>🪬 DİP AVCISI</span>";
                     }
 
-                    const confStr = hasConf ? confScore.toFixed(1) : "-";
+                    // Veri-bloklu satırda "Güven %0.0" yazmak puan verilmiş gibi görünür: gerçek durum (ölçülemedi) gösterilir.
+                    const isDataBlocked = (item.decision_gate === 'DATA_BLOCKED') || Number(item.tier) === -1;
+                    if (isDataBlocked) {
+                        phaseBadgeHtml = "<span title='" + _escHtml((item.missing_fields || []).join(', ')) + "' style='color:#fbbf24; font-weight:800; font-size:8px;'>⛔ VERİ EKSİK</span>";
+                    }
+                    const confStr = isDataBlocked ? "—" : (hasConf ? confScore.toFixed(1) : "-");
+                    // ⏱ GİRİŞ-HAZIR: kesintisiz podyum-uygun >= 2 dk ve sırası düşmemiş (backend: services/engine/persistence.py)
+                    const readyHtml = (item.entry_ready === true)
+                        ? "<span title='Kesintisiz " + Math.round(Number(item.persist_s) || 0) + " sn podyum-uygun, sırası düşmedi' style='color:#34d399; font-weight:800; font-size:8px;'>⏱ HAZIR " + Math.floor((Number(item.persist_s) || 0) / 60) + "dk</span>"
+                        : "";
                     if (phaseBadgeHtml) {
                         confWrapEl.innerHTML = 
                             '<div style="display:inline-flex; flex-direction:column; align-items:center; justify-content:center; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.35); border-radius:3px; padding:0 3px; line-height:1.05; flex-shrink:0;">' +
                                 phaseBadgeHtml +
-                                '<span style="font-size:8.5px; font-weight:700; color:#facc15; white-space:nowrap;">Güven: %' + confStr + '</span>' +
+                                '<span style="font-size:8.5px; font-weight:700; color:#facc15; white-space:nowrap;">Güven: ' + (isDataBlocked ? '' : '%') + confStr + '</span>' +
+                                readyHtml +
                             '</div>';
                     } else {
                         confWrapEl.innerHTML = 
                             '<div style="display:inline-flex; align-items:center; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.35); border-radius:3px; padding:1px 4px; font-size:9.5px; font-weight:700; color:#facc15; white-space:nowrap; flex-shrink:0;">' +
-                                'Güven: %' + confStr +
+                                'Güven: %' + confStr + (readyHtml ? '&nbsp;' + readyHtml : '') +
                             '</div>';
                     }
                 }
@@ -4913,8 +4986,8 @@
                         <td style="padding: 8px; text-align:center; color:${sideColor};">
                             <span style="font-weight:bold;">${cleanSide}</span> ${modeHTML}
                         </td>
-                        <td style="padding: 8px; text-align:right;">${parseFloat(trade.entry_price).toFixed(2)}</td>
-                        <td style="padding: 8px; text-align:right;">${trade.exit_price ? parseFloat(trade.exit_price).toFixed(2) : '-'}</td>
+                        <td style="padding: 8px; text-align:right;">${formatDyn(parseFloat(trade.entry_price))}</td>
+                        <td style="padding: 8px; text-align:right;">${trade.exit_price ? formatDyn(parseFloat(trade.exit_price)) : '-'}</td>
                         <td style="padding: 8px; text-align:right;">${parseFloat(trade.quantity).toFixed(4)}</td>
                         <td style="padding: 8px; text-align:right; font-weight:bold; color:${pnlColor};">${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(2)} ${trade.currency_symbol || '$'}</td>
                         <td style="padding: 8px; text-align:center; color:#9ca3af; font-size:11px;">${closedAtStr}</td>
@@ -7290,33 +7363,35 @@ function toggleTradingMode() {
         
         if (!alertsArray || alertsArray.length === 0) {
             alertBox.classList.remove('massive-alert-active');
+            alertBox.style.display = 'none';
             return;
         }
 
         // Fırsatları gruplara göre renklendir ve bas
         textEl.innerHTML = alertsArray.map(a => {
-            let bg = 'rgba(148, 163, 184, 0.1)';
-            let border = 'rgba(148, 163, 184, 0.3)';
+            let bg = 'rgba(148, 163, 184, 0.15)';
+            let border = 'rgba(148, 163, 184, 0.35)';
             let color = '#cbd5e1';
             
             if (a.includes('[KRİPTO]')) {
-                bg = 'rgba(245, 158, 11, 0.1)';
-                border = 'rgba(245, 158, 11, 0.3)';
+                bg = 'rgba(245, 158, 11, 0.15)';
+                border = 'rgba(245, 158, 11, 0.4)';
                 color = '#fbbf24';
             } else if (a.includes('[NASDAQ]')) {
-                bg = 'rgba(96, 165, 250, 0.1)';
-                border = 'rgba(96, 165, 250, 0.3)';
+                bg = 'rgba(96, 165, 250, 0.15)';
+                border = 'rgba(96, 165, 250, 0.4)';
                 color = '#93c5fd';
             } else if (a.includes('[BIST]')) {
-                bg = 'rgba(16, 185, 129, 0.1)';
-                border = 'rgba(16, 185, 129, 0.3)';
+                bg = 'rgba(16, 185, 129, 0.15)';
+                border = 'rgba(16, 185, 129, 0.4)';
                 color = '#6ee7b7';
             }
             
             let cleanText = a.replace('[KRİPTO] ', '🪙 ').replace('[NASDAQ] ', '🦅 ').replace('[BIST] ', '🇹🇷 ');
-            return `<span style="background: ${bg}; border: 1px solid ${border}; padding: 2px 6px; border-radius: 4px; color: ${color}; font-size: 10px; font-weight: 700; letter-spacing: 0.3px; white-space: nowrap;">${cleanText}</span>`;
+            return `<span style="background: ${bg}; border: 1px solid ${border}; padding: 3px 8px; border-radius: 4px; color: ${color}; font-size: 11px; font-weight: 700; letter-spacing: 0.3px; white-space: nowrap;">${cleanText}</span>`;
         }).join('');
         
+        alertBox.style.display = 'flex';
         if (!alertBox.classList.contains('massive-alert-active')) {
             alertBox.classList.add('massive-alert-active');
         }
@@ -7324,6 +7399,7 @@ function toggleTradingMode() {
         if (massiveAlertTimeout) clearTimeout(massiveAlertTimeout);
         massiveAlertTimeout = setTimeout(() => {
             alertBox.classList.remove('massive-alert-active');
+            alertBox.style.display = 'none';
         }, 60000); 
     }
 
@@ -7362,18 +7438,46 @@ function toggleTradingMode() {
             });
         }
 
-        // 2. CANLI MATRİS VE KUANT TARAMALARI
+        // 2. CANLI MATRİS VE KUANT TARAMALARI (Sadece Gerçek ve Teyitli Veri)
         if (window.latestDashboardData && window.latestDashboardData.grouped) {
             const cryptoItems = window.latestDashboardData.grouped.CRYPTO || [];
             
-            // a) Muazzam Fırsat Kontrolü (Hacim > 3.0 ve Dump Olmamalı)
-            const massiveCryptoList = cryptoItems.filter(item => 
-                parseFloat(item.volume_ratio || 0) > 3.0 && 
-                (item.cmf === undefined || parseFloat(item.cmf) >= 0 || parseFloat(item.xray_ratio || 1) >= 1.0)
-            );
+            // a) Gerçek Muazzam Fırsat Kontrolü:
+            // Sıkı ve Dürüst Kriterler:
+            // 1. Kapı açık olmalı: DATA_BLOCKED, COOLDOWN, TOXIC, REJECTED kesinlikle elenir!
+            // 2. Fiyat kırmızı / düşen olamaz: chg_pct >= +0.5% olmalı (Asla düşen varlık patlama olamaz!)
+            // 3. Aşırı primlenmiş / tepeye vurmuş olamaz: chg_pct <= 7.5% ve RSI <= 68 olmalı (FOMO tuzağı elenir!)
+            // 4. Gerçek Hacim: vol_ratio >= 2.5x olmalı
+            // 5. Kurumsal Para Girişi teyidi: CMF >= 0.02; Taker Satıcı baskısı (<0.95) kesinlikle olmamalı
+            const massiveCryptoList = cryptoItems.filter(item => {
+                const gate = String(item.decision_gate || '');
+                if (gate !== 'ALLOW_ENTRY' && !gate.includes('ALLOW')) return false;
+
+                const chg = parseFloat(item.change_pct || 0);
+                if (chg < 0.5 || chg > 7.5) return false;
+
+                const vr = parseFloat(item.volume_ratio || 0);
+                if (vr < 2.5) return false;
+
+                const rsi = parseFloat(item.rsi || 50);
+                if (rsi > 68 || rsi < 40) return false;
+
+                const cmf = item.cmf !== undefined && item.cmf !== null ? parseFloat(item.cmf) : 0;
+                if (cmf < 0.02) return false;
+
+                if (item.xray_ratio !== undefined && item.xray_ratio !== null) {
+                    const xr = parseFloat(item.xray_ratio);
+                    if (xr < 1.05) return false;
+                }
+
+                return true;
+            });
+
             massiveCryptoList.forEach(c => {
                 if(!massiveSymbols.has(c.symbol)) {
-                    massiveAlerts.push(`[KRİPTO] ${c.symbol} (${parseFloat(c.volume_ratio).toFixed(2)}x)`);
+                    const vr = parseFloat(c.volume_ratio || 0).toFixed(1);
+                    const chg = parseFloat(c.change_pct || 0).toFixed(1);
+                    massiveAlerts.push(`[KRİPTO] ${c.symbol} (${vr}x | +%${chg})`);
                     massiveSymbols.add(c.symbol);
                 }
             });
@@ -7381,8 +7485,10 @@ function toggleTradingMode() {
             // b) Absorption (Balina Mal Toplama): Perakende satıyor/yatay, CMF pozitif, Balina emiyor!
             const absorptionTargets = cryptoItems.filter(item => 
                 !seenSymbols.has(item.symbol) &&
+                item.decision_gate !== 'DATA_BLOCKED' &&
                 parseFloat(item.cmf || 0) > 0.05 && 
                 parseFloat(item.xray_ratio || 1) <= 0.85 && 
+                parseFloat(item.change_pct || 0) >= -0.5 &&
                 parseFloat(item.change_pct || 0) <= 0.8
             );
             if (absorptionTargets.length > 0) {
@@ -7394,6 +7500,7 @@ function toggleTradingMode() {
             // c) Hidden Distribution (Örtülü Mal Dağıtımı): Fiyat yeşil ama kurumsal çıkış var (Tuzak)
             const trapDistribution = cryptoItems.filter(item => 
                 !seenSymbols.has(item.symbol) &&
+                item.decision_gate !== 'DATA_BLOCKED' &&
                 parseFloat(item.volume_ratio || 0) > 1.8 && 
                 parseFloat(item.xray_ratio || 1) <= 0.8 && 
                 parseFloat(item.change_pct || 0) > 0.0
@@ -7407,6 +7514,7 @@ function toggleTradingMode() {
             // d) Fakeout (Sahte Kırılım): Hacim patlamış ama CMF negatif
             const fakeoutTargets = cryptoItems.filter(item => 
                 !seenSymbols.has(item.symbol) &&
+                item.decision_gate !== 'DATA_BLOCKED' &&
                 parseFloat(item.volume_ratio || 0) > 1.5 && 
                 parseFloat(item.cmf || 0) < -0.05
             );
@@ -7419,9 +7527,10 @@ function toggleTradingMode() {
             // e) Whale Breakout: Hem hacim devasa hem XR alıcı lehine
             const whaleTargets = cryptoItems.filter(item => 
                 !seenSymbols.has(item.symbol) &&
+                item.decision_gate !== 'DATA_BLOCKED' &&
                 parseFloat(item.volume_ratio || 0) > 2.0 && 
                 parseFloat(item.xray_ratio || 1) >= 1.4 &&
-                parseFloat(item.change_pct || 0) > 0
+                parseFloat(item.change_pct || 0) > 0.3
             );
             if (whaleTargets.length > 0) {
                 const t = whaleTargets[0];
@@ -7432,6 +7541,7 @@ function toggleTradingMode() {
             // f) Spring Setup (Yay Sıkışması): RSI 44-60, Hacim stabil, CMF >= 0
             const springTargets = cryptoItems.filter(item => 
                 !seenSymbols.has(item.symbol) &&
+                item.decision_gate !== 'DATA_BLOCKED' &&
                 parseFloat(item.rsi || 50) >= 44 && 
                 parseFloat(item.rsi || 50) <= 60 && 
                 parseFloat(item.volume_ratio || 0) >= 0.8 && 
@@ -7448,7 +7558,7 @@ function toggleTradingMode() {
             const nasdaqItems = window.latestDashboardData.grouped.NASDAQ || [];
             if (nasdaqItems.length > 0) {
                 const nasdaqMovers = nasdaqItems
-                    .filter(item => !seenSymbols.has(item.symbol) && parseFloat(item.volume_ratio || 0) > 1.8)
+                    .filter(item => !seenSymbols.has(item.symbol) && item.decision_gate !== 'DATA_BLOCKED' && parseFloat(item.volume_ratio || 0) > 1.8)
                     .slice(0, 3);
 
                 nasdaqMovers.forEach(n => {
@@ -7465,9 +7575,12 @@ function toggleTradingMode() {
                         pools.market.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[NASDAQ Akümülasyon]</span> ${n.symbol} (%${chg.toFixed(2)} | ${volStr} Vol). Yatay bantta kurumsal el değiştirme ve baz oluşumu izleniyor.`);
                     }
 
-                    if (vol > 3.0 && (n.cmf === undefined || parseFloat(n.cmf) >= -0.05)) {
+                    // SADECE: Kapısı açık, gerçek hacimli (>2.5x), pozitif (+%0.5 - +%6.5) ve CMF pozitif
+                    const gate = String(n.decision_gate || '');
+                    const cmf = n.cmf !== undefined && n.cmf !== null ? parseFloat(n.cmf) : 0;
+                    if ((gate === 'ALLOW_ENTRY' || gate.includes('ALLOW')) && vol >= 2.5 && chg >= 0.5 && chg <= 6.5 && cmf >= 0) {
                         if (!massiveSymbols.has(n.symbol)) {
-                            massiveAlerts.push(`[NASDAQ] ${n.symbol} (${volStr})`);
+                            massiveAlerts.push(`[NASDAQ] ${n.symbol} (${vol.toFixed(1)}x | +%${chg.toFixed(1)})`);
                             massiveSymbols.add(n.symbol);
                         }
                     }
@@ -7478,7 +7591,7 @@ function toggleTradingMode() {
             const bistItems = window.latestDashboardData.grouped.BIST || [];
             if (bistItems.length > 0) {
                 const bistOpps = bistItems
-                    .filter(item => !seenSymbols.has(item.symbol) && parseFloat(item.cmf || 0) > 0.05)
+                    .filter(item => !seenSymbols.has(item.symbol) && item.decision_gate !== 'DATA_BLOCKED' && parseFloat(item.volume_ratio || 0) >= 1.2 && parseFloat(item.cmf || 0) > 0.05)
                     .slice(0, 2);
                 bistOpps.forEach(b => {
                     seenSymbols.add(b.symbol);
@@ -7489,13 +7602,20 @@ function toggleTradingMode() {
                     } else {
                         pools.market.push(`> 🇹🇷 <span style='color:#34d399; font-weight:700;'>[BIST Para Akışı]</span> ${b.symbol} (+%${chg.toFixed(2)} | CMF: ${cmfStr}). Yerli/Yabancı takas desteği ile pozitif ayrışma.`);
                     }
-                    if (!massiveSymbols.has(b.symbol)) {
-                        massiveAlerts.push(`[BIST] ${b.symbol} (CMF ${cmfStr})`);
-                        massiveSymbols.add(b.symbol);
+
+                    // SADECE: Piyasa açık, hacim verisi varsa (vol_ratio >= 1.5), kapı engelli değilse ve fiyat artıdaysa!
+                    const vr = parseFloat(b.volume_ratio || 0);
+                    const gate = String(b.decision_gate || '');
+                    if (vr >= 1.5 && chg >= 0.5 && chg <= 6.5 && (gate === 'ALLOW_ENTRY' || gate.includes('ALLOW'))) {
+                        if (!massiveSymbols.has(b.symbol)) {
+                            massiveAlerts.push(`[BIST] ${b.symbol} (${vr.toFixed(1)}x | CMF ${cmfStr})`);
+                            massiveSymbols.add(b.symbol);
+                        }
                     }
                 });
             }
         }
+
 
         // 3. RİSK VE KASA MUHAFIZI (CRO) DÜŞÜNCELERİ
         pools.risk.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[Korelasyon Kalkanı]</span> Aynı piyasada azami 3 pozisyon kotası devrede. Sektörel aşırı yoğunlaşma kilitlendi.`);

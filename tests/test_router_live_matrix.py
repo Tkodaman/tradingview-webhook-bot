@@ -70,6 +70,9 @@ except Exception:
 
 import routers.market_router as MR
 import tempfile as _tf
+from services.engine.board_recorder import board_recorder as _BREC
+from services.engine.wall_cache import wall_cache as _WC; _WC.autostart = False   # testte ağ iş parçacığı açılmasın
+_BREC.path = os.path.join(_tf.mkdtemp(), 'board_snapshots.jsonl')   # test sentetik satırları gerçek data/ dizinine yazmasın
 from services.engine.feature_lab import feature_lab as _FL
 _FL.data_dir = _tf.mkdtemp(); _FL.path = os.path.join(_FL.data_dir, "feature_panel.json"); _FL.snaps = []   # repo data/ klasörünü kirletme
 from services.engine import rank_bridge
@@ -104,6 +107,7 @@ if rows is None:
 by = {r["symbol"]: r for r in rows}
 print({s: (r["tier"], r["confidence_score"], r.get("rank_key"), r["momentum_phase"]) for s, r in by.items()})
 ok("bayat veri tier=-1", by["STALEUSDT"]["tier"] == -1)
+ok("bloklu satır sahte piyasa yorumu taşımaz: rozet VERİ EKSİK + neden metni", by["STALEUSDT"]["badge"] == "⛔ VERİ EKSİK" and "Veri eksik" in by["STALEUSDT"]["reason"] and by["NORSIUSDT"]["badge"] == "⛔ VERİ EKSİK", str((by["STALEUSDT"]["badge"], by["STALEUSDT"]["reason"])))
 ok("RSI'sız veri tier=-1", by["NORSIUSDT"]["tier"] == -1)
 ok("bloklu en sonda", [r["symbol"] for r in rows][-2:].count("STALEUSDT") + [r["symbol"] for r in rows][-2:].count("NORSIUSDT") == 2)
 ok("eksik RSI sahte 50 ile doldurulmaz (None)", by["NORSIUSDT"]["rsi"] is None and by["AAAUSDT"]["rsi"] == 48.0)
@@ -142,9 +146,11 @@ def rand_asset(i):
 
 def reset_router():
     MR._score_history.clear(); MR._last_rankings.clear(); ltm.shadow_positions.clear()
+    from services.engine.persistence import persistence as _P; _P.clear()
 
 viol = {"order": 0, "blocked_tier": 0, "late_in_podium": 0, "perm": 0}
 top_chg, top_rsi, naive_chg, naive_rsi = [], [], [], []
+n_cont = 0
 n_snap = 0
 for k in range(150):
     LIVE.clear()
@@ -157,14 +163,19 @@ for k in range(150):
     if elig != sorted(elig, reverse=True): viol["order"] += 1                         # uygunlar listenin başında
     if any(r["decision_gate"] == "DATA_BLOCKED" and r["tier"] >= 0 for r in rows): viol["blocked_tier"] += 1
     pod = [r for r in rows if r["podium_eligible"]][:4]
-    if any(r["is_late_fomo"] or (r["rsi"] or 0) > 56 or r["change_pct"] > 1.8 for r in pod if not r["is_coiled_spring"]): viol["late_in_podium"] += 1
+    if any(r["is_late_fomo"] or (r["rsi"] or 0) > 56 or r["change_pct"] > 1.8 for r in pod if not r["is_coiled_spring"] and not r.get("is_continuation")): viol["late_in_podium"] += 1
+    # DEVAM adayı (yükselmiş ama bitmemiş) podyuma girebilir; yalnız kanıt sınırları içinde (iğne yok, RSI/% sınırı, önü açık, akış baskın)
+    if any(not (0 <= r["change_pct"] <= 8.0 and (r["rsi"] or 0) <= 66.0 and r["peak_drawdown_pct"] <= 1.2 and (r["runway_real"] or 0) >= 1.0
+               and r["momentum_phase"] == "CONTINUATION" and not r["is_late_fomo"]) for r in pod if r.get("is_continuation")): viol["perm"] += 100
     # permütasyon değişmezliği: girdi sırası sonucu etkilemez
     items = list(LIVE.items()); rnd.shuffle(items); LIVE.clear(); LIVE.update(items)
     reset_router(); rows2 = run()["grouped"]["CRYPTO"]
     if [r["symbol"] for r in rows] != [r["symbol"] for r in rows2]: viol["perm"] += 1
     if pod:
         n_snap += 1
-        top_chg += [r["change_pct"] for r in pod]; top_rsi += [r["rsi"] for r in pod if r["rsi"] is not None]
+        pe = [r for r in pod if not r.get("is_continuation")]      # DEVAM adayları bilerek yükselmiş: "erken" ölçüsü yalnız erken kurulumlarda
+        n_cont += len(pod) - len(pe)
+        top_chg += [r["change_pct"] for r in pe]; top_rsi += [r["rsi"] for r in pe if r["rsi"] is not None]
         naive = sorted([r for r in rows if r["tier"] >= 0], key=lambda r: r["confidence_score"], reverse=True)[:4]
         naive_chg += [r["change_pct"] for r in naive]; naive_rsi += [r["rsi"] for r in naive if r["rsi"] is not None]
 ok("geri test: uygunlar hep başta", viol["order"] == 0, str(viol))
@@ -291,4 +302,55 @@ for i in range(4):
 res6 = run()
 by6 = {r["symbol"]: r for r in (res6.get("matrix") or res6["grouped"]["CRYPTO"])}
 ok("kesit<10: eski mutlak-bant mantığına düşer (mtf None, eski dilimler dolu)", all(r.get("mtf") is None for r in by6.values() if r["symbol"].startswith("F")) and by6["F1USDT"]["score_breakdown"]["rsi_momentum"] > 0)
+# ── [F8-F11] ERKEN SİNYAL KAPILARI (piyasa yönü, sıkışma, katalizör, çıkış planı) ─────────────────────────────────────────
+def spring(sym, c4, bb, vol=1.6, cmf15=0.08):
+    r = mtf_raw(2, vol=vol, cmf15=cmf15); r["chg_4h"] = c4; r["chg_1h"] = 0.1
+    return mk(sym, "CRYPTO", mtf=r, bb_width=bb, change_pct=0.2, rsi=47.0, cmf=0.06, xray_ratio=1.1, volume_ratio=1.5)
+LIVE.clear()
+for i in range(22):                                       # RISK_OFF tahtası: medyan 4s ≈ -1.6%
+    r = mtf_raw(i, vol=0.8, cmf15=0.0); r["chg_4h"] = -1.6 + (i - 11) * 0.02; r["chg_1h"] = -0.2
+    mk(f"D{i:02d}USDT", "CRYPTO", mtf=r, bb_width=0.020 + i * 0.001, change_pct=-1.0, rsi=40.0, cmf=-0.05, xray_ratio=0.9, volume_ratio=0.9)
+spring("STRONGUSDT", -0.5, 0.0205)                        # piyasadan +1.1 iyi, dar bant, katalizörlü
+spring("WEAKUSDT", -1.55, 0.0205)                         # piyasayla aynı: rölatif güç yok
+spring("WIDEUSDT", -0.5, 0.060)                           # bant akranların en genişi: sıkışma YOK (ölçüldü)
+spring("NOCATUSDT", -0.5, 0.0205, vol=0.7, cmf15=-0.05)   # katalizör YOK (ölçüldü)
+res9 = run()
+by9 = {r["symbol"]: r for r in (res9.get("matrix") or res9["grouped"]["CRYPTO"])}
+ok("tape RISK_OFF algılandı", by9["STRONGUSDT"]["tape"] == "RISK_OFF", str(by9["STRONGUSDT"].get("tape")))
+ok("RISK_OFF: piyasadan iyi + sıkışık + katalizörlü aday geçer (VCP)", by9["STRONGUSDT"]["tier"] >= 2 and by9["STRONGUSDT"]["tape_block"] is False and by9["STRONGUSDT"]["rs_4h"] > 0.5, str((by9["STRONGUSDT"]["tier"], by9["STRONGUSDT"]["momentum_phase"], by9["STRONGUSDT"]["rs_4h"])))
+ok("RISK_OFF: rölatif gücü olmayan aday TAPE_BLOCK (rütbe 1, podyum dışı)", by9["WEAKUSDT"]["momentum_phase"] == "TAPE_BLOCK" and by9["WEAKUSDT"]["tier"] == 1 and by9["WEAKUSDT"]["podium_eligible"] is False, str((by9["WEAKUSDT"]["tier"], by9["WEAKUSDT"]["momentum_phase"])))
+ok("bant geniş (sıkışma ölçüldü ve YOK): tier 4 VCP olamaz", by9["WIDEUSDT"]["tier"] != 4 and by9["WIDEUSDT"]["squeeze_pct"] is not None and by9["WIDEUSDT"]["squeeze_pct"] > 0.9, str((by9["WIDEUSDT"]["tier"], by9["WIDEUSDT"]["squeeze_pct"])))
+ok("katalizör ölçüldü ve YOK: tier 4 VCP olamaz", by9["NOCATUSDT"]["catalyst"] is False and by9["NOCATUSDT"]["tier"] != 4, str((by9["NOCATUSDT"]["tier"], by9["NOCATUSDT"]["catalyst"])))
+pl = by9["STRONGUSDT"]["plan"]
+ok("çıkış planı oynaklıktan türer (sabit %7/%3.5 değil) ve köprüye gider", pl and pl["tp_pct"] < 7.0 and pl["tp_pct"] >= pl["sl_pct"] * 1.5 and rank_bridge.get_row("STRONGUSDT")["plan"] == pl, str(pl))
+ok("rank_bridge erken-sinyal alanlarını taşır", rank_bridge.get_row("WEAKUSDT")["tape_block"] is True and rank_bridge.get_row("STRONGUSDT")["squeeze_src"] == "XSEC")
+
+# ── Kaçırılan yükselenler: DUSK benzeri (duvar altında hacimli yükselen) artık DEVAM; ZAMA benzeri (RSI tavanı) nedenle elenir ──
+from services.engine.missed_risers import missed_risers as _MRS
+from services.engine.persistence import persistence as _PERS
+_MRS.path = None; _PERS.path = None
+LIVE.clear()
+for i in range(12):
+    mk(f"Q{i:02d}USDT", "CRYPTO", change_pct=0.0, mtf=mtf_raw(i))
+def _mtfx(**kw):
+    d = mtf_raw(5); d.update(kw); return d
+import time as _t
+_WC._data["DUSKUSDT"] = {"ts": _t.time(), "next_ts": _t.time() + 600, "highs": [99.0, 100.0, 100.82, 100.2, 99.5, 99.0]}   # fiyat 100: duvar +%0.82
+mk("DUSKUSDT", "CRYPTO", change_pct=7.5, rsi=55.3, volume_ratio=4.25, cmf=0.014, xray_ratio=None, atr_pct=2.44, high=102.0, low=93.0,
+   candle_open=100.05, candle_high=100.3, candle_low=99.9, price=100.0,
+   mtf=_mtfx(volr_5=4.06, cmf_5=0.143, chg_1h=-0.18, chg_4h=0.4, chg_2h=7.5, dist_ema200_4h=29.9, dist_ema200_1d=28.8))
+mk("ZAMAUSDT", "CRYPTO", change_pct=9.3, rsi=68.7, volume_ratio=2.5, cmf=0.345, xray_ratio=None, atr_pct=1.43, high=101.0, low=91.0,
+   candle_open=100.05, candle_high=100.1, candle_low=99.9, price=100.0,
+   mtf=_mtfx(volr_5=2.9, cmf_5=0.30, chg_1h=0.01, chg_4h=0.5, chg_2h=9.3, dist_ema200_4h=5.0, dist_ema200_1d=5.0))
+res10 = run()
+by10 = {r["symbol"]: r for r in (res10.get("matrix") or [])}
+du = by10["DUSKUSDT"]
+ok("DUSK: dakikalık kırmızı mum + dar duvar artık DEVAM'ı engellemez (kırılım denemesi)", du["momentum_phase"] == "CONTINUATION" and du["breakout_try"] is True, str((du["momentum_phase"], du.get("cont_fail"), du.get("runway_real"))))
+za = by10["ZAMAUSDT"]
+ok("ZAMA: RSI tavanı nedeniyle elenir ve neden satırda", za["momentum_phase"] != "CONTINUATION" and any(x["code"] == "RSI" for x in za["cont_fail"]), str((za["momentum_phase"], za.get("cont_fail"))))
+mrp = res10.get("missed_risers") or {}
+ms = {i["symbol"]: i for i in mrp.get("items", [])}
+ok("şerit yükü canlı matriste (2sa >= %1.5, azalan)", [i["symbol"] for i in mrp.get("items", [])][:2] == ["ZAMAUSDT", "DUSKUSDT"], str(list(ms)))
+ok("şerit: ZAMA elendi (RSI nedeni), DUSK aday", ms["ZAMAUSDT"]["status"] == "ELENDİ" and {"RSI", "CHG"} <= {x["code"] for x in ms["ZAMAUSDT"]["reasons"]} and ms["DUSKUSDT"]["status"] == "ADAY", str(ms))
+
 print(f"\nTAMAM: {PASS} kontrol geçti")

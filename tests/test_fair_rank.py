@@ -155,3 +155,14 @@ c = RB.snapshot()["markets"]["CRYPTO"]
 ok("95 eşitliği/geç/bloklu sayılır", c["clamp_ties"] == 2 and c["late"] == 1 and c["blocked"] == 1)
 RB.clear()
 print(f"\nTAMAM (güncel): {PASS} kontrol geçti")
+
+
+# ── DEVAM MOMENTUMU (yükselmiş ama bitmemiş) ──
+_base = dict(chg_pct=3.4, rsi=59.3, peak_drawdown_pct=0.4, pos_in_candle=0.8, runway_pct=6.0, vol_ratio=1.8, cmf=0.06, xray_ratio=1.66,
+             is_green_candle=True, is_trap=False, tape_block=False, accel_wide=False)
+assert FR.is_continuation(**_base), "METIS benzeri: yükselmiş, akış baskın, yol açık -> DEVAM"
+for k, v in dict(peak_drawdown_pct=1.5, rsi=72.2, chg_pct=13.7, runway_pct=1.8, is_trap=True, tape_block=True, accel_wide=True, pos_in_candle=0.99).items():
+    assert not FR.is_continuation(**{**_base, k: v}), f"{k}={v} DEVAM sayılmamalı"
+assert not FR.is_continuation(**{**_base, "xray_ratio": 1.0, "cmf": 0.0}), "akış kanıtı yok -> DEVAM değil"
+assert FR.accel_reasons(None, 6.0, None, "CRYPTO", scale=FR.cont_limits(0.5)["accel_scale"]) == [] and FR.accel_reasons(None, 9.0, None, "CRYPTO", scale=FR.cont_limits(0.5)["accel_scale"])
+print("TAMAM: DEVAM kontrolleri geçti")

@@ -32,6 +32,19 @@ def _build_system_context() -> str:
     
     pos_str = "\n".join(positions) if positions else "Açık pozisyon yok."
     
+    # Panel ile aynı canlı veri: son 2 saatin yükselenleri + elenme nedenleri + kapı kanıtı (Co-Pilot 'neden elendi?' sorusuna gerçek veriyle yanıt verir)
+    mr_str = "Veri yok."
+    try:
+        from routers.market_router import _matrix_cache
+        mr = ((_matrix_cache.get("data") or {}).get("missed_risers")) or {}
+        lines = [f"- {i['symbol']} ({i['market']}): 2sa %{i['pct_2h']:+.1f} | {i['status']} | RSI {i.get('rsi')} | " +
+                 ("; ".join(r['text'] for r in i.get('reasons', [])) or "engel yok") for i in (mr.get("items") or [])]
+        gl = [f"- {g['label']}: n={g['n']}, kaçırılan {g['missed']}, ort. sonra %{g['avg_after']} -> {g['advice']}" for g in (mr.get("gates") or [])]
+        if lines or gl:
+            mr_str = "\n".join(lines) + ("\nKAPI KANITI:\n" + "\n".join(gl) if gl else "")
+    except Exception:
+        pass
+
     return f"""Sen 'Derin Masa'nın süper zeki Yapay Zeka Yardımcı Pilotusun (Co-Pilot).
 Görevin: Kullanıcıya kripto, borsa (BIST/NASDAQ) ve genel fon yönetimi konusunda en proaktif, net ve taktiksel tavsiyeleri vermek.
 Eğer analiz yaparsan, teknik (RSI, Trend, Hacim) ve temel (Psikoloji, Risk) detayları sentezle.
@@ -44,6 +57,10 @@ Boşta (Kullanılabilir) Nakit: ${cash:.2f}
 
 AKTİF POZİSYONLAR:
 {pos_str}
+
+SON 2 SAATİN EN ÇOK YÜKSELENLERİ (panel şeridi, elenme nedenleriyle):
+{mr_str}
+(Eşik önerisi yalnız kapı kanıtında n>=30 varsa yapılabilir; yoksa 'kanıt yetersiz' de.)
 ---
 """
 

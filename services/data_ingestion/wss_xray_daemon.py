@@ -19,6 +19,39 @@ CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wss_xray_
 # sym -> {"taker_buy": float, "total": float, "last_update": timestamp, "kline_history": list, "current_kline_t": int}
 xray_data = defaultdict(lambda: {"taker_buy": 0.0, "total": 0.0, "last_update": 0, "kline_history": [], "current_kline_t": 0})
 
+REST_BASE = "https://data-api.binance.vision/api/v3"
+
+
+def _backfill_one(sym_upper: str) -> bool:
+    """Son 2 KAPANMIŞ 15 dk mumun taker alış/toplam hacmini REST'ten alır. Yeniden başlatmada X-Ray penceresi 30 dk geriden başlar
+    (eskiden 5+ dk boyunca tüm semboller XR=None idi: deploy her seferinde 'alım akışı' kanıtını siliyordu)."""
+    import requests
+    r = requests.get(f"{REST_BASE}/klines", params={"symbol": sym_upper, "interval": "15m", "limit": 4}, timeout=10)
+    r.raise_for_status()
+    now_ms = time.time() * 1000.0
+    closed = [k for k in r.json() if float(k[6]) < now_ms][-2:]
+    if not closed:
+        return False
+    xray_data[sym_upper]["kline_history"] = [{"taker_buy": float(k[10]), "total": float(k[7]), "t": int(k[0])} for k in closed]
+    return True
+
+
+def _backfill_missing(symbols_upper):
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [s for s in symbols_upper if not xray_data[s]["kline_history"]]
+    if not todo:
+        return 0
+    def safe(sv):
+        try:
+            return _backfill_one(sv)
+        except Exception:
+            return False
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        ok = sum(1 for v in ex.map(safe, todo) if v)
+    logger.info(f"[WSS DAEMON] X-Ray geçmiş doldurma: {ok}/{len(todo)} sembol (restart sonrası ısınma beklenmez).")
+    return ok
+
+
 async def binance_xray_stream():
     """
     Tüm kripto assetleri için Binance aggTrade (veya kline) stream'ine bağlanır.
@@ -44,6 +77,11 @@ async def binance_xray_stream():
                 logger.warning("[WSS DAEMON] İzlenecek kripto asset bulunamadı.")
                 await asyncio.sleep(5)
                 continue
+
+            try:
+                await asyncio.to_thread(_backfill_missing, [c.upper() for c in crypto_symbols])
+            except Exception as _e_bf:
+                logger.warning(f"[WSS DAEMON] geçmiş doldurma atlandı: {_e_bf}")
 
             # Binance Kline 15m dinleyelim: <symbol>@kline_15m
             streams = [f"{sym}@kline_15m" for sym in crypto_symbols]

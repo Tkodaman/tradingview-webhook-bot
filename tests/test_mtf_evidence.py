@@ -201,5 +201,5 @@ vals_n = [None] * 120
 vals_n[OFF["NASDAQ"] + 3] = 55.0
 ok("NASDAQ ofseti (gerçek: pre/post sütunları sonrası) kullanılır", cli._mtf(vals_n, 100.0, "NASDAQ")["rsi_4h"] == 55.0 and cli._mtf(vals_n, 100.0, "CRYPTO")["rsi_4h"] is None)
 ok("eksik değer None (uydurma yok)", cli._mtf([None] * 120, 100.0, "CRYPTO")["rsi_1d"] is None and cli._mtf([None] * 120, 100.0, "CRYPTO")["macd_1h"] is None)
-ok("ek sütun listesi 12 sütun, sonda", len(MTF_EXTRA_COLUMNS) == 12 and MTF_EXTRA_COLUMNS[0] == "RSI|5")
+ok("ek sütun listesi 14 sütun, sonda", len(MTF_EXTRA_COLUMNS) == 14 and MTF_EXTRA_COLUMNS[0] == "RSI|5")
 print(f"\nTAMAM: {n} kontrol geçti")

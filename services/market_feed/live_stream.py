@@ -763,6 +763,11 @@ class LiveTradeManager:
                     self.market_prices[sym]["market"] = tv_data.get("market", self.market_prices[sym].get("market", "UNKNOWN"))
                     self.market_prices[sym]["last_updated_ts"] = tv_data.get("last_updated_ts", time.time())
                     self.market_prices[sym]["source"] = tv_data.get("source", self.market_prices[sym].get("source", "UNKNOWN"))
+                # Zenginleştirme alanları (RSI/CMF/hacim/ATR/MTF): eskiden kopyalanmıyordu -> arena tick'inde hep boştu (RSI 50, hacim 1.0 varsayımı,
+                # 1s/4s ivme görünmezdi). Değer yoksa (None) olduğu gibi taşınır: tüketiciler uydurma varsayılana düşmez, eksik olarak işaretler.
+                for _k in ("rsi", "cmf", "volume_ratio", "atr_pct", "mtf"):
+                    if _k in tv_data:
+                        self.market_prices[sym][_k] = tv_data[_k]
 
             # Makro Foresight Kontrolü - Ağır İşlem, sadece yeni veri geldiğinde hesapla
             macro_eval = advanced_analytics_engine.check_macro_correction_risk(self.market_prices)
@@ -990,7 +995,7 @@ class LiveTradeManager:
                 "last_updated_ts": data.get("last_updated_ts"),
                 # Sıralama/arena için zenginleştirilmiş alanlar (yoksa None; tüketiciler varsayılana düşer)
                 **{k: data[k] for k in ("volume_ratio", "xray_ratio", "cmf", "rsi_mtf", "rsi", "atr", "atr_pct",
-                                        "hedef_price", "hedef_pct", "confidence", "badge") if k in data},
+                                        "hedef_price", "hedef_pct", "confidence", "badge", "mtf") if k in data},
                 "data_age_seconds": round(max(0.0, time.time() - data["last_updated_ts"]), 1) if data.get("last_updated_ts") else None
             }
 
@@ -1208,6 +1213,20 @@ class LiveTradeManager:
                                 allocated -= cp.nominal_value
                                 available = float(settings.crypto_paper_budget) - allocated
                                 break
+                    if open_count >= max_pos:
+                        # Sıkı rotasyon (skor>=95, hacim>=3.5x) olmadıysa: durağan (süresinin yarısı geçti, hedefe ilerlemedi) ama KÂRDA/başabaş
+                        # pozisyon yerine taze, kanıtlı (rütbe>=3, piyasa kapısı açık, katalizör çürümemiş) aday için yer açılabilir.
+                        from services.engine.rank_bridge import get_row as _grow
+                        st_eval = rotation_engine.evaluate_stall_rotation(sym, _grow(sym, max_age=300.0), crypto_positions)
+                        if st_eval.get("rotate"):
+                            for cp in crypto_positions:
+                                if cp.symbol == st_eval["target_to_close"]:
+                                    logger.info(f"🔄 [FIRSAT MALİYETİ ROTASYONU] {st_eval['reason']}")
+                                    self.close_position(cp.id, "CLOSED_ROTATION_STALLED")
+                                    open_count -= 1
+                                    allocated -= cp.nominal_value
+                                    available = float(settings.crypto_paper_budget) - allocated
+                                    break
                 except Exception as rot_e:
                     logger.warning(f"[ROTATION EVAL ERROR] {rot_e}")
         else:
@@ -1270,8 +1289,10 @@ class LiveTradeManager:
 
         # TP/SL nihai hattı: kauçuk kalkan (ATR) + varlık arketipi (NEAR +%2 başa-baş direktifi dahil)
         # + net R:R tabanı. order_router boyutlandırmayı AYNI fonksiyonla yaptığı için risk sapmaz.
-        from services.risk_engine.levels import finalize_levels
-        final_tp_pct, final_sl_pct, _lv = finalize_levels(sym, market, entry_price, atr_value, tp_pct, sl_pct)
+        from services.risk_engine.levels import finalize_levels, plan_for
+        # Otonom girişte girişe uygun plan (ATR/sıkışma'dan türeyen TP/SL); manuel girişte kullanıcının seviyeleri korunur.
+        _plan = None if is_manual else plan_for(sym)
+        final_tp_pct, final_sl_pct, _lv = finalize_levels(sym, market, entry_price, atr_value, tp_pct, sl_pct, plan=_plan)
         be_dist_pct = _lv["be_pct"]
         sl_pct = final_sl_pct
 
@@ -1308,6 +1329,18 @@ class LiveTradeManager:
             source="MANUEL" if is_manual else "OTONOM",
             is_paper=settings.paper_for(market)
         )
+        # Dinamik çıkış yönetimi için giriş anı kaydı (plan, piyasa yönü, oynaklık); bkz. services/risk_engine/dynamic_exit.py
+        try:
+            from services.engine.rank_bridge import get_row as _gr
+            _brow = _gr(sym, max_age=300.0) or {}
+            pos.dx_entry_tape = _brow.get("tape") or "UNKNOWN"
+            pos.dx_init_tp, pos.dx_init_sl = tp_price, sl_price
+            pos.dx_hold = (_plan or {}).get("max_hold_min")
+            pos.dx_atr_entry_pct = round(atr_value / entry_price * 100.0, 4) if atr_value and entry_price else None
+            pos.dx_plan_used = bool(_lv.get("plan_used"))
+            pos.dx_entry_tier = int(_brow.get("tier") or 0)
+        except Exception:
+            pass
 
         # Broker emri: Kripto (CRYPTO) işlemleri order_router.py TWAP motoru tarafından yönetilir.
         # Hisse senetleri (NASDAQ) için Alpaca'ya lokal olarak emir iletilir.
@@ -1799,6 +1832,96 @@ class LiveTradeManager:
 
 
 
+    def _dynamic_exit_step(self, pos, curr_price: float, search_sym: str) -> None:
+        """LONG pozisyon için dinamik SL/TP adımı (saf kural: services/risk_engine/dynamic_exit.py). SL yalnız sıkılaşır."""
+        from services.risk_engine import dynamic_exit as DX
+        if not DX.ENABLED or pos.side != "BUY":
+            return
+        # Canlı çıkış politikasını öğrenme yöneticisi arena yarışının sonucuna göre OTOMATİK seçer (varsayılan DYN_PLUS).
+        try:
+            from services.engine import learned_params as _lp
+            policy = _lp.get("live_policy", "DYN_PLUS")
+        except Exception:
+            policy = "DYN_PLUS"
+        feats = DX.POLICY_FEATURES.get(policy)
+        if feats is None:                                   # FIXED / TRAIL: dinamik adım yok (eski iz sürücü/başa-baş kodu çalışmaya devam eder)
+            return
+        now = time.time()
+        if now - float(getattr(pos, "dx_last_ts", 0.0) or 0.0) < 15.0:
+            return
+        pos.dx_last_ts = now
+        e = float(pos.entry_price)
+        if not getattr(pos, "dx_init_tp", None):          # önceden açılmış pozisyon: ilk görülen seviyeler başlangıç sayılır
+            pos.dx_init_tp = pos.target_profit_price
+            pos.dx_init_sl = pos.stop_loss_price if pos.stop_loss_price < e * 0.995 else e * 0.98
+        ctx = DX.tick_context(pos.symbol, self.market_prices.get(search_sym))
+        if not getattr(pos, "dx_entry_tape", None):
+            pos.dx_entry_tape = ctx["tape_now"] or "UNKNOWN"
+        if getattr(pos, "dx_entry_tier", None) is None:
+            try:
+                from services.engine.rank_bridge import get_row as _gr2
+                pos.dx_entry_tier = int((_gr2(pos.symbol, max_age=300.0) or {}).get("tier") or 0)
+            except Exception:
+                pos.dx_entry_tier = 0
+        try:
+            op = datetime.fromisoformat(str(pos.opened_at))
+            if op.tzinfo is None:
+                op = op.replace(tzinfo=TRT)
+            elapsed = max(0.0, (datetime.now(timezone.utc) - op).total_seconds() / 60.0)
+        except Exception:
+            elapsed = 0.0
+        atr_e = getattr(pos, "dx_atr_entry_pct", None)
+        if not atr_e and getattr(pos, "atr_value", 0.0):
+            atr_e = float(pos.atr_value) / e * 100.0
+        try:
+            from core.markets import get_profile
+            cost = float(get_profile(pos.market).round_trip_cost_pct)
+        except Exception:
+            cost = 0.4
+        res = DX.manage(entry=e, price=curr_price, peak=max(pos.highest_price_seen, curr_price), sl=pos.stop_loss_price,
+                        tp=pos.target_profit_price, init_tp=float(pos.dx_init_tp), init_sl=float(pos.dx_init_sl), elapsed_min=elapsed,
+                        max_hold_min=float(getattr(pos, "dx_hold", None) or DX.DEFAULT_HOLD_MIN.get(pos.market, 240.0)),
+                        atr_pct_now=ctx["atr_pct_now"], atr_pct_entry=atr_e, tape_now=ctx["tape_now"],
+                        tape_entry=getattr(pos, "dx_entry_tape", None), cost_pct=cost, partial_taken=pos.partial_profit_taken,
+                        giveback=feats["giveback"], fuse=bool(feats["fuse"] and int(getattr(pos, "dx_entry_tier", 0) or 0) >= DX.FUSE_MIN_TIER),
+                        macro_level=DX.macro_level() if feats["macro"] else 0)
+        pos.dx_p, pos.dx_t = res["progress"], res["time_frac"]        # fırsat-maliyeti rotasyonu 'durağan mı' kararı için
+        # KADEME: +1R'de pozisyonun 1/3'ü satılır; kalan TP'de moonbag (%50) + iz sürücüyle koşar. partial bayrağı geri açılır ki moonbag çalışsın.
+        if feats["ladder"] and not getattr(pos, "dx_rung", False) and not pos.partial_profit_taken \
+                and now - float(getattr(pos, "dx_rung_try_ts", 0.0) or 0.0) > 300.0:
+            f = DX.ladder_due(e, float(pos.dx_init_sl), curr_price, False, feats.get("ladder_frac", DX.LADDER_FRAC))
+            if f > 0:
+                pos.dx_rung_try_ts = now
+                q0 = pos.quantity
+                self._take_partial_profit(pos.id, ratio=f)
+                if pos.quantity < q0:
+                    pos.partial_profit_taken = False
+                    pos._is_partial_locked = False
+                    pos.dx_rung = True
+                    logger.info(f"🪜 [KADEME] {pos.symbol} +1R: pozisyonun %{int(f * 100)}'i satıldı; kalanı moonbag/iz sürücü ile koşuyor.")
+        if not (res["sl_changed"] or res["tp_changed"]):
+            return
+        old_sl, old_tp = pos.stop_loss_price, pos.target_profit_price
+        if res["sl_changed"]:
+            pos.stop_loss_price = round(res["sl"], 8)
+            if pos.stop_loss_price >= e:                    # kâr kilidi: iz sürücü gibi davranır (anında kes, iğne kalkanı yok)
+                pos.trailing_stop_activated = True
+        if res["tp_changed"]:
+            pos.target_profit_price = round(res["tp"], 8)
+        pos.dx_n = int(getattr(pos, "dx_n", 0) or 0) + 1
+        log = list(getattr(pos, "dx_log", []) or [])[-19:]
+        log.append({"ts": round(now), "rules": res["rules"], "sl": [old_sl, pos.stop_loss_price], "tp": [old_tp, pos.target_profit_price],
+                    "p": res["progress"], "t": res["time_frac"]})
+        pos.dx_log = log
+        logger.info(f"🧭 [DİNAMİK ÇIKIŞ] {pos.symbol} {','.join(res['rules'])}: SL {old_sl}->{pos.stop_loss_price} | TP {old_tp}->{pos.target_profit_price} "
+                    f"(ilerleme {res['progress']}, süre {res['time_frac']})")
+        try:
+            from services.broker.factory import get_broker
+            b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
+            get_broker(b_name).update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+        except Exception as _be:
+            logger.debug(f"[DYNAMIC EXIT BRACKET] {_be}")
+
     def _evaluate_open_positions(self):
         self.sync_with_db()
         
@@ -2025,6 +2148,12 @@ class LiveTradeManager:
                             broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
+
+                # 1b. DİNAMİK ÇIKIŞ: alındıktan sonra anlık koşullara (ilerleme, süre, oynaklık, piyasa yönü) göre SL sıkılaşır / TP uyarlanır
+                try:
+                    self._dynamic_exit_step(pos, curr_price, search_sym)
+                except Exception as _dx_err:
+                    logger.debug(f"[DYNAMIC EXIT] {pos.symbol}: {_dx_err}")
 
                 # 2. TP KONTROLÜ VE MOONBAG STRATEJİSİ (Parçalı Kâr: %4 Hedefinde %50 Kâr Cebe, Kalan Breakeven ile Uzaya)
                 if curr_price >= pos.target_profit_price:

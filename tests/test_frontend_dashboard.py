@@ -33,7 +33,7 @@ LEGACY = {"symbol": "OLDUSDT", "market": "CRYPTO", "price": 5.0, "change_pct": 0
           "decision": "WAIT", "confidence_score": 40.0, "reason": "eski-biçim"}      # tier/badge yok -> eski veri biçimi
 
 def payload(items):
-    return {"status": "ok", "timestamp": NOW, "markets_overview": {"CRYPTO": {"is_open": True, "status_badge": "🟢"},
+    return {"missed_risers": state.get("missed"), "status": "ok", "timestamp": NOW, "markets_overview": {"CRYPTO": {"is_open": True, "status_badge": "🟢"},
             "BIST": {"is_open": False, "status_badge": "🔴"}, "NASDAQ": {"is_open": False, "status_badge": "🔴"}},
             "grouped": {"CRYPTO": items, "BIST": [], "NASDAQ": []}, "matrix": items, "total_monitored_assets": len(items)}
 
@@ -83,6 +83,7 @@ with sync_playwright() as p:
     ok("1. uygun adaya altın", b["SPRINGUSDT"]["rank"] == "🥇" and b["ACCUSDT"]["rank"] == "🥈")
     ok("geç kalınmış varlık madalya almaz (3. sırada olsa da)", b["LATEUSDT"]["rank"] == "#3", b["LATEUSDT"]["rank"])
     ok("bloklu varlık madalya almaz", b["BLKUSDT"]["rank"] == "#4")
+    ok("bloklu varlıkta 'Güven %0.0' yazmaz: VERİ EKSİK rozeti", "VERİ EKSİK" in b["BLKUSDT"]["conf"] and "%0.0" not in b["BLKUSDT"]["conf"] and "%-" not in b["BLKUSDT"]["conf"], b["BLKUSDT"]["conf"])
 
     print("— F2 backend kararı ezilmez")
     ok("VCP açıklaması backend'den (FOMO TUZAĞI yazılmaz)", b["SPRINGUSDT"]["rec"] == "💎 Yay Gerildi: backend", b["SPRINGUSDT"]["rec"])
@@ -194,6 +195,25 @@ with sync_playwright() as p:
                       dict(BLK, mtf=dict(MT(0.2, False, 0.1, 0.1), trigger={"muazzam": False, "vol_q": 0.2, "cmf_q": 0.2, "xr_exhaustion": True, "measured": True, "actionable": True}))]
     pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
     ok("haber rozeti ile birlikte aynı satırda (news-badge-wrap)", pg.evaluate("document.querySelectorAll('.news-badge-wrap .mtf-chip').length") >= 3)
+    print("— F-MR kaçırılan yükselenler şeridi")
+    state["missed"] = {"min_pct_2h": 1.5, "min_n": 30, "updated": 1, "items": [
+        {"symbol": "DUSKUSDT", "market": "CRYPTO", "price": 0.1099, "pct_2h": 7.53, "pct_day": 7.5, "status": "ELENDİ", "phase": "LATE_MOMENTUM", "tier": 1,
+         "reasons": [{"code": "RUNWAY", "text": "Yol %0.8 < %3.0 (üstte duvar)"}, {"code": "FLOW", "text": "Alım akışı <b>yok</b>"}], "breakout_try": True, "rsi": 55.3, "vol": 4.25,
+         "verdict": "KAÇIRILDI", "since_seen_pct": 2.4, "first_seen_ago_min": 130},
+        {"symbol": "OKUSDT", "market": "CRYPTO", "price": 12.5, "pct_2h": 3.1, "pct_day": 3.0, "status": "ADAY", "phase": "ACCUMULATION", "tier": 2,
+         "reasons": [], "breakout_try": False, "rsi": 50.0, "vol": 1.9}],
+        "gates": [{"code": "RUNWAY", "label": "Yol / duvar", "n": 12, "missed": 5, "rate": 0.42, "avg_after": 1.1, "advice": "kanıt birikiyor 12/30"}]}
+    state["items"] = [SPRING, ACC]
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(500)
+    strip = pg.evaluate("document.getElementById('missedRisersStrip').innerText")
+    ok("şerit: yükselen + neden + durum görünür", "DUSKUSDT" in strip and "Yol %0.8" in strip and "ELENDİ" in strip and "PODYUM ADAYI" in strip, strip)
+    ok("şerit: kırılım denemesi + defter sonucu", "duvar kırılım denemesi" in strip and "KAÇIRILDI" in strip, strip)
+    ok("şerit: neden metni HTML olarak yorumlanmaz (XSS yok)", pg.evaluate("document.querySelectorAll('#missedRisersStrip b').length") == 2 and "<b>yok</b>" in strip, strip)
+    ev = pg.evaluate("document.getElementById('missedGateEvidence').innerText")
+    ok("kapı kanıtı n ve öneri gösterir (kanıt yetersizse gevşetme yok)", "Yol / duvar" in ev and "n=12" in ev and "kanıt birikiyor 12/30" in ev and "GEVŞETME" not in ev, ev)
+    state["missed"] = None
+    pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(400)
+    ok("veri yokken şerit çökmez, bilgi metni verir", "Elenen yükselen yok" in pg.evaluate("document.getElementById('missedRisersStrip').innerText"))
     state["items"] = [ACC]
     real_errs = [e for e in errs if "Chart" not in e and not e.startswith("console:")]
     ok("sayfa JS hatası yok (Chart.js CDN engelli hariç)", not real_errs, str(real_errs[:3]))

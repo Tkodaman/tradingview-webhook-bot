@@ -1,0 +1,190 @@
+# REVİZYON RAPORU — tradingview-webhook-bot
+
+Kapsam: tutarsızlık, çakışma, mantık hatası ve engel denetimi. Kripto (Binance TR), NASDAQ (Alpaca) ve BIST (yalnızca simülasyon) ayrı değerlendirildi. Ölçüt: kâr odaklılık (net R:R, maliyet, çıkışların asla engellenmemesi).
+
+## ⚠️ SİZİN KARAR VERMENİZ GEREKENLER
+| Konu | Şu anki ayar | Not |
+|---|---|---|
+| `crypto_live_override=True` | PAPER modda bile kripto **gerçek Binance TR emri** gönderir | Eski hibrit tasarımınız korundu. Test modunda gerçek para istemiyorsanız `False` yapın. |
+| `alpaca_force_paper=False` | Hisse, `trading_mode`'u izler (LIVE → gerçek) | Hisseyi her zaman kâğıt hesapta tutmak için `True`. |
+| NASDAQ gerçek pozisyon kotası | 4 (eskiden fiilen 12) | `quota_nasdaq` ile değişir; toplam `quota_total=10`. |
+| Genişletilmiş saatler | Açık, **yarı risk**, tam sayı hisse | Ince tahta + broker tarafında bracket yok; kapatmayı değerlendirin (`alpaca_extended_hours`). |
+| IP izin listesi | Kapalı (`enforce_ip_allowlist=False`) | Üretimde `True` yapıp TradingView IP'lerini tanımlayın. |
+| Risk modu sayıları | Monoton tablo (AGGRESSIVE→CONSERVATIVE) | Eskiden tutarsızdı; yeni değerleri gözden geçirin. |
+| Sert kurallar | Yeniden etkin (risk skoru, volatilite kilidi, makro şok) | Eskiden devre dışı bırakılmıştı. |
+
+## Bulunan ve düzeltilen başlıca hatalar
+**Kritik (para kaybettirebilecek / işlem akışını kıran)**
+1. `order_router.process_order`: fonksiyon içi `import` yüzünden `UnboundLocalError`, `try/except` tarafından yutuluyor, **portföy kotası hiç çalışmıyordu**. Modül sonunda yeniden yazıldı; gölgeleme taraması test olarak eklendi.
+2. Çıkış sinyalleri (SELL/CLOSE) konsey, spread, piyasa saati, flood-breaker ve koruma modunda engelleniyordu → artık **hızlı yol**: hiçbir giriş kapısına takılmaz; yerelde kayıt yoksa gerçek rotada broker'daki yetim pozisyon kapatılır.
+3. Broker'a giden TP/SL ile yerel pozisyonun TP/SL'i farklı hesaplanıyordu (DESYNC). Artık tek hat; broker emri pozisyonun **nihai** seviyeleriyle gider.
+4. Binance TR: sinyal/TP/SL USDT ölçeğinde, emir `_TRY` çiftine gidiyordu → OCO yanlış fiyatla kuruluyor/reddediliyordu. TRY parite oranıyla dönüştürülüyor; güvenilir oran yoksa OCO kurulmaz (yerel stop devrede).
+5. Paper/Live yönlendirmesi 6 farklı yerde 6 farklı şekilde hesaplanıyordu → `settings.paper_for()` / `alpaca_paper` / `binance_paper` tek kaynak.
+6. `live_stream.close_position`: yerel `logger/settings` import'ları gölgeleme riski → kaldırıldı. Hayalet pozisyon temizliği yalnızca NASDAQ + LIVE.
+7. Var olmayan `utils.thought_stream` import'u (3 yer) → `services.engine.bot_thought_stream`.
+
+**Kâr/mantık**
+8. Net R:R: maliyet düşülmeden R:R hesaplanıyordu. Artık `net_rr = (TP−maliyet)/(SL+maliyet)`; piyasaya göre ayrı taban (kripto 1.5 / hisse 1.2) ve mutlak taban 1.0. `NEGATIVE_EDGE_NET_RR_x` ile reddedilir. Varlık arketipi birleşiminden sonra da `live_stream`'de TP maliyete göre yükseltilir (SL'ye, yani NEAR/arketip nefes payına dokunulmaz).
+9. Pozisyon boyutu, varlık arketipinin genişlettiği gerçek SL'e göre hesaplanıyor (aksi halde gerçek risk hedeflenen %1'i aşıyordu).
+10. Grid modu TP'yi 0.5×ATR, SL'yi 0.17×ATR'ye çekip gürültüde anında stop ediyordu → normal ATR hattı; maliyeti karşılamıyorsa işlem reddedilir.
+11. Strateji etiketi (Mean Reversion/Arbitraj) TP geçersiz kılmaları ölü koddu → çalışıyor.
+12. Bütçe: zarar sonrası bütçe küçülmüyordu → taban + gerçekleşmiş net PnL − komisyon (tabanın %50'sinde tabanlı), piyasa başına yalıtılmış.
+13. Kelly: `net_pnl` yerine `pnl` okuyor, en eski 20 işlemi alıyor, gölge işlemleri sayıyordu → düzeltildi; sıfır PnL kazanç/kayıp sayılmaz.
+14. Hard rules: `base_qty` küçültme çarpanları uygulanmıyordu; düşük hacim/deneyim hafızası ret yerine 0.5× küçültme.
+15. FOMO kalkanı TRY/USDT para birimi uyuşmazlığında sahte ret üretiyordu → |sapma|>%50'de atlanır.
+16. Tek bir `normalize_symbol` / `classify_market`: “içinde BTC geçiyorsa kripto” hatası (GBTC gibi hisse spread kontrolünden muaf kalıyordu) giderildi.
+17. Spread limiti piyasaya göre ayrı (kripto %0.30, majör %0.10, hisse %0.15); quote yoksa kripto atlanır (loglanır), hisse WAIT.
+
+**NASDAQ seans/saat**
+18. ABD seansı America/New_York ile (DST, resmi tatiller, erken kapanış). Açılış 30 dk cooldown ve kapanış 30 dk koruması **yalnızca girişler** için; çıkışlar her zaman serbest.
+19. Alpaca: `extended_hours` yalnızca gerçek PRE/POST seansında. Eskiden “giriş cooldown'ı” kapalı sayılınca regular seansta kesirli lot tam sayıya yuvarlanıyordu; bracket emrine `extended_hours` ekleniyordu (reddediliyordu).
+
+**Webhook / güvenlik**
+20. Kimlik doğrulama koruma modu kontrolünden önce; token ve passphrase `compare_digest`. Gecikme kontrolü ve flood-breaker yalnızca girişler için. Idempotency anahtarı WAIT'te geri alınır; bellek temizliği eklendi.
+21. Şema: ms/sn/ISO zaman damgası, bool/str indikatör dönüşümü, LONG→BUY, FLAT/EXIT→CLOSE; SHORT bilinçli olarak geçersiz.
+22. Varsayılan `trading_mode` artık `PAPER`; geçersiz mod reddedilir. Zayıf sırlar için başlangıç uyarısı.
+
+## Doğrulama
+`tests/test_core_logic.py` (7 test) ve `tests/test_order_router.py` (8 test) — düz assert; sandbox'ta ağır bağımlılıklar sahte modüllerle değiştirildi.
+Çalıştırma: `python tests/test_core_logic.py` ve `python tests/test_order_router.py`.
+
+**Doğrulanamayanlar (sandbox sınırı):** gerçek Alpaca/Binance TR API çağrıları, FastAPI uçtan uca çalıştırma, `core/logger.py`/`loguru` ve ağır ML bağımlılıkları. Üretime almadan önce **PAPER modda ve `crypto_live_override=False` ile** birkaç gün izleyin.
+
+## Dokunulmayan / öneri
+- Konsey, nötr veri durumunda “fail-open” davranabiliyor; veri eksikse reddetmesi daha güvenli olabilir.
+- `.env` dosyasına bilerek dokunulmadı/okunmadı. Gerçek sırları (Binance/Alpaca anahtarı, passphrase) güçlü değerlerle değiştirdiğinizden emin olun.
+- `requirements.txt`'e `tzdata` eklendi (Windows'ta `zoneinfo` için gerekli).
+
+---
+
+# 2. TUR — KONSEY DENETİMİ (3 alt komite + regresyon denetçisi)
+
+Yöntem: Kripto Risk, NASDAQ/Alpaca ve Sistem Bütünlüğü/Kaos komiteleri bağımsız çalıştı (~140 saldırgan senaryo; `tests/scen_crypto.py`, `scen_nasdaq.py`, `scen_chaos.py`). Düzeltmeleri tek elden yaptım, ardından bağımsız bir "Regresyon Denetçisi" yeni değişiklikleri inceledi; bulduğu 7 kusur da giderildi. Kalıcı testler: `test_core_logic.py` (7) + `test_order_router.py` (18) = **25 test geçiyor**.
+(`scen_*.py` keşif betikleridir; çıktılarındaki “BULGU” etiketlerinin bir kısmı bilinçli kabul edilen davranışları işaretler.)
+
+## Düzeltilen KRİTİK bulgular
+| # | Sorun | Düzeltme |
+|---|---|---|
+| 1 | `binance_bridge.close_position`: `.replace("BTC","")` BTC'yi boş varlığa çeviriyordu → BTC stop/SELL'i borsada **hiç kapanmıyordu** | Taban varlık sembolün ilk parçasından |
+| 2 | Binance kapatma hatası yutulup yerelde “kapandı” yazılıyor, coin borsada kalıyordu | Gerçek rotada hata → `PENDING_CLOSE`, yeniden denenir (neden korunur). Ayrıca PENDING_CLOSE yeniden deneme kuyruğu eskiden hiç çalışmıyordu (`status != OPEN` kontrolü) |
+| 3 | Restart'ta her kripto pozisyon **ikiye katlanıyordu** (broker `BTC_TRY` ↔ yerel `BTCUSDT`, TRY fiyatlı zombi kopya bütçeyi tüketiyordu) | Taban varlıkla eşleştirme; içe aktarılan nominal USD'ye çevrilir; fiyatı bilinmeyen toz token alınmaz |
+| 4 | API hatasında (401/403/429, anahtar yok, devre kesici) `sync_open_positions` `[]` dönüyor → LIVE'da **gerçek hisse pozisyonu “hayalet” sanılıp siliniyor** | Hata → `None`; ayrıca hayalet temizliği artık broker'a kapatma emri göndermez |
+| 5 | Giriş broker'da beklerken (PENDING_BROKER) gelen SELL kayboluyordu | Giriş kilidi + bekleme; çok dilimli girişte çıkış kuyruğa alınır, giriş bitince kapanır |
+| 6 | Açılış cooldown/kapanış korumasında (09:30–10:00, 15:30–16:00 ET) yerel SL/TP/flash-crash değerlendirilmiyordu | `is_market_open(..., for_exit=True)` |
+| 7 | State reconciler kripto/BIST'i “Alpaca'da eksik” sayıp **kalıcı sahte DESYNC → tüm girişler duruyordu** | Yalnızca NASDAQ karşılaştırılır |
+| 8 | DB okuma hatasında boş durumla başlanıp sonraki kayıt gerçek pozisyonları **eziyordu** | `get_store_strict`; yükleme başarısızsa kayıt atlanır, tek bozuk kayıt diğerlerini kesmez |
+| 9 | Eşzamanlı iki BUY kota/duplicate/bütçeyi aşabiliyordu (kilit yok) | Giriş kilidi (`RLock`); kota hatası artık **fail-closed**; çıkışlar kilitlenmez |
+
+## Düzeltilen ORTA / DÜŞÜK bulgular
+- **TRY kotalı sinyal** (`BTCTRY`): bütçe USD sayıldığı için nominal ~40× şişiyordu. Artık USDT'ye çevrilir (fiyat, TP, SL ve mutlak göstergeler kurla); kur alınamazsa `TRY_QUOTE_RATE_UNAVAILABLE` ile reddedilir. FOMO kalkanı da TRY fiyatı kurla çevirerek çalışır.
+- **Aynı varlık, farklı kuote** (BTCUSDT/BTCTRY): duplicate, 10 dk cooldown ve zarar-kesici karantinası artık taban varlıkla çalışır.
+- **Net R:R & boyutlandırma tek hat** (`services/risk_engine/levels.py`): ATR kauçuk kalkanı + varlık arketipi (NEAR %5 nefes payı, **+%2 başa-baş direktifi korunur**) + net R:R tabanı 1.2; hem boyutlandırma hem gerçek pozisyon aynı fonksiyonu kullanır (gerçek risk hedef %1'i aşmaz).
+- **Başa-baş yuvarlaması**: fiyat 1–10 aralığında tetik +%1.6'ya, 1e-5 fiyatta +%0'a düşebiliyordu → fiyata duyarlı hassasiyet; tetik asla eşiğin altına inmez. BE kilidi artık gidiş-dönüş maliyetini karşılar (eskiden “başa-baş” stop net zarar yazıyordu).
+- 1e-8 gibi çok küçük fiyatta giriş=TP=SL oluyordu; `qty` 0'a yuvarlanırsa pozisyon açılmaz.
+- NaN/Inf: şema `allow_inf_nan=False`, `timestamp=Infinity` artık 500 değil 422, `hard_rules` ve router `_ind` NaN'a karşı kapalı (fail-closed).
+- Çıkış sinyalinde `price` zorunlu değil (eksik fiyat yüzünden 422 alan çıkış kaybolmasın). Girişte zorunlu.
+- Webhook: BIST girişi Alpaca makas kapısına takılmaz; spread çağrısı `to_thread` (event loop bloklanmaz); tekrar (retry) kopyaları flood sayacını şişirmez.
+- Gap-down koruması (canlı fiyat sinyalin belirgin altındaysa bayat fiyattan girme).
+- `trading_mode` doğrulayıcı (`live`→`LIVE`; geçersiz → `PAPER`); bilinmeyen modda pozisyon yetim kalmaz (rollback); SIMULATION'da `open_position` None ise artık “success” dönmez.
+- Sistem genelinde kota/bütçe sabitleri (`auto_runner`: 12/14/10/8000/+2 bonus) → `settings.max_positions_for / stock_budget_usd / quota_total`.
+- Piyasa kimliği: `open_position`, `live_stream` içindeki `"BTC" in sym` sezgileri `classify_market`'e bağlandı (BTCTRY artık kripto bütçesine/kotasına girer, GBTC hisse).
+- Binance float modulo adım kaybı → `Decimal`; kısmi dolum yerel miktara yansıtılır; OCO kurulamazsa yanıtta `protected:false`. Alpaca bracket yedek düz emri `unprotected:true`.
+- BRK.B/BRK-B sembolü; yarı iletken sektör haritası genişletildi (MU, AMAT, LRCX, KLAC, ASML, ARM, TXN, ADI, NXPI).
+
+## Sentetik backtest (`tests/synthetic_backtest.py`) — DÜRÜST ÇERÇEVE
+Gerçek piyasa verisine erişim yok; bu yüzden gerçek strateji kârı iddia edilemez. Test, **maliyet sonrası başabaş isabet oranını** ve rastgele yürüyüşte TP/SL olasılıklarını ölçer.
+
+| Sembol | Eski başabaş isabet | Yeni başabaş isabet |
+|---|---|---|
+| BTCUSDT | %47 | %45 |
+| NEARUSDT | %38 | **%45** |
+| DOGEUSDT | %34 | **%41** |
+| AAPL | %47 | %36 |
+| NVDA | %46 | %45 |
+| SMCI | %45 | %40 |
+
+**Yorum / karar noktası:** Hisselerde yeni hat başabaşı belirgin iyileştirir. Yüksek-beta kriptoda (NEAR, DOGE) kullanıcı direktifi olan geniş yapısal SL (%5.5) nedeniyle gereken isabet oranı **yükselir** (R:R ≈1.2–1.5). Bu bilinçli tercihtir (silkelenmeyi önler, boyut küçülür, dolar riski sabit kalır); canlıda gerçek isabet oranı %45'in altında kalırsa SL'yi daraltmak veya TP'yi büyütmek (`POST_MERGE_MIN_RR` / arketip) değerlendirilmelidir.
+
+## Dokunulmayan / bilinçli bırakılan / doğrulanamayan
+- **Binance TR istemcisinde `create_oco_order` yok**: borsa tarafı stop hiç kurulmuyor. Tek koruma yerel izleme döngüsüdür; bot kapalıyken pozisyon korumasızdır. (Yanıtta artık `protected:false` bildirilir.) TR'de çalışan bir stop-limit emri uygulaması öneririm.
+- Zaman-stopu / hacim-çekilmesi çıkışı (`strptime` ISO uyuşmazlığı yüzünden ölü kod) **bilerek açılmadı**: kendi DB analiziniz “Zaman Stopu”nu 2. büyük zarar kategorisi olarak gösteriyordu. İsterseniz `pos.is_paper` koşuluyla açabilirim.
+- Alpaca kesirli lotta ayrı stop/limit bacakları ve bracket bacağı TIF davranışı ağ olmadığı için doğrulanamadı.
+- Çıplak `LINK/SOL/BTC/ETH` gibi borsa önekisiz semboller kripto sayılır (bilinçli); önekli `NASDAQ:LINK` için ayrım yok. BIST resmi tatilleri modellenmedi (yalnızca simülasyonu etkiler).
+- `core/logger.py` vb. birçok modül bu çalışma kopyasında yoktu (yalnızca bağımlı dosyalar alındı); gerçek projenizde var. Sandbox'ta bunlar sahtelenerek test edildi.
+
+---
+
+## 3. TUR — Darwin Arena Rotasyonu (2s Canlı Podyum + 30 dk ekstra dalga)
+
+**Yeni:** `services/engine/darwin_arena_rotation.py` (+ `tests/test_arena_rotation.py`, 14 test).
+
+| Özellik | Davranış |
+|---|---|
+| Rotasyon | TSİ çift saat başı (00,02,…) **ROTATION**: 4 Kripto / 4 NASDAQ / 2 BIST, toplam ≤ 10 |
+| Ekstra dalga | Her :30 ve tek saat başı **EXTRA**: listedeki DİĞER (açık olmayan) ilk 4/4/2 |
+| SS | Her dalga `data/darwin_arena_ss/ss_*.json` (Pillow kuruluysa `.png` de) |
+| Gölge giriş | `open_shadow_position(reason="DARWIN_ARENA_…", bypass_quota=True)` — mevcut kota/gece kilidi/piyasa-kapalı/karantina kuralları korunur |
+| Dinamik TP/SL | ATR (yoksa gün aralığı) → `finalize_levels` (tek TP/SL hattı), hedef listesi `hedef_pct` varsa TP’ye taban |
+| İz sürücü | TP’nin %50’sinde kurulur, zirveden `0.6×SL` takip; 120 dk zaman aşımı |
+| Yarış / doğruluk | Grup, sıra kutusu (1-4), dalga türü, muazzam fırsat ve **alfa** (evren ortalamasına karşı) — `GET /api/engine/darwin-arena/status` |
+| Evrim | ≥16 sonuçta, medyan-bölme kanıtıyla gen çarpanları (±%4/adım, 0.4–2.5) ve dış sinyal ağırlıkları |
+| +2 geliştirme | (1) Alfa kıyası; (2) Uyarlanabilir kısma (son 12’de isabet <%30 → ekstra kota yarıya; DEFENSE/çöküşte kripto ekstra ≤2) |
+
+**Bulunan ve düzeltilen çakışmalar**
+1. `live_stream` tick sözlüğü `volume_ratio / xray_ratio / cmf / hedef_* / confidence` alanlarını **düşürüyordu** → turnuva sıralaması fiilen sözlük sırasıydı. Alanlar artık geçiriliyor.
+2. Turnuva motoru her gruptan 4 alıyordu (BIST 2 olmalı) → 4/4/2.
+3. İki ayrı evrimci aynı `darwin_genetics.json` genlerini oynatıyordu (biri tek “şampiyon”a bakan gürültülü mutasyon) → turnuva mutasyonu varsayılan KAPALI (`mutation_enabled=False`), tek evrimci arena.
+4. `except Exception: pass` hataları yutuyordu → loglanıyor.
+5. `LiveTradeManager.market_ticks` `__init__`’te tanımsızdı (ilk fetch öncesi AttributeError) → tanımlandı.
+
+**Doğrulanamayanlar (dürüst not):** X/sosyal/haber/ML sinyalleri için ağ erişimi yok; entegrasyon `register_signal_provider()` ve `data/external_signals.json` kancalarıyla hazır, ancak canlı veri akışını bir toplayıcı iş doldurmalı. “SS” yapısal JSON (+opsiyonel PNG) olarak üretilir; gerçek ekran görüntüsü alınmaz. Dinamik tick alanları (`volume_ratio` vb.) bu kod tabanında üretilen dosyada görünmüyor (sıralama modülü yoksa varsayılanlara düşer).
+
+---
+
+## 4. TUR — Makro Olay Radarı + Haber Nabzı (ücretsiz kaynaklar)
+
+**Yeni:** `services/engine/macro_event_radar.py`, `services/engine/news_pulse.py`, `tests/test_macro_radar.py` (21 test).
+
+**Düzeltilen hatalar**
+1. `macro_fundamental_engine.is_blackout_window_active`: FED penceresi (18:45-19:10 UTC) **her hafta içi** kilitliyordu → artık yalnızca takvimdeki FOMC karar olayında. TÜFE/NFP sabit karartması kullanıcı kararıyla kapalı kalır; onlar kademeli savunma ile yönetilir. `fetch_macro_calendar` (boş `pass`) → ücretsiz takvim.
+2. `social_sentiment_tracker.check_for_flash_override` hep `"NONE"` dönüyordu → haber nabzına bağlandı.
+3. `news_macro_feed`: `inflation` her zaman negatifti (beklentinin altındaki enflasyon da) → yön-bağlamlı sınıflama ("above/below expectations" + olay türü). `macro_risk_score` radar seviyesini içerir.
+4. Makro risk yalnızca tepkiseldi (3 varlık -%2) → radar: olay öncesi hazırlık + sürpriz + öncü gösterge.
+
+**Savunma merdiveni** — L0 normal · L1 giriş x0.7 · L2 yeni gerçek girişler durur (`is_macro_standby`) · L3 L2 + x0.3. Açık pozisyonların SL'ine dokunulmaz.
+Kaynaklar: Fed/BLS/CoinDesk/Cointelegraph/Investing/Yahoo/Reddit RSS, Bluesky, Telegram herkese açık kanallar, (isteğe bağlı) kendi RSS köprün ile X; öncü: DXY, ABD10Y, NQ/ES (Yahoo), BTC fonlama (Binance herkese açık).
+Telemetri: `GET /api/engine/macro-radar/status`; elle: `POST /api/engine/macro-radar/actual`, `/event`. Ayar: `data/news_sources.json` (örnek: `news_sources.example.json`).
+
+**Doğrulanamayanlar:** Canlı ağ erişimi yok; kaynakların güncel URL/yanıt biçimleri (özellikle Yahoo chart, Reddit RSS, Telegram önizleme) VPS'te ilk çalıştırmada `source_health` ile doğrulanmalıdır. Testler sahte HTTP ile yapıldı. Takvimdeki "gerçekleşen" değer ücretsiz kaynakta yok: başlıktan ayrıştırma veya elle giriş.
+
+---
+## 5. TUR — Dinamik Hedef Liste (muazzam fırsat) Yarışı: Adalet / Kararsızlık / Çakışma Denetimi
+
+**Amaç (kullanıcı ilkesi):** yükselmemiş, yükselmeye en yakın aday öne geçsin; yüksekten / iğne öncesi alınmasın. Kod: `routers/market_router.py` (canlı matris + 6 dilimli oransal güven skoru + semantik durum makinesi).
+
+### Bulgular ve düzeltmeler
+| # | Bulgu (senaryo ile kanıtlandı) | Düzeltme |
+|---|---|---|
+| F1 | Bayat/eksik veri (`DATA_BLOCKED`) varlık durum makinesinde VCP (tier 4) çıkıp skoru 0 iken podyumda 2.-3. sıraya geçiyordu (eski kodla test edildi) | `gate_tier`: veri kapısı kapalıysa tier = -1 (en sonda) |
+| F2 | Skor 5-95'e kırpılıyor; üstte eşitlik, lider histerezis/sıra şansına kalıyordu | Kırpılmamış `rank_key` ile sıralama |
+| F3 | Eksik RSI 50 varsayılıp İDEAL bölgenin tam puanını (20) alıyordu | Eksik RSI nötr (0.40) |
+| F4 | Yay-gerilmiş dip adayı RSI 40-46'da 0.40 alıyordu ("henüz yükselmemiş" en saf aday cezalı) | Spring kurulumunda 0.80 tabanı |
+| F5 | İlk 4 dolmayınca tier<2 (geç kalınmış/izlemede) varlıklar podyuma giriyor, Darwin podyum izleyicisi onları "seçim" sayıyordu | Yalnız `podium_eligible` adaylar izlenir |
+| F6 | Darwin bonusu FOMO tavanlarından SONRA ekleniyor (tavan delinirdi) ve sınırsızdı | Bonus [-8,+5] ile kırpılır ve tavan öncesi eklenir |
+| F7 | `is_coiled_spring` bayrağı hep False (tier==3 kontrolü, VCP=4); `is_late_fomo` hiç saklanmıyordu (gölge giriş filtresi boşta) | Bayraklar düzeltildi ve saklanıyor |
+| F8 | Toksik (meme/stable) filtre alt-string eşleşmesi: `BBBUSDT`(~BUSD), `REACTUSDT`(~ACT), NASDAQ `CAT` haksız eleniyordu | Taban varlık adı üzerinden, kısa anahtarlar birebir, yalnız kripto |
+| F9 | Arena/Turnuva router'ın `confidence_score/tier/runway_pct` alanlarını hiç görmüyordu (`confidence` arıyor, 50 sabit varsayıyordu) ve `change_pct` momentum terimiyle YÜKSELMİŞ varlığı ödüllendiriyordu → podyum ile arena seçimi ayrışıyordu | `rank_bridge`: router sıralaması tek kaynak; köprü varken arena yalnız `podium_eligible` seçer, momentum terimi kapalı, TP hedefi runway'den; köprü bayatsa (120 sn) eski yol |
+| F10 | Router gölge giriş bloğu: makro radar `block_new_entries`'i bilmiyordu; `continue` varlığın kalan alanlarını atlıyordu | Radar kontrolü + seans kontrolü `can_open` içine alındı |
+| F11 | `darwin_learned_weights.json` yalnız okunuyordu, hiçbir yerde yazılmıyordu (Darwin→canlı skor geri beslemesi hep 0) | Eklenti-1 (aşağıda) |
+
+Doğrulanıp **değiştirilmeyenler:** tier'ın sıralamada kapı olması (VCP > FÜZE > BİRİKİM; kullanıcı ilkesi gereği tasarım), 6 dilim ağırlıkları (20/25/20/10/15/10, toplam 100), asimetrik yumuşatma (matris 6 sn önbellekli: geçmiş istek sayısına değil zamana bağlı), histerezis (+2.5 yalnız tier 2). `services/ranking/top20_engine.py` (0.45 ceza) hiçbir yerden çağrılmıyor — ölü kod, canlı yarışı etkilemez.
+
+### +3 eklenti
+1. **Darwin → canlı skor geri beslemesi:** arena son 6 saatin kanıtlanmış sonuçlarından (≥3 örnek) sembol bazlı bonus (+2..+4) / ceza (-3..-6) yazar (`data/darwin_learned_weights.json`, süreli, 10 dk kısma).
+2. **Canlı adalet denetimi:** `GET /api/engine/rank-audit` — piyasa başına uygun/bloklu/geç kalınmış sayısı, 95 tavan eşitliği, tier dağılımı, router ilk-4 ile arena açık seçimi örtüşmesi.
+3. **Sıra oynaklığı (churn) ölçümü:** her yayında podyum-uygun ilk 4'ün değişim oranı (Jaccard) kaydedilir; denetim ucunda ortalama görünür (kararsızlığın sayısal kanıtı).
+
+### Testler
+`tests/test_fair_rank.py` (48 kontrol), `tests/test_router_live_matrix.py` (11 kontrol; gerçek `get_live_buy_sell_wait_matrix` uçtan uca, bağımlılıklar stub). Önceki paketler: core/order/arena(16)/radar(21) hepsi geçti.
+
+**Doğrulanamayanlar:** canlı VPS verisiyle çalıştırılmadı; alan adları (`rank_index`, `podium_eligible`) ön yüzde kullanılmıyor (yalnız eklendi, arayüz değişmedi). Entegrasyon testi router'ın dış bağımlılıklarını (broker, deneyim hafızası, saat doğrulayıcı) stub'lar; gerçek bağımlılıklarla ilk çalıştırmada `/api/engine/rank-audit` kontrol edilmeli.

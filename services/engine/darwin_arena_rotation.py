@@ -22,6 +22,32 @@ Döngü (TSİ duvar saatine hizalı):
   (2) Uyarlanabilir kısma: grubun son 12 sonuçta isabeti <%30 ise ekstra dalga kotası yarıya iner;
       konsey DEFENSE duruşundaysa/çöküş rejimindeki kriptoda ekstra dalga en fazla 2 varlıkla sınırlanır.
 
++3 geliştirme (erken-teşhis / "nerede, nasıl, neden hata yapıyorum"):
+  (1) İVME KAPISI: giriş anında 1s/4s/24s değişimi limiti aşan varlık seçilmez (fair_rank.accel_reasons; günlük % tek başına yanıltıcıydı).
+  (2) GİRİŞ BAĞLAMI: her seçim ctx (1s/4s/24s değişim, RSI, hacim, CMF) ile kaydedilir -> kayıp/kazanç ivme kovasına göre ayrıştırılır.
+  (3) TIER-1 KEŞİF SLOTU ("erken kazı"): router yalnız tier>=2'yi podyuma alır, dolayısıyla tier-1'in patlama kaçırıp kaçırmadığı HİÇ
+      ölçülemezdi (seçim yanlılığı). Grup başına en fazla PROBE_QUOTA slot, mikro kanıtı güçlü + ivmelenmemiş tier-1 adaya ayrılır
+      (ana seçimin son sırasından alınır, toplam kota sabit); probe/ana karnesi ayrı tutulur.
+  (4) KAÇIRILAN PATLAMA DENETİMİ: her dalganın evreni 2 sa sonra taranır; patlayanlar (STRK/CRV gibi) için o anki tier/faz/ivme/RSI/hacim
+      kaydedilir -> "patlamadan önce hangi rütbedeydi, neden seçilmedi, seçilebilir miydi (ivmelenmemişti)" sorusunun veri cevabı.
+
++4 geliştirme (early_signal.py kanıtları + kayıp otopsisi):
+  (5) Router satırının piyasa yönü / rölatif güç / sıkışma / katalizör alanları her seçimde (feat) ve her dalga evreninde kaydedilir;
+      kaçırılan patlamalar bu alanlarla da ayrıştırılır (calibration_hint: eşikler veriyle ayarlanır).
+  (6) Çıkış planı: router'ın ATR'den türettiği TP (plan) arena hedefi olur (düz aday için sabit büyük hedef yok).
+  (7) KAYIP OTOPSİSİ: her kaybeden seçim nedenlerle etiketlenir (LATE_ENTRY / TAPE_DOWN / NO_CATALYST / NO_SQUEEZE / GAVE_BACK /
+      NEVER_WORKED / TIMEOUT_FLAT) -> accuracy_report.loss_causes: "neden zarar ediyorum" sorusunun sayısal cevabı.
+
++5 geliştirme (DİNAMİK ÇIKIŞ): izlenen her seçim, canlı pozisyonlarla AYNI saf kuralla (risk_engine/dynamic_exit.py) yönetilir:
+  başa-baş+, şandelye izi, zaman çürümesi, piyasa bozulması (SL yalnız sıkılaşır) ve oynaklığa göre TP daraltma/genişletme.
+  Hangi kuralın tetiklendiği `dx_rules` olarak kaydedilir; accuracy_report.exit_rules kural bazında kâr/isabeti gösterir.
+
++6 geliştirme (ÖĞRENME DÜZENEĞİ — hiçbir şey elle tetiklenmez, hepsi dalga/izleme/denetim döngüsünün içinde otomatik çalışır):
+  (8) ÇIKIŞ POLİTİKASI YARIŞI: her seçim AYNI fiyat yolunda FIXED / TRAIL / DYN / DYN_PLUS (+ probe için DYN_PLUS_SCALE) politikalarıyla
+      sanal yürütülür (risk_engine/exit_policies.py); eşleştirilmiş farklar learning_governor'a gider, canlı politika OTOMATİK seçilir.
+  (9) SIRALAYICI YARIŞI: her dalganın evreni 2 sa sonra, router sırası ile alternatif sıralayıcılar (RS, sıkışma, mikro, katalizör-önce, rastgele)
+      aynı havuzda yarıştırılır; eşleştirilmiş alfa farkı (ranker_report) rs_weight'i otomatik ayarlar.
+
 Dış sinyaller (X / sosyal / haber / makro / ML): AĞ ERİŞİMİ YOKTUR. Sinyal sağlayıcıları iki yolla bağlanır:
   - register_signal_provider(name, fn(symbol, market, tick) -> [-1, 1])
   - data/external_signals.json  (herhangi bir haber/X toplayıcı iş yazar; 3 saatten eskiyse yok sayılır)
@@ -39,6 +65,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from core.logger import logger
+from services.engine import fair_rank as _fr
+from services.risk_engine import exit_policies as XP
 
 
 def bridge_row(sym: str):
@@ -61,6 +89,18 @@ EVOLVE_MIN_SAMPLES = 16
 EVOLVE_WINDOW = 60
 GENE_STEP = 0.04
 GENE_MIN, GENE_MAX = 0.4, 2.5
+PROBE_QUOTA = {"CRYPTO": 1, "NASDAQ": 1, "BIST": 0}   # tier-1 keşif slotu (BIST: kesit küçük, MTF kanıtı güvenilir değil -> yok)
+PROBE_PHASES = ("NEUTRAL", "PULLBACK")                 # tier-1 içinde yalnız nötr/geri çekilme; LATE/TRAP/PANIC probe olamaz
+PROBE_MICRO_MIN = 0.35                                 # mikro katman yüzdeliği (-1..+1) tetik yoksa asgari (TAHMİN; probe karnesiyle ayarlanır)
+PUMP_RET = {"CRYPTO": 5.0, "NASDAQ": 3.0, "BIST": 3.0}  # 2 sa içinde "patlama" sayılan getiri %
+PUMP_REL_MIN = 0.5                                     # ve evren medyanının en az bu oranı üstünde (piyasa geneli yükselişi patlama sayılmaz)
+AUDIT_AFTER_S = MAX_TRACK_SECONDS
+AUDIT_MAX_AGE_S = 4 * 3600                             # bot uzun süre kapalıysa karşılaştırma anlamsız: denetimsiz atılır
+PUMP_PER_GROUP = 12
+PUMPS_KEEP = 500
+RACES_KEEP = 600
+RANKERS = ("ROUTER", "RS", "SQUEEZE", "MICRO", "CATALYST_FIRST", "RANDOM")
+RANK_TOP = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
 STALE_TICK_S = 600
 CLOSED_KEEP = 600
 SS_KEEP = 200
@@ -90,6 +130,31 @@ def _f(v: Any, d: float = 0.0) -> float:
         return x if x == x else d      # NaN koruması
     except (TypeError, ValueError):
         return d
+
+
+def _opt(v: Any) -> Optional[float]:
+    """Eksik değer None kalır (0.0'a çevrilmez): 'ölçülmedi' ile 'sıfır' ayrımı korunur."""
+    try:
+        x = float(v)
+        return round(x, 3) if x == x else None
+    except (TypeError, ValueError):
+        return None
+
+
+def entry_context(tick: Dict[str, Any]) -> Dict[str, Optional[float]]:
+    """Giriş anı bağlamı: 1s/4s/24s değişim %, RSI, hacim oranı, CMF. Ölçülemeyen alan None."""
+    mtf = tick.get("mtf") or {}
+    return {"chg_1h": _opt(mtf.get("chg_1h")), "chg_4h": _opt(mtf.get("chg_4h")), "chg_24h": _opt(tick.get("change_pct")),
+            "rsi": _opt(tick.get("rsi_mtf", tick.get("rsi"))), "vol": _opt(tick.get("volume_ratio")), "cmf": _opt(tick.get("cmf"))}
+
+
+def feat_of(brow: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Router satırından erken-sinyal kanıt alanları (yoksa hepsi None)."""
+    b = brow or {}
+    return {"tape": b.get("tape"), "rs_4h": _opt(b.get("rs_4h")), "squeeze_pct": _opt(b.get("squeeze_pct")),
+            "squeeze_min": _opt(b.get("squeeze_min")), "catalyst": b.get("catalyst"),
+            "phase": b.get("momentum_phase"), "runway_real": _opt(b.get("runway_real")), "persist_s": _opt(b.get("persist_s")),
+            "entry_ready": b.get("entry_ready")}
 
 
 def _clip(x: float, lo: float, hi: float) -> float:
@@ -154,11 +219,26 @@ class DarwinArenaRotation:
         self.open_picks: List[Dict[str, Any]] = store.get("open", [])
         self.closed_picks: List[Dict[str, Any]] = store.get("closed", [])
         self.cycle_refs: Dict[str, Dict[str, Dict[str, float]]] = store.get("cycle_refs", {})
+        self.cycle_ctx: Dict[str, Dict[str, Any]] = store.get("cycle_ctx", {})      # denetim için dalga evreni bağlamı
+        self.pumps_file = os.path.join(self.data_dir, "darwin_missed_pumps.json")
+        pm = _read_json(self.pumps_file, {})
+        self.races_file = os.path.join(self.data_dir, "darwin_policy_race.json")
+        rc = _read_json(self.races_file, {})
+        self.race_meta: Dict[str, Dict[str, Any]] = {k: v["meta"] for k, v in rc.get("sims", {}).items()}
+        self.races: Dict[str, XP.PolicyRace] = {}
+        for k, v in rc.get("sims", {}).items():
+            try:
+                self.races[k] = XP.PolicyRace.from_dict(v["race"])
+            except Exception:
+                self.race_meta.pop(k, None)
+        self.pol_results: List[Dict[str, Any]] = rc.get("results", [])
+        self.pumps: List[Dict[str, Any]] = pm.get("pumps", [])
+        self.audits: List[Dict[str, Any]] = pm.get("audits", [])
         st = _read_json(self.state_file, {})
         self.state: Dict[str, Any] = {
             "cycle_seq": 0, "last_slot": "", "last_cycle_ts": 0.0, "last_rotation_ts": 0.0,
             "evolutions": 0, "last_evolved_closed_n": 0, "ext_weights": {}, "reentry": {},
-            "last_error": "",
+            "last_error": "", "accel_blocked": {},
         }
         self.state.update(st)
         self._register_builtin_providers()
@@ -170,8 +250,12 @@ class DarwinArenaRotation:
                 "open": self.open_picks,
                 "closed": self.closed_picks[-CLOSED_KEEP:],
                 "cycle_refs": self.cycle_refs,
+                "cycle_ctx": self.cycle_ctx,
             })
             _atomic_write(self.state_file, self.state)
+            _atomic_write(self.pumps_file, {"pumps": self.pumps[-PUMPS_KEEP:], "audits": self.audits[-200:]})
+            _atomic_write(self.races_file, {"sims": {k: {"meta": self.race_meta[k], "race": r.to_dict()} for k, r in self.races.items() if k in self.race_meta},
+                                            "results": self.pol_results[-RACES_KEEP:]})
 
     # ------------------------------------------------------------------ genler
     def get_genes(self) -> Dict[str, float]:
@@ -331,15 +415,34 @@ class DarwinArenaRotation:
                 continue                      # bayat veri ile seçim yapma
             if t.get("is_open") is False or not self._is_open(sym, g):
                 continue                      # kapalı piyasa çöp veri üretir
+            ctx = entry_context(t)
             brow = bridge_row(sym)
+            # DEVAM adayı (router: 'yükselmiş ama bitmemiş'): ivme kapısını router zaten ÖĞRENİLMİŞ genişlikte (cont_limits) uyguladı.
+            # Arena burada daha dar (1.0x) limitle tekrar elerse iki karar mercii çelişir (podyumdaki aday arenada hiç seçilmez).
+            _cont = bool(brow and brow.get("momentum_phase") == "CONTINUATION" and brow.get("podium_eligible"))
+            flags = [] if _cont else _fr.accel_reasons(ctx["chg_1h"], ctx["chg_4h"], ctx["chg_24h"], g)
+            if flags:
+                ab = self.state.setdefault("accel_blocked", {})
+                ab[g] = int(ab.get(g, 0)) + 1
+                continue                      # zaten ivmelenmiş: "erken tespit" değil, geç kalınmış
             if brow is not None:
                 # Canlı matris (router) bu varlığı değerlendirdi: TEK KAYNAK. Podyum-uygun değilse (tier<2, geç kalınmış,
-                # veri bloklu) arena da seçmez -> "yüksekten alınmaz" ilkesi iki yerde farklı uygulanmaz.
+                # veri bloklu) arena ana seçimde almaz -> "yüksekten alınmaz" ilkesi iki yerde farklı uygulanmaz.
+                # Tek istisna: ivmelenmemiş + mikro kanıtı güçlü tier-1 aday KEŞİF (probe) adayıdır (ana seçimin yerine geçmez, ayrı ölçülür).
                 if not brow.get("podium_eligible"):
+                    pk = self._probe_key(brow, g)
+                    if pk is None:
+                        continue
+                    t = dict(t)
+                    t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
+                    self._apply_plan(t, brow)
+                    sc = self.score_asset(t, genes, regime, use_momentum=False)
+                    sc.update({"tier": 1, "source": "ROUTER_T1_PROBE", "probe": True, "probe_key": pk})
+                    out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
                     continue
                 t = dict(t)
                 t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
-                if not _f(t.get("hedef_pct")) and _f(brow.get("runway_pct")) > 0:
+                if not self._apply_plan(t, brow) and not _f(t.get("hedef_pct")) and _f(brow.get("runway_pct")) > 0:
                     t["hedef_pct"] = _f(brow.get("runway_pct"))
                 sc = self.score_asset(t, genes, regime, use_momentum=False)
                 sc["tier"] = int(brow.get("tier") or 0)
@@ -352,10 +455,47 @@ class DarwinArenaRotation:
                 sc = self.score_asset(t, genes, regime)
                 sc["tier"] = 2
                 sc["source"] = "ARENA"
-            out[g].append({"symbol": sym, "group": g, "tick": t, **sc})
+            out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
         for g in out:
-            out[g].sort(key=lambda r: (r.get("tier", 2), r["score"]), reverse=True)
+            out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
         return out
+
+    @staticmethod
+    def _apply_plan(t: Dict[str, Any], brow: Dict[str, Any]) -> bool:
+        """Router'ın ATR'den türettiği çıkış planı (TP) arena hedefi olur. Plan yoksa False (eski runway yoluna dönülür)."""
+        plan = brow.get("plan") or {}
+        if _f(plan.get("tp_pct")) > 0:
+            t["hedef_pct"] = _f(plan["tp_pct"])
+            t["_plan"] = {"tp_pct": _f(plan["tp_pct"]), "sl_pct": _f(plan.get("sl_pct"))}
+            return True
+        return False
+
+    @staticmethod
+    def _probe_key(brow: Dict[str, Any], group: str) -> Optional[float]:
+        """Tier-1 keşif adayı mı? Evet ise sıralama anahtarı (mikro kanıt + bileşik), hayır ise None."""
+        if PROBE_QUOTA.get(group, 0) <= 0 or int(brow.get("tier") or 0) != 1:
+            return None
+        if brow.get("decision_gate") != "ALLOW_ENTRY" or brow.get("momentum_phase") not in PROBE_PHASES or brow.get("is_late_fomo"):
+            return None
+        mtf = brow.get("mtf") or {}
+        trig = mtf.get("trigger") or {}
+        micro = (mtf.get("layers") or {}).get("micro")
+        if trig.get("xr_exhaustion"):
+            return None
+        if not (trig.get("muazzam") or (micro is not None and micro >= PROBE_MICRO_MIN)):
+            return None
+        return round(_f(micro, 0.0) + 0.3 * _f(mtf.get("composite"), 0.5) + (0.25 if trig.get("muazzam") else 0.0), 4)
+
+    @staticmethod
+    def _select(ranked: Dict[str, List[Dict[str, Any]]], quota: Dict[str, int]) -> List[Dict[str, Any]]:
+        """Grup kotası SABİT: keşif slotları ana seçimin son sıralarından alınır (4/4/2 bozulmaz). Aday yoksa slot ana seçimde kalır."""
+        chosen: List[Dict[str, Any]] = []
+        for g in ("CRYPTO", "NASDAQ", "BIST"):
+            mains = [r for r in ranked[g] if not r.get("probe")]
+            probes = [r for r in ranked[g] if r.get("probe")]
+            pq = min(PROBE_QUOTA.get(g, 0), max(0, quota[g] - 1), len(probes))
+            chosen.extend(mains[:quota[g] - pq] + probes[:pq])
+        return chosen
 
     # ------------------------------------------------------------------ dinamik TP/SL
     def compute_levels(self, tick: Dict[str, Any], group: str) -> Dict[str, float]:
@@ -368,12 +508,15 @@ class DarwinArenaRotation:
             rng = (hi - lo) / price * 100.0 if price > 0 and hi > lo else 0.0
             atr_pct = _clip(rng * 0.35, 0.0, 8.0) or _DEFAULT_ATR[group]
         sl = max(atr_pct * 1.5, _SL_FLOOR[group])
+        plan = tick.get("_plan") or None
+        if plan and _f(plan.get("sl_pct")) > 0:
+            sl = _f(plan["sl_pct"])
         tp = _f(tick.get("hedef_pct"))
         tp = _clip(tp, 0.0, _TP_CAP[group]) if tp > 0 else atr_pct * 3.0
         tp = max(tp, sl * 1.8)
         try:
             from services.risk_engine.levels import finalize_levels
-            tp, sl, info = finalize_levels(str(tick.get("symbol")), group, price, price * atr_pct / 100.0, tp, sl)
+            tp, sl, info = finalize_levels(str(tick.get("symbol")), group, price, price * atr_pct / 100.0, tp, sl, plan=plan)
         except Exception as e:
             logger.warning(f"[ARENA LEVELS] finalize_levels kullanılamadı ({e}); ham seviye.")
         tp = min(tp, _TP_CAP[group] * 1.5)
@@ -429,9 +572,7 @@ class DarwinArenaRotation:
             stamp = datetime.fromtimestamp(now, TRT)
             cycle_id = f"ARENA-{kind[:3]}-{stamp.strftime('%Y%m%d-%H%M')}-{seq}"
 
-            chosen: List[Dict[str, Any]] = []
-            for g in ("CRYPTO", "NASDAQ", "BIST"):
-                chosen.extend(ranked[g][:quota[g]])
+            chosen = self._select(ranked, quota)
             chosen.sort(key=lambda r: r["score"], reverse=True)
             chosen = chosen[:min(TOTAL_MAX, max(0, room))]
             if not chosen:                       # veri yok / tavan dolu: SS ve seq üretme
@@ -444,7 +585,10 @@ class DarwinArenaRotation:
                 if isinstance(t, dict) and group_of(t) and _f(t.get("price")) > 0:
                     ref[group_of(t)][str(t.get("symbol") or key).upper()] = _f(t.get("price"))
             self.cycle_refs[cycle_id] = ref
+            self._store_cycle_ctx(cycle_id, ticks, {r_["symbol"] for r_ in chosen}, now)
 
+            btc_t = self._find_tick(ticks, "BTCUSDT")
+            btc_px = _f(btc_t.get("price")) if btc_t else 0.0
             rank_in_group: Dict[str, int] = {}
             picks = []
             for r in chosen:
@@ -454,17 +598,22 @@ class DarwinArenaRotation:
                 price = _f(t.get("price"))
                 vol_r, xr_r = _f(t.get("volume_ratio"), 1.0), _f(t.get("xray_ratio"), 1.0)
                 muazzam = vol_r >= 2.5 and xr_r >= 1.0
-                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam)
+                probe = bool(r.get("probe"))
+                shadow_ok = self._enter_shadow(r["symbol"], g, price, lv, kind, rank_in_group[g], muazzam, probe)
                 pick = {
                     "id": f"{cycle_id}:{r['symbol']}", "cycle_id": cycle_id, "kind": kind,
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
-                    "muazzam": muazzam, "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
-                    "tp_pct": lv["tp_pct"], "sl_pct": lv["sl_pct"], "trail_pct": lv["trail_pct"],
+                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
+                    "btc_entry": btc_px,
+                    "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
+                    "tp_pct": lv["tp_pct"], "sl_pct": lv["sl_pct"], "tp0": lv["tp_pct"], "sl0": lv["sl_pct"], "atr_pct": lv["atr_pct"],
+                    "trail_pct": lv["trail_pct"],
                     "trail_arm_pct": lv["trail_arm_pct"], "stop_pct": -lv["sl_pct"],
                     "opened_ts": now, "shadow_opened": bool(shadow_ok), "council": self._regime(),
                 }
                 picks.append(pick)
+                self._start_race(pick, now)
             self.open_picks.extend(picks)
             if kind == "ROTATION":
                 self.state["last_rotation_ts"] = now
@@ -477,13 +626,82 @@ class DarwinArenaRotation:
                     f"B:{sum(p['group']=='BIST' for p in picks)}) | SS: {ss.get('json')}")
         return {"cycle_id": cycle_id, "kind": kind, "picks": picks, "snapshot": ss, "quota": quota}
 
-    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam) -> bool:
+    def _start_race(self, pick: Dict[str, Any], now: float) -> None:
+        try:
+            from core.markets import get_profile
+            cost = float(get_profile(pick["group"]).round_trip_cost_pct)
+        except Exception:
+            cost = 0.4
+        race = XP.PolicyRace(pick["entry"], pick["tp_pct"], pick["sl_pct"], pick.get("atr_pct"), pick.get("tier"),
+                             (pick.get("feat") or {}).get("tape"), MAX_TRACK_SECONDS / 60.0, cost, probe=bool(pick.get("probe")))
+        self.races[pick["id"]] = race
+        self.race_meta[pick["id"]] = {"sym": pick["symbol"], "t0": now, "group": pick["group"], "probe": bool(pick.get("probe")),
+                                      "tier": pick.get("tier"), "kind": pick.get("kind")}
+
+    def _race_step(self, ticks: Dict[str, Any], now: float) -> None:
+        """Politika yarışlarını ilerlet; biten (ya da verisiz kalıp zaman aşımına uğrayan) yarışın sonucunu karneye yaz."""
+        if not self.races:
+            return
+        from services.risk_engine import dynamic_exit as DX
+        macro = DX.macro_level()
+        for pid in list(self.races):
+            race, meta = self.races[pid], self.race_meta.get(pid)
+            if not meta:
+                self.races.pop(pid, None)
+                continue
+            t = self._find_tick(ticks, meta["sym"])
+            px = _f(t.get("price")) if t else 0.0
+            elapsed = (now - meta["t0"]) / 60.0
+            if px > 0:
+                ctx = DX.tick_context(meta["sym"], t, now=now)
+                race.step(px, elapsed, ctx, macro_level=macro)
+            if race.done or elapsed >= race.hold_min + 30:
+                if race.done:
+                    self.pol_results.append({"id": pid, "group": meta["group"], "tier": meta.get("tier"), "probe": meta["probe"],
+                                             "ts": now, "res": race.results(px or None)})
+                    self.pol_results = self.pol_results[-RACES_KEEP:]
+                self.races.pop(pid, None)
+                self.race_meta.pop(pid, None)
+
+    def policy_tournament(self) -> Dict[str, Any]:
+        """Politika yarışı karnesi: politika başına ortalama net %, isabet, eşleştirilmiş fark (DYN_PLUS'a ve FIXED'e karşı). Küçük örnek = kanıt değil."""
+        rows = [r["res"] for r in self.pol_results]
+        per = {}
+        for name in list(XP.RACE_POLICIES) + [XP.SCALE_POLICY]:
+            v = [r[name]["pnl_pct"] for r in rows if name in r]
+            per[name] = {"n": len(v), "avg_net_pct": round(statistics.fmean(v), 4) if v else None,
+                         "hit_rate_pct": round(100.0 * sum(1 for x in v if x > 0) / len(v), 1) if v else None}
+        vs = {a: {"vs_FIXED": XP.paired_stats(rows, a, "FIXED"), "vs_DYN_PLUS": XP.paired_stats(rows, a, "DYN_PLUS")}
+              for a in ("TRAIL", "DYN", "DYN_PLUS", "DYN_HALF")}
+        probe_rows = [r["res"] for r in self.pol_results if r.get("probe")]
+        return {"n": len(rows), "per_policy": per, "paired": vs,
+                "probe_scale_in": XP.paired_stats(probe_rows, XP.SCALE_POLICY, "DYN_PLUS"), "open_races": len(self.races)}
+
+    def _store_cycle_ctx(self, cycle_id: str, ticks: Dict[str, Any], picked: set, now: float) -> None:
+        """Dalga anındaki TÜM evrenin bağlamı (fiyat, rütbe, faz, ivme, RSI...) — 2 sa sonra kaçırılan patlama denetimi için."""
+        rows: Dict[str, list] = {}
+        for key, t in ticks.items():
+            g = group_of(t) if isinstance(t, dict) else None
+            px = _f(t.get("price")) if g else 0.0
+            if not g or px <= 0:
+                continue
+            sym = str(t.get("symbol") or key).upper()
+            br = bridge_row(sym) or {}
+            c = entry_context(t)
+            f = feat_of(br)
+            rows[sym] = [px, g, br.get("tier"), br.get("momentum_phase"), c["chg_1h"], c["chg_4h"], c["chg_24h"], c["rsi"], c["vol"], c["cmf"],
+                         f["tape"], f["rs_4h"], f["squeeze_pct"], f["catalyst"],
+                         _opt(br.get("rank_key")), _opt(((br.get("mtf") or {}).get("layers") or {}).get("micro")),
+                         _opt((br.get("mtf") or {}).get("composite"))]
+        self.cycle_ctx[cycle_id] = {"ts": now, "picked": sorted(picked), "rows": rows}
+
+    def _enter_shadow(self, symbol, group, price, lv, kind, rank, muazzam, probe=False) -> bool:
         try:
             fn = self.open_shadow_fn
             if fn is None:
                 from services.market_feed.live_stream import live_trade_manager
                 fn = live_trade_manager.open_shadow_position
-            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}"
+            reason = f"DARWIN_ARENA_{kind}_R{rank}{'_MUAZZAM' if muazzam else ''}{'_T1PROBE' if probe else ''}"
             res = fn(symbol, side="BUY", tp_pct=lv["tp_pct"], sl_pct=lv["sl_pct"],
                      entry_price_override=price, reason=reason, market=group, bypass_quota=True)
             return res is not None
@@ -497,7 +715,7 @@ class DarwinArenaRotation:
             "cycle_id": cycle_id, "kind": kind, "time_trt": stamp.strftime("%Y-%m-%d %H:%M:%S"),
             "council": self._regime(), "quota": quota,
             "podium": [{k: p[k] for k in ("group", "rank", "symbol", "score", "entry", "tp_pct", "sl_pct",
-                                          "trail_pct", "muazzam", "shadow_opened")} for p in picks],
+                                          "trail_pct", "muazzam", "probe", "shadow_opened")} for p in picks],
             "next_in_line": {g: [{"symbol": r["symbol"], "score": r["score"]} for r in ranked[g][quota[g]:quota[g] + 3]]
                              for g in ranked},
         }
@@ -547,6 +765,8 @@ class DarwinArenaRotation:
         now = now or time.time()
         done: List[Dict[str, Any]] = []
         with self._lock:
+            audited = self._audit_cycles(ticks, now)
+            self._race_step(ticks, now)
             still = []
             for p in self.open_picks:
                 t = self._find_tick(ticks, p["symbol"])
@@ -558,6 +778,7 @@ class DarwinArenaRotation:
                     p["peak"], p["trough"] = max(p["peak"], px), min(p["trough"], px)
                     pnl = (px / e - 1.0) * 100.0
                     peak_pnl = (p["peak"] / e - 1.0) * 100.0
+                    self._dynamic_step(p, t, px, now)
                     if peak_pnl >= p["trail_arm_pct"]:               # iz sürücü kurulur
                         p["stop_pct"] = max(p["stop_pct"], peak_pnl - p["trail_pct"], 0.1)
                     if pnl >= p["tp_pct"]:
@@ -573,6 +794,8 @@ class DarwinArenaRotation:
                 else:
                     still.append(p)
             self.open_picks = still
+            if (audited or self.races) and not done:
+                self._save()
             if done:
                 self.closed_picks.extend(done)
                 self.closed_picks = self.closed_picks[-CLOSED_KEEP:]
@@ -581,6 +804,166 @@ class DarwinArenaRotation:
                 self._prune_refs()
                 self._save()
         return done
+
+    # ------------------------------------------------------------------ kaçırılan patlama denetimi
+    def _audit_cycles(self, ticks: Dict[str, Any], now: float) -> int:
+        """2 saati dolan dalganın evrenini tarar; patlayanları (getiri >= PUMP_RET ve evren medyanından belirgin üstte) kaydeder."""
+        n = 0
+        for cid, meta in list(self.cycle_ctx.items()):
+            age = now - float(meta.get("ts", 0))
+            if age < AUDIT_AFTER_S:
+                continue
+            del self.cycle_ctx[cid]
+            if age > AUDIT_MAX_AGE_S:
+                continue
+            n += 1
+            picked = set(meta.get("picked", []))
+            rets: Dict[str, Dict[str, float]] = {"CRYPTO": {}, "NASDAQ": {}, "BIST": {}}
+            for sym, row in meta.get("rows", {}).items():
+                t = self._find_tick(ticks, sym)
+                px = _f(t.get("price")) if t else 0.0
+                if px > 0 and row[0] > 0 and row[1] in rets:
+                    rets[row[1]][sym] = (px / row[0] - 1.0) * 100.0
+            summary = {"cycle_id": cid, "ts": now, "groups": {}}
+            for g, rr in rets.items():
+                if len(rr) < 8:
+                    continue
+                med = statistics.median(rr.values())
+                thr = PUMP_RET[g]
+                pumpers = sorted(((r, s_) for s_, r in rr.items() if r >= thr and r - med >= thr * PUMP_REL_MIN), reverse=True)[:PUMP_PER_GROUP]
+                caught = 0
+                for r, sym in pumpers:
+                    row = meta["rows"][sym]
+                    flags = _fr.accel_reasons(row[4], row[5], row[6], g)
+                    was_picked = sym in picked
+                    caught += 1 if was_picked else 0
+                    self.pumps.append({
+                        "cycle_id": cid, "symbol": sym, "group": g, "ret_pct": round(r, 2), "universe_med_pct": round(med, 2),
+                        "picked": was_picked, "tier": row[2], "phase": row[3], "already_moving": bool(flags),
+                        "chg_1h": row[4], "chg_4h": row[5], "chg_24h": row[6], "rsi": row[7], "vol": row[8], "cmf": row[9],
+                        "tape": row[10] if len(row) > 10 else None, "rs_4h": row[11] if len(row) > 11 else None,
+                        "squeeze_pct": row[12] if len(row) > 12 else None, "catalyst": row[13] if len(row) > 13 else None,
+                    })
+                summary["groups"][g] = {"universe": len(rr), "median_pct": round(med, 2), "pumpers": len(pumpers), "caught": caught}
+            self._ranker_race(meta, rets, cid)
+            self.audits.append(summary)
+            self.pumps = self.pumps[-PUMPS_KEEP:]
+            self.audits = self.audits[-200:]
+        return n
+
+    # ------------------------------------------------------------------ sıralayıcı yarışı
+    @staticmethod
+    def _ranker_keys(row: list, cid: str, sym: str) -> Dict[str, Optional[float]]:
+        """Yüksek = önde. Alanı ölçülemeyen sıralayıcı o varlığı havuzdan DIŞLAR (None). RANDOM: deterministik karma (taban çizgisi)."""
+        g = lambda i: row[i] if len(row) > i else None
+        import zlib
+        return {"ROUTER": g(14), "RS": g(11), "SQUEEZE": (None if g(12) is None else -g(12)), "MICRO": g(15),
+                "CATALYST_FIRST": (None if g(13) is None or g(14) is None else (1000.0 if g(13) else 0.0) + g(14)),
+                "RANDOM": float(zlib.crc32(f"{cid}|{sym}".encode()) % 100000)}
+
+    def _ranker_race(self, meta: Dict[str, Any], rets: Dict[str, Dict[str, float]], cid: str) -> None:
+        """AYNI havuzda (rütbe>=2, ivmelenmemiş, getirisi ölçülmüş) router sırası ile alternatif sıralayıcıların ilk-N getirisini kıyasla.
+        Skor: top-N ortalama getiri - havuz ortalaması (alfa). Eşleştirilmiş fark ROUTER'a göre tutulur."""
+        race = self.state.setdefault("ranker_race", {})
+        for g, rr in rets.items():
+            pool = []
+            for sym, row in meta.get("rows", {}).items():
+                if row[1] != g or sym not in rr or (row[2] is None or int(row[2] or 0) < 2):
+                    continue
+                if _fr.accel_reasons(row[4], row[5], row[6], g):
+                    continue
+                pool.append((sym, row))
+            n_top = RANK_TOP.get(g, 4)
+            if len(pool) < max(8, 2 * n_top):
+                continue
+            base = statistics.fmean(rr[s_] for s_, _ in pool)
+            alpha: Dict[str, float] = {}
+            for name in RANKERS:
+                keyed = []
+                for s_, row in pool:
+                    k = self._ranker_keys(row, cid, s_)[name]
+                    if k is not None:
+                        keyed.append((k, s_))
+                if len(keyed) < max(8, 2 * n_top):
+                    continue
+                keyed.sort(reverse=True)
+                alpha[name] = statistics.fmean(rr[s_] for _, s_ in keyed[:n_top]) - base
+            if "ROUTER" not in alpha:
+                continue
+            for name, a in alpha.items():
+                c = race.setdefault(name, {"n": 0, "sum": 0.0, "sq": 0.0, "dn": 0, "dsum": 0.0, "dsq": 0.0})
+                c["n"] += 1; c["sum"] += a; c["sq"] += a * a
+                d = a - alpha["ROUTER"]
+                c["dn"] += 1; c["dsum"] += d; c["dsq"] += d * d
+
+    def ranker_report(self) -> Dict[str, Any]:
+        """Sıralayıcı yarışı: ortalama alfa (%) ve ROUTER'a göre eşleştirilmiş fark (+t). Her ölçüm bir (dalga x grup) denetimidir."""
+        out = {}
+        for name, c in (self.state.get("ranker_race") or {}).items():
+            n = int(c.get("n", 0))
+            dn = int(c.get("dn", 0))
+            t = None
+            if dn >= 3:
+                m = c["dsum"] / dn
+                var = (c["dsq"] - dn * m * m) / (dn - 1)
+                t = round(m / ((var / dn) ** 0.5), 3) if var > 0 else None
+            out[name] = {"n": n, "avg_alpha_pct": round(c["sum"] / n, 4) if n else None,
+                         "vs_ROUTER_mean": round(c["dsum"] / dn, 4) if dn else None, "vs_ROUTER_t": t}
+        return out
+
+    def early_detection_report(self) -> Dict[str, Any]:
+        """Erken-teşhis karnesi: patlamaların kaçı yakalandı; kaçırılanlar patlamadan önce hangi rütbedeydi; ne kadarı HÂLÂ ivmelenmemişti
+        (= gerçekten yakalanabilirdi); patlayanların ön-durum özellik medyanları. Örnek az ise sonuç 'yetersiz kanıt' sayılmalı."""
+        pumps = list(self.pumps)
+        if not pumps:
+            return {"n": 0, "note": "henüz denetlenmiş dalga yok (ilk denetim ilk dalgadan 2 sa sonra)"}
+
+        def med(rows, k):
+            v = [r[k] for r in rows if r.get(k) is not None]
+            return round(statistics.median(v), 2) if len(v) >= 3 else None
+        catchable = [p for p in pumps if not p["already_moving"]]
+        by_tier: Dict[str, int] = {}
+        for p in catchable:
+            by_tier[str(p.get("tier"))] = by_tier.get(str(p.get("tier")), 0) + 1
+        return {
+            "n": len(pumps), "audits": len(self.audits),
+            "capture_rate_pct": round(100.0 * sum(1 for p in pumps if p["picked"]) / len(pumps), 1),
+            "already_moving_pct": round(100.0 * (len(pumps) - len(catchable)) / len(pumps), 1),
+            "catchable_n": len(catchable),
+            "catchable_capture_pct": round(100.0 * sum(1 for p in catchable if p["picked"]) / len(catchable), 1) if catchable else None,
+            "catchable_by_pre_tier": by_tier,      # 1/0/-1/None = rütbe eşiğinin (>=2) altında kalıp kaçırılanlar -> tier kapısı nerede yanılıyor
+            "pre_pump_medians": {k: med(catchable, k) for k in ("chg_1h", "chg_4h", "chg_24h", "rsi", "vol", "cmf", "rs_4h", "squeeze_pct")},
+            "catalyst_share_pct": self._share(catchable, "catalyst"),
+            "calibration_hint": self._calibration_hint(catchable),
+            "by_group": {g: {"pumps": sum(1 for p in pumps if p["group"] == g), "caught": sum(1 for p in pumps if p["group"] == g and p["picked"])}
+                         for g in QUOTA},
+        }
+
+    @staticmethod
+    def _share(rows: List[Dict[str, Any]], key: str) -> Optional[float]:
+        v = [r[key] for r in rows if r.get(key) is not None]
+        return round(100.0 * sum(1 for x in v if x) / len(v), 1) if len(v) >= 5 else None
+
+    @staticmethod
+    def _calibration_hint(catchable: List[Dict[str, Any]]) -> List[str]:
+        """Patlayan (ve ivmelenmemiş) varlıkların ön-durumundan eşik önerisi. n < 20 ise YETERSİZ KANIT (öneri üretilmez)."""
+        if len(catchable) < 20:
+            return [f"yetersiz kanıt (yakalanabilir patlama {len(catchable)} < 20): eşikleri değiştirmeyin"]
+        out = []
+        sq = [p["squeeze_pct"] for p in catchable if p.get("squeeze_pct") is not None]
+        if len(sq) >= 15:
+            m = statistics.median(sq)
+            out.append(f"patlayanların sıkışma yüzdeliği medyanı {m:.2f}: SQ_PCT_OK/SQ_XSEC_OK (0.30/0.25) "
+                       f"{'gevşetilebilir' if m > 0.35 else 'uygun görünüyor'}")
+        tp = [p for p in catchable if p.get("tier") is not None]
+        low = sum(1 for p in tp if (p["tier"] or 0) < 2)
+        if tp:
+            out.append(f"yakalanabilir patlamaların %{100 * low // len(tp)}'i rütbe<2 iken (podyum dışı) patladı: tier-1 probe kriterleri "
+                       f"{'gevşetilebilir' if low / len(tp) > 0.6 else 'korunabilir'}")
+        rs = [p["rs_4h"] for p in catchable if p.get("rs_4h") is not None]
+        if len(rs) >= 15:
+            out.append(f"patlayanların 4s rölatif gücü medyanı {statistics.median(rs):+.2f}% (RS_MIN_RISK_OFF=0.5 ile kıyaslayın)")
+        return out
 
     # ------------------------------------------------------------------ Darwin -> canlı matris geri besleme
     def _export_learned_weights(self, now: Optional[float] = None, window_s: float = 6 * 3600,
@@ -620,6 +1003,39 @@ class DarwinArenaRotation:
             logger.warning(f"[ARENA WEIGHTS] yazılamadı: {e}")
             return False
 
+    def _dynamic_step(self, p: Dict[str, Any], tick: Dict[str, Any], px: float, now: float) -> None:
+        """Canlı pozisyonla AYNI dinamik çıkış kuralı (SL yalnız sıkılaşır; TP uyarlanır). Girdi yoksa kural atlanır."""
+        try:
+            from services.risk_engine import dynamic_exit as DX
+            if not DX.ENABLED:
+                return
+            e = p["entry"]
+            ctx = DX.tick_context(p["symbol"], tick, now=now)
+            if not p.get("dx_tape0"):
+                p["dx_tape0"] = ctx["tape_now"] or "UNKNOWN"
+            tp0, sl0 = _f(p.get("tp0")) or p["tp_pct"], _f(p.get("sl0")) or p["sl_pct"]
+            try:
+                from core.markets import get_profile
+                cost = float(get_profile(p["group"]).round_trip_cost_pct)
+            except Exception:
+                cost = 0.4
+            res = DX.manage(entry=e, price=px, peak=p["peak"], sl=e * (1.0 + p["stop_pct"] / 100.0), tp=e * (1.0 + p["tp_pct"] / 100.0),
+                            init_tp=e * (1.0 + tp0 / 100.0), init_sl=e * (1.0 - sl0 / 100.0), elapsed_min=(now - p["opened_ts"]) / 60.0,
+                            max_hold_min=MAX_TRACK_SECONDS / 60.0, atr_pct_now=ctx["atr_pct_now"], atr_pct_entry=_f(p.get("atr_pct")) or None,
+                            tape_now=ctx["tape_now"], tape_entry=p["dx_tape0"], cost_pct=cost)
+            if res["sl_changed"]:
+                p["stop_pct"] = max(p["stop_pct"], (res["sl"] / e - 1.0) * 100.0)
+            if res["tp_changed"]:
+                p["tp_pct"] = (res["tp"] / e - 1.0) * 100.0
+            if res["rules"]:
+                p["dx_n"] = int(p.get("dx_n", 0)) + 1
+                seen = p.setdefault("dx_rules", [])
+                for r_ in res["rules"]:
+                    if r_ not in seen:
+                        seen.append(r_)
+        except Exception as ex:
+            logger.debug(f"[ARENA DYNAMIC] {p.get('symbol')}: {ex}")
+
     @staticmethod
     def _find_tick(ticks: Dict[str, Any], symbol: str) -> Optional[Dict[str, Any]]:
         t = ticks.get(symbol)
@@ -654,9 +1070,42 @@ class DarwinArenaRotation:
                     "alpha_pct": alpha, "win": bool(win), "learn": outcome not in ("NO_DATA", "NO_MOVEMENT"),
                     "mfe_pct": round((p["peak"] / e - 1.0) * 100.0, 3),
                     "mae_pct": round((p["trough"] / e - 1.0) * 100.0, 3)})
+        row["btc_ret_pct"] = self._btc_ret(p, ticks)
+        row["autopsy"] = self._autopsy(row) if (row["learn"] and not win) else []
         if outcome == "SL" or (outcome != "NO_DATA" and not win and net < 0):
             self.state.setdefault("reentry", {})[p["symbol"]] = now + REENTRY_COOLDOWN_S
         return row
+
+    @staticmethod
+    def _btc_ret(p: Dict[str, Any], ticks: Dict[str, Any]) -> Optional[float]:
+        b0 = _f(p.get("btc_entry"))
+        t = DarwinArenaRotation._find_tick(ticks, "BTCUSDT")
+        b1 = _f(t.get("price")) if t else 0.0
+        return round((b1 / b0 - 1.0) * 100.0, 3) if b0 > 0 and b1 > 0 else None
+
+    @staticmethod
+    def _autopsy(r: Dict[str, Any]) -> List[str]:
+        """Kaybeden seçimin nedenleri (birden fazla olabilir). Eşikler fair_rank.ACCEL_LIMITS ve early_signal ile tutarlıdır."""
+        tags: List[str] = []
+        ctx, feat, g = r.get("ctx") or {}, r.get("feat") or {}, r.get("group", "CRYPTO")
+        lim = _fr.ACCEL_LIMITS.get(g, _fr.ACCEL_LIMITS["CRYPTO"])
+        c1, c4 = ctx.get("chg_1h"), ctx.get("chg_4h")
+        if (c1 is not None and c1 > 0.6 * lim["chg_1h"]) or (c4 is not None and c4 > 0.6 * lim["chg_4h"]):
+            tags.append("LATE_ENTRY")                      # limitin %60'ından fazla koşmuştu: erken değil, yarı yolda alındı
+        if r.get("btc_ret_pct") is not None and r["btc_ret_pct"] <= -0.6 and g == "CRYPTO":
+            tags.append("TAPE_DOWN")                       # tutma süresince BTC düştü: piyasa yönü aleyhteydi
+        if feat.get("catalyst") is False:
+            tags.append("NO_CATALYST")
+        if feat.get("squeeze_pct") is not None and feat["squeeze_pct"] > 0.5:
+            tags.append("NO_SQUEEZE")
+        tp, sl, mfe = _f(r.get("tp_pct")), _f(r.get("sl_pct")), _f(r.get("mfe_pct"))
+        if tp > 0 and mfe >= 0.6 * tp:
+            tags.append("GAVE_BACK")                       # hedefe yaklaştı, geri verdi: kısmi kâr/daha sıkı iz sürücü dersi
+        elif r.get("outcome") in ("SL", "TRAIL_STOP") and sl > 0 and mfe < 0.25 * sl:
+            tags.append("NEVER_WORKED")                    # hiç ivme göstermeden düştü: giriş kanıtı zayıftı
+        if r.get("outcome") == "TIMEOUT":
+            tags.append("TIMEOUT_FLAT")
+        return tags or ["UNEXPLAINED"]
 
     def _prune_refs(self) -> None:
         live = {p["cycle_id"] for p in self.open_picks}
@@ -742,12 +1191,46 @@ class DarwinArenaRotation:
                 "by_rank": {str(k): agg([r for r in rows if r["rank"] == k]) for k in range(1, 5)},
                 "by_kind": {k: agg([r for r in rows if r["kind"] == k]) for k in ("ROTATION", "EXTRA")},
                 "muazzam_only": agg([r for r in rows if r.get("muazzam")]),
+                "probe_vs_main": {"probe": agg([r for r in rows if r.get("probe")]), "main": agg([r for r in rows if not r.get("probe")])},
+                "by_entry_chg_4h": {lab: agg([r for r in rows if self._bucket4h(r) == lab]) for lab in ("<0", "0-1", "1-3", ">3", "?")},
+                "accel_blocked": self.state.get("accel_blocked", {}),
+                "early_detection": self.early_detection_report(),
+                "loss_causes": self._loss_causes(rows),
+                "exit_rules": self._exit_rules(rows),
+                "policy_tournament": self.policy_tournament(),
+                "ranker_race": self.ranker_report(),
                 "open_now": len(self.open_picks),
                 "evolutions": self.state.get("evolutions", 0),
                 "genes": self.get_genes(),
                 "provider_weights": self.state.get("ext_weights", {}),
                 "last_cycle_ts": self.state.get("last_cycle_ts"),
             }
+
+    @staticmethod
+    def _exit_rules(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Dinamik çıkış kuralı bazında karne: kuralın tetiklendiği seçimlerin ortalama net getirisi/isabeti ve hiç tetiklenmeyenlerle kıyas."""
+        def agg(sel):
+            return {"n": len(sel), "avg_net_pct": round(statistics.fmean(r["net_pct"] for r in sel), 3) if sel else None,
+                    "hit_rate_pct": round(100.0 * sum(1 for r in sel if r["win"]) / len(sel), 1) if sel else None}
+        names = sorted({n for r in rows for n in (r.get("dx_rules") or [])})
+        return {"none_fired": agg([r for r in rows if not r.get("dx_rules")]),
+                "by_rule": {n: agg([r for r in rows if n in (r.get("dx_rules") or [])]) for n in names}}
+
+    @staticmethod
+    def _loss_causes(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        losers = [r for r in rows if not r.get("win")]
+        cnt: Dict[str, int] = {}
+        for r in losers:
+            for tg in r.get("autopsy") or []:
+                cnt[tg] = cnt.get(tg, 0) + 1
+        return {"losers": len(losers), "tags": dict(sorted(cnt.items(), key=lambda kv: -kv[1]))}
+
+    @staticmethod
+    def _bucket4h(r: Dict[str, Any]) -> str:
+        v = (r.get("ctx") or {}).get("chg_4h")
+        if v is None:
+            return "?"
+        return "<0" if v < 0 else "0-1" if v < 1 else "1-3" if v < 3 else ">3"
 
     # ------------------------------------------------------------------ zamanlama
     @staticmethod

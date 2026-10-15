@@ -322,6 +322,120 @@ def test_bridge_path_unchanged_and_source_recorded():
     RB.clear()
 
 
+def _bridge_row(sym, tier, phase, eligible, micro=0.5, muazzam=False, **kw):
+    d = {"symbol": sym, "market": "CRYPTO", "tier": tier, "podium_eligible": eligible, "rank_key": 60, "confidence_score": 60,
+         "runway_pct": 5.0, "decision_gate": "ALLOW_ENTRY", "momentum_phase": phase, "rank_index": 1, "is_late_fomo": False,
+         "mtf": {"composite": 0.6, "layers": {"micro": micro}, "trigger": {"muazzam": muazzam, "xr_exhaustion": False}}}
+    d.update(kw)
+    return d
+
+
+def test_accel_gate_blocks_1h_4h_runners():
+    """Günlük % küçük ama son 1s/4s'te fırlamış varlık 'erken' değildir; ölçülemeyen ufuk engellemez (uydurma yok)."""
+    a, _ = fresh()
+    u = universe()
+    u["RUN1USDT"] = mk("RUN1USDT", "CRYPTO", 10, change_pct=0.5, confidence=99, mtf={"chg_1h": 3.4, "chg_4h": 1.0})
+    u["RUN4USDT"] = mk("RUN4USDT", "CRYPTO", 10, change_pct=0.5, confidence=99, mtf={"chg_1h": 0.2, "chg_4h": 6.2})
+    u["QUIETUSDT"] = mk("QUIETUSDT", "CRYPTO", 10, change_pct=0.5, confidence=99, mtf={"chg_1h": 0.2, "chg_4h": 0.8})
+    u["NOMTFUSDT"] = mk("NOMTFUSDT", "CRYPTO", 10, change_pct=0.5, confidence=98)
+    syms = [r["symbol"] for r in a.rank_assets(u)["CRYPTO"]]
+    assert "RUN1USDT" not in syms and "RUN4USDT" not in syms, syms
+    assert "QUIETUSDT" in syms and "NOMTFUSDT" in syms
+    assert a.state["accel_blocked"]["CRYPTO"] == 2
+    res = a.run_cycle(u, "ROTATION", NOW)
+    q = [p for p in res["picks"] if p["symbol"] == "QUIETUSDT"][0]
+    assert q["ctx"]["chg_4h"] == 0.8 and q["ctx"]["chg_1h"] == 0.2, "giriş bağlamı kayıtlı olmalı"
+    nm = [p for p in res["picks"] if p["symbol"] == "NOMTFUSDT"][0]
+    assert nm["ctx"]["chg_4h"] is None, "ölçülemeyen ufuk 0.0 değil None kalmalı"
+
+
+def test_tier1_probe_slot_keeps_quota_and_is_flagged():
+    from services.engine import rank_bridge as RB
+    a, _ = fresh()
+    u = universe()
+    u["T1USDT"] = mk("T1USDT", "CRYPTO", 10, change_pct=0.3, confidence=40, mtf={"chg_1h": 0.1, "chg_4h": 0.5})
+    u["T1BADUSDT"] = mk("T1BADUSDT", "CRYPTO", 10, change_pct=0.3, confidence=40, mtf={"chg_1h": 0.1, "chg_4h": 0.5})
+    u["T1RUNUSDT"] = mk("T1RUNUSDT", "CRYPTO", 10, change_pct=0.3, confidence=40, mtf={"chg_1h": 4.0, "chg_4h": 0.5})
+    RB.clear()
+    rows = [_bridge_row(f"C{i}USDT", 3, "EARLY_EXPLOSION", True) for i in range(12)]
+    rows += [_bridge_row("T1USDT", 1, "NEUTRAL", False, micro=0.6),                       # keşif adayı
+             _bridge_row("T1BADUSDT", 1, "LATE_MOMENTUM", False, micro=0.9, is_late_fomo=True),   # geç kalınmış: olamaz
+             _bridge_row("T1RUNUSDT", 1, "NEUTRAL", False, micro=0.9)]                    # 1s ivme kapısına takılır
+    RB.publish(rows, now=time.time())
+    res = a.run_cycle(u, "ROTATION", NOW)
+    crypto = [p for p in res["picks"] if p["group"] == "CRYPTO"]
+    assert len(crypto) == 4, "keşif slotu toplam kotayı büyütmemeli"
+    probes = [p for p in crypto if p["probe"]]
+    assert [p["symbol"] for p in probes] == ["T1USDT"] and probes[0]["source"] == "ROUTER_T1_PROBE"
+    assert not any(p["symbol"] in ("T1BADUSDT", "T1RUNUSDT") for p in res["picks"])
+    assert any("T1PROBE" in kw["reason"] for s_, kw in a.calls if s_ == "T1USDT")
+    # aday yoksa slot ana seçimde kalır
+    RB.publish(rows[:12], now=time.time())
+    a2, _ = fresh()
+    res2 = a2.run_cycle(u, "ROTATION", NOW)
+    assert sum(1 for p in res2["picks"] if p["group"] == "CRYPTO") == 4 and not any(p["probe"] for p in res2["picks"])
+    RB.clear()
+
+
+def test_missed_pump_audit_after_two_hours():
+    """Dalga evreni 2 sa sonra taranır: patlayan + seçilmemiş varlık, patlamadan önceki rütbe/ivme bilgisiyle kaydedilir."""
+    from services.engine import rank_bridge as RB
+    a, d = fresh()
+    u = universe(n_c=12)
+    u["PUMPUSDT"] = mk("PUMPUSDT", "CRYPTO", 1.0, change_pct=0.2, confidence=30, mtf={"chg_1h": 0.1, "chg_4h": 0.3})
+    u["MOVEDUSDT"] = mk("MOVEDUSDT", "CRYPTO", 1.0, change_pct=0.2, confidence=30, mtf={"chg_1h": 2.9, "chg_4h": 0.3})
+    RB.clear()
+    RB.publish([_bridge_row("PUMPUSDT", 1, "NEUTRAL", False, micro=0.0)], now=time.time())
+    res = a.run_cycle(u, "ROTATION", NOW)
+    assert res["picks"] and res["cycle_id"] in a.cycle_ctx
+    later = {k: dict(v) for k, v in u.items()}
+    for k in later:
+        if k.startswith("C") and k.endswith("USDT"):
+            later[k]["price"] *= 1.002
+    later["PUMPUSDT"]["price"] = 1.09                       # +%9
+    later["MOVEDUSDT"]["price"] = 1.07                      # +%7 ama zaten 1s ivmeliydi
+    a.track(later, NOW + 7200 + 5)
+    assert not a.cycle_ctx, "denetlenen dalga bağlamı temizlenmeli"
+    byname = {p["symbol"]: p for p in a.pumps}
+    assert byname["PUMPUSDT"]["picked"] is False and byname["PUMPUSDT"]["tier"] == 1 and byname["PUMPUSDT"]["already_moving"] is False
+    assert byname["MOVEDUSDT"]["already_moving"] is True
+    rep_ = a.early_detection_report()
+    assert rep_["n"] == 2 and rep_["catchable_n"] == 1 and rep_["catchable_by_pre_tier"] == {"1": 1}, rep_
+    assert os.path.exists(os.path.join(d, "darwin_missed_pumps.json"))
+    # çok eski dalga (bot uzun süre kapalıydı) denetlenmez
+    a.cycle_ctx["OLD"] = {"ts": NOW - 99999, "picked": [], "rows": {}}
+    a.track(later, NOW + 7300)
+    assert "OLD" not in a.cycle_ctx and len(a.pumps) == 2
+    RB.clear()
+
+
+def test_loss_autopsy_end_to_end_and_plan_used():
+    from services.engine import rank_bridge as RB
+    a, _ = fresh()
+    u = universe()
+    u["BTCUSDT"] = mk("BTCUSDT", "CRYPTO", 1000.0, confidence=10)
+    RB.clear()
+    rows = [_bridge_row(f"C{i}USDT", 3, "EARLY_EXPLOSION", True, tape="RISK_ON", rs_4h=0.9, squeeze_pct=0.7, catalyst=False,
+                        plan={"tp_pct": 2.0, "sl_pct": 1.0, "max_hold_min": 180}) for i in range(12)]
+    RB.publish(rows, now=time.time())
+    res = a.run_cycle(u, "ROTATION", NOW)
+    p0 = [p for p in res["picks"] if p["group"] == "CRYPTO"][0]
+    assert p0["tp_pct"] < 5.0 and p0["sl_pct"] < 3.5, (p0["tp_pct"], p0["sl_pct"], "router planı (TP %2) arena hedefi olmalı, sabit büyük hedef değil")
+    assert p0["feat"]["catalyst"] is False and p0["feat"]["squeeze_pct"] == 0.7 and p0["btc_entry"] == 1000.0
+    later = {k: dict(v) for k, v in u.items()}
+    for k in later:
+        if k.startswith("C") and k.endswith("USDT"):
+            later[k]["price"] *= 0.97
+    later["BTCUSDT"]["price"] = 985.0                      # BTC -%1.5
+    done = a.track(later, NOW + 600)
+    lost = [d for d in done if d["symbol"] == p0["symbol"]][0]
+    assert not lost["win"] and lost["btc_ret_pct"] == -1.5
+    assert {"TAPE_DOWN", "NO_CATALYST", "NO_SQUEEZE"} <= set(lost["autopsy"]), lost["autopsy"]
+    lc = a.accuracy_report()["loss_causes"]
+    assert lc["losers"] >= 1 and lc["tags"]["NO_CATALYST"] >= 1
+    RB.clear()
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns:
