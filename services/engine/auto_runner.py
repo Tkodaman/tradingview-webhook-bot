@@ -30,6 +30,7 @@ from services.trainer.ml_signal_predictor import ml_predictor
 from services.risk_engine.fakeout_guard import fakeout_guard
 from services.engine.market_regime_engine import regime_engine
 from services.engine.bot_thought_stream import bot_thought_stream
+from services.engine import admin_narrator as _narr
 from services.engine.macro_fundamental_engine import macro_fundamental_engine
 from services.engine.kelly_criterion import kelly_engine
 from services.intelligence.yuce_divan_oracle import yuce_divan
@@ -110,6 +111,11 @@ class TradingViewAutoStrategyRunner:
                     pos.stop_loss_price = new_sl
                     pos.trailing_stop_activated = True
                     logger.warning(f"🛡️ [SENARYO KÂR KİLİDİ] {pos.symbol} ({scenario_playbook.scenario(mk)}): %{pos.unrealized_pnl_pct:.2f} kârda; SL {old_sl} -> {new_sl}")
+                    bot_thought_stream.add_throttled(
+                        "🛡️ Kâr Kilidi", pos.symbol,
+                        f"Admin, piyasa {scenario_playbook.scenario(mk)} senaryosunda (savunma). <b>{pos.symbol}</b> %{pos.unrealized_pnl_pct:.2f} kârdaydı; "
+                        f"stop'u {old_sl} -> <b>{new_sl}</b> seviyesine (giriş + maliyet) taşıdım. Kötü senaryoda bile bu işlem zararla kapanmaz; "
+                        f"yükseliş sürerse iz sürücü kârı büyütmeye devam eder.", "SUCCESS", cooldown_sec=600)
                     try:
                         from services.market_feed.live_stream import _sim_crypto
                         if not _sim_crypto(pos):
@@ -1475,7 +1481,8 @@ class TradingViewAutoStrategyRunner:
                                 logger.info(f"💎 [KULUÇKA MEZUNU - TEYİTLİ BALİNA] {sym} {time_in_pool:.0f}sn boyunca gücünü korudu! Sahte iğne değil, teyitli trend. (+25 Puan)")
                                 bot_thought_stream.add_throttled(
                                     "💎 Teyitli Balina Kırılımı", sym,
-                                    f"Komutanım, {sym} {int(time_in_pool/60)} dakikalık pusu testinden başarıyla geçti! CMF ve Alıcılar (XR) tahtayı terk etmedi. Sahte iğne riski elendi, güvenle işleme sokuyorum!",
+                                    f"Komutanım, {sym} {int(time_in_pool/60)} dakikalık pusu testinden geçti: CMF ve alıcılar (XR) tahtayı terk etmedi, sahte iğne riski elendi. "
+                                    f"+25 puanla son kapılara (senaryo, Yüce Divan, Darwin, bütçe) gönderiyorum; sonucu ayrıca bildireceğim.",
                                     "SUCCESS", cooldown_sec=300
                                 )
                                 score += 25.0
@@ -1695,7 +1702,11 @@ class TradingViewAutoStrategyRunner:
             elif not _pb_ok:
                 msg = f"🎭 [SENARYO KAPISI] {sym} reddedildi: {_pb_why}"
                 logger.info(msg)
-                bot_thought_stream.add_throttled("🎭 Senaryo: Nakit Korunuyor", sym, f"Admin, {sym} fırsatını gördüm ama oyun planı izin vermiyor — {_pb_why}.", "INFO", cooldown_sec=300)
+                _narr.narrate(bot_thought_stream, "🎭 Senaryo: Nakit Korunuyor", sym, "BEKLİYORUM", _mtype_local, "INFO", 300,
+                              facts={"score": score, "required": required_score, "vol": vol_ratio, "rsi": rsi, "chg": chg_pct},
+                              gate="Senaryo oyun kitabı", reason=_pb_why,
+                              need="bir pozisyon kapanıp yuva açılırsa veya piyasa senaryosu yükselirse",
+                              now="gölge arenada izliyorum, rejim değişince yeniden değerlendireceğim")
                 try:
                     experience_memory_engine.add_live_log(_mtype_local, "BLOCK", msg)
                     live_trade_manager.open_shadow_position(sym, "BUY", base_tp, base_sl, price, "Scenario Playbook")
@@ -1864,7 +1875,11 @@ class TradingViewAutoStrategyRunner:
                         change_24h=darwin_chg
                     )
                 if not darwin_ok:
-                    bot_thought_stream.add_throttled("🧬 DARWIN DEFANS", sym, f"[{sym}] {darwin_reason}", level="WARNING", cooldown_sec=120)
+                    _narr.narrate(bot_thought_stream, "🧬 DARWIN DEFANS", sym, "YAKIN TAKİP", _mtype_local, "WARNING", 120,
+                                  facts={"score": score, "required": required_score, "vol": vol_ratio, "xr": darwin_xr, "rsi": rsi, "chg": darwin_chg},
+                                  gate=f"Darwin duruşu ({darwin_evolution_engine.get_active_stance()})", reason=darwin_reason,
+                                  need=str((darwin_adj or {}).get("need") or ""), momentum_view=True,
+                                  now="girmedim; tahtayı yakın takipte tutuyorum, eksik şart tamamlanırsa bir sonraki taramada yeniden değerlendireceğim")
                     logger.warning(f"[DARWIN STANCE BLOCKED] {sym} -> {darwin_reason}")
                     continue
 
@@ -2006,6 +2021,13 @@ class TradingViewAutoStrategyRunner:
                         if res.get("status") in ["success", "paper_success", "shadow_success", "ok", "executed"]:
                             self._last_trade_time = current_time
                             bot_thought_stream.add_throttled("YÜCE DİVAN", sym, divan_result["admin_msg"], level="SUCCESS", cooldown_sec=60)
+                            _where = ("GERÇEK Binance TR" if _tr_go else ("gölge arena (öğrenme)" if res.get("status") == "shadow_success"
+                                                                          else ("kâğıt defter" if _paper_lane or settings.is_paper else "canlı hesap")))
+                            _narr.narrate(bot_thought_stream, "✅ Giriş Yapıldı", sym, f"GİRDİM ({_where})", _mtype_local, "SUCCESS", 60,
+                                          facts={"score": score, "required": required_score, "vol": vol_ratio, "xr": xray_check_val, "rsi": rsi, "chg": chg_pct},
+                                          gate="tüm kapılar geçti", reason=f"hedef +%{dyn_tp_pct:.2f}, stop -%{dyn_sl_pct:.2f}, bütçe ${dyn_cap:.0f}",
+                                          momentum_view=True,
+                                          now="pozisyonu iz sürücü ve dinamik çıkışla yönetiyorum; stop'u kâra taşıdığımda haber vereceğim")
                             
                             # YENİ ÖZELLİK: Komutanın istediği detaylı SAVAŞ EMRİ / HAREKAT RAPORU
                             asyncio.create_task(active_trade_reporter.generate_and_store_report(

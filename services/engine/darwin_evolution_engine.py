@@ -680,11 +680,12 @@ class DarwinEvolutionEngine:
         if (2 <= trt_now.hour < 5) and not is_major:
             return False, f"🌙 GECE KİLİDİ (TSİ {trt_now.strftime('%H:%M')}): Asya likidasyon şelalesi riski, alım kilitli.", {"status": "WAIT_IN_CASH"}
 
-        # 🎯 ANALİZ FELCİ VE SKOR ÇAKIŞMASI ÇÖZÜMÜ:
-        # auto_runner.py'den gelen indikatör skoru 0-15 aralığındadır (örn. ENKAI: 9.2, SISE: 5.4).
-        # Konsey skoru ise 0-100 aralığındadır.
-        # Eğer score <= 20.0 ise, 100'lük sisteme normalize et (x10 katsayısı).
-        norm_score = (score * 10.0) if score <= 20.0 else score
+        # 🎯 SKOR ÖLÇEĞİ: tek çağıran auto_runner'dır ve skoru taban 0-15 + bonuslar (VCP +18, pusu +25, füze +25...) ölçeğindedir.
+        # Eşikler 100'lük olduğundan skor HER ZAMAN x10 normalize edilir. Eski kural ('<=20 ise x10, değilse olduğu gibi') süreksizdi:
+        # 19 puanlık aday 190 sayılıp geçerken pusu bonusuyla 47.6'ya çıkan (daha güçlü) aday 47.6 sayılıp reddediliyordu (RENDER, 2026-10-16).
+        # Mesajlar admin'in tanıdığı HAM ölçekte yazılır (skor 4.8, eşik 6.5).
+        norm_score = float(score) * 10.0
+        raw_s = float(score)
 
         # 1. Düşen Bıçak & Kapitülasyon Koruması (Her koşulda geçerli mutlak kural - ATOM & STRK Dersi)
         if change_24h <= -2.0 and xray_ratio < 1.3:
@@ -713,15 +714,16 @@ class DarwinEvolutionEngine:
                 # Yalnız GERÇEKTEN eksik kalan şartlar yazılır (eskiden üçü birden '<' ile yazılıyordu: 'Skor 127.8 < 80.0' gibi yanlış cümle)
                 _fails = []
                 if norm_score < min_score:
-                    _fails.append(f"skor {norm_score:.1f} < {min_score:.1f}")
+                    _fails.append(f"skor {raw_s:.1f} < {min_score / 10:.1f}")
                 if volume_ratio < min_vol:
                     _fails.append(f"hacim {volume_ratio:.2f}x < {min_vol:.2f}x")
                 if xray_ratio < min_xr:
                     _fails.append(f"XR {xray_ratio:.2f} < {min_xr:.2f}")
                 return False, (f"🛡️ DEFANS MODU: Darwin duruşu GUARD (evrim motorunun kendi rejim kararı; kayıp korumasının rejim etiketinden "
-                               f"farklı olabilir). Eksik şart: {', '.join(_fails)} — nakitte beklendi."), {"status": "WAIT_IN_CASH"}
+                               f"farklı olabilir). Eksik şart: {', '.join(_fails)} — nakitte beklendi."), {"status": "WAIT_IN_CASH",
+                                                                                                          "need": ", ".join(f"{f.split(' < ')[0].split(' ')[0]} ≥ {f.split(' < ')[1]} (şimdi {f.split(' < ')[0].split(' ', 1)[1]})" for f in _fails)}
 
-            return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {norm_score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
+            return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {raw_s:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
                 "capital_mult": 0.4,
                 "tight_sl": True,
                 "quick_tp": True
@@ -735,7 +737,9 @@ class DarwinEvolutionEngine:
                     "tight_sl": True,
                     "quick_tp": True
                 }
-            return False, f"🎯 ÇÖKÜŞ ÇIKIŞI: Skor ({norm_score:.1f}) veya XR ({xray_ratio:.2f}) taban tepkisi için yetersiz.", {}
+            _need = [x for x, bad in ((f"skor ≥ 5.5 (şimdi {raw_s:.1f})", norm_score < 55.0), (f"XR ≥ 1.05 (şimdi {xray_ratio:.2f})", xray_ratio < 1.05),
+                                      (f"24s düşüş -%5'ten az (şimdi %{change_24h:+.1f})", change_24h <= -5.0)) if bad]
+            return False, f"🎯 ÇÖKÜŞ ÇIKIŞI: taban tepkisi için eksik — {', '.join(_need)}.", {"need": ", ".join(_need)}
 
         # 3. TESTERE / RANGE SCALP MODU KONTROLLERİ (Piyasa Testeredeyken Kâr Çıkarma)
         elif stance in ["TESTERE_SCALP", "SIDEWAYS"]:
@@ -743,7 +747,9 @@ class DarwinEvolutionEngine:
             min_score = 50.0
             min_vol = 0.85
             if norm_score < min_score or volume_ratio < min_vol:
-                return False, f"⚔️ TESTERE AVCISI: Hacim ({volume_ratio:.1f}x < {min_vol}x) veya skor ({norm_score:.1f} < {min_score}) testere scalping için yetersiz.", {}
+                _need = [x for x, bad in ((f"skor ≥ {min_score / 10:.1f} (şimdi {raw_s:.1f})", norm_score < min_score),
+                                          (f"hacim ≥ {min_vol}x (şimdi {volume_ratio:.2f}x)", volume_ratio < min_vol)) if bad]
+                return False, f"⚔️ TESTERE AVCISI: testere scalping için eksik — {', '.join(_need)}.", {"need": ", ".join(_need)}
 
             return True, f"⚔️ TESTERE AVCISI (SCALP & RANGE): Testere dalgalarından kâr toplamak için giriş onaylandı.", {
                 "capital_mult": 0.6,
@@ -757,7 +763,10 @@ class DarwinEvolutionEngine:
             min_vol = attack_rules.get("min_volume_ratio", 1.0)
 
             if norm_score < min_score or volume_ratio < min_vol:
-                return False, f"🚀 ATAK MODU: Skor ({norm_score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) yetersiz.", {}
+                # Yalnız gerçekten eksik olan şart yazılır ("Skor veya Hacim yetersiz" belirsizdi)
+                _need = [x for x, bad in ((f"skor ≥ {min_score / 10:.1f} (şimdi {raw_s:.1f})", norm_score < min_score),
+                                          (f"hacim ≥ {min_vol}x (şimdi {volume_ratio:.2f}x)", volume_ratio < min_vol)) if bad]
+                return False, f"🚀 ATAK MODU: momentum taarruzu için eksik — {', '.join(_need)}.", {"need": ", ".join(_need)}
 
             return True, f"⚔️ ATAK MODU (ALPHA SÖRFÜ): Boğa trendinde tam güç momentum taarruzu.", {
                 "capital_mult": 1.2,
