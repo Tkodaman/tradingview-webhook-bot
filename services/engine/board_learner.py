@@ -165,6 +165,14 @@ def as_cont_rows(labels: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # ── toplama (ağ) ───────────────────────────────────────────────────────────────────────────────────
+def _fam_of(r: Dict[str, Any]) -> Optional[str]:
+    try:
+        from services.engine.strategy_tournament import family_of
+        return family_of(r)
+    except Exception:
+        return None
+
+
 def _binance_candles(symbol: str, ts: float, n: int) -> List[OL.Candle]:
     import requests
     r = requests.get("https://data-api.binance.vision/api/v3/klines",
@@ -265,7 +273,8 @@ class BoardLearner:
                         continue
                     base = grid[OL.pair_key(*OL.BASE_PAIR)]
                     out_rows.append({"ts": r["ts"], "sym": r["symbol"], "phase": r.get("phase"), "tier": r.get("tier"), "podium": bool(r.get("podium")),
-                                     "rank": r.get("rank"), "ready": bool(r.get("entry_ready")), "dims": dims_of(r), "out": base[0], "net": base[1], "grid": grid})
+                                     "rank": r.get("rank"), "ready": bool(r.get("entry_ready")), "dims": dims_of(r), "out": base[0], "net": base[1], "grid": grid,
+                                     "fam": _fam_of(r)})     # strateji turnuvası (MOM/DIP) ailesi: anlık görüntünün HAM değerlerinden
                     time.sleep(0.05)
                 if attempted and (res["failed"] == attempted or (attempted >= 5 and res["failed"] / attempted >= BAD_FETCH_SHARE)):
                     return {**res, "note": "mum alımı büyük oranda başarısız: filigran ilerletilmedi (sonraki turda tekrar denenecek)"}

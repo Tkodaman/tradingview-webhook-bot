@@ -5,6 +5,7 @@ from services.engine.auto_runner import tv_auto_runner
 from services.engine.autonomous_lab import autonomous_lab
 from services.data_ingestion.tradingview_live_client import tradingview_live_client
 from core.security import verify_ip
+from core.logger import logger    # backtest uç noktasının hata yolu tanımsız 'logger' ile NameError veriyordu
 
 router = APIRouter(dependencies=[Depends(verify_ip)])
 
@@ -455,6 +456,11 @@ def system_truth():
         out["scenario"] = _spb.snapshot()
     except Exception:
         out["scenario"] = None
+    try:
+        from services.engine import strategy_tournament as _st
+        out["strategy_tournament"] = _st.current()
+    except Exception:
+        out["strategy_tournament"] = None
     out["final_check"] = "3 kural (RSI>75, hacim<0.8x, RSI<30+zayıf skor) — kural tabanlı, LLM değil"
     return out
 
