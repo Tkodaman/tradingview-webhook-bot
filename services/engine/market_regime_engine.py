@@ -200,10 +200,16 @@ class MarketRegimeEngine:
         if not items:
             return REGIME_SIDEWAYS
 
-        avg_rsi = sum(d.get("rsi", 50.0) for d in items) / len(items)
-        avg_vol = sum(d.get("volume_ratio", 1.0) for d in items) / len(items)
-        avg_cmf = sum(d.get("cmf", 0.0) for d in items) / len(items)
-        avg_chg = sum(d.get("change_pct", 0.0) for d in items) / len(items)
+        # TV bazı kayıtlarda alanı None taşır (anahtar var, değer yok): d.get(k, varsayılan) None döndürüp toplamı patlatıyordu;
+        # bu hata endpoint'i 'error' yaptığında panel son değerde donuyordu. None -> varsayılan.
+        def _g(d: dict, key: str, default: float) -> float:
+            v = d.get(key)
+            return float(v) if v is not None else default
+
+        avg_rsi = sum(_g(d, "rsi", 50.0) for d in items) / len(items)
+        avg_vol = sum(_g(d, "volume_ratio", 1.0) for d in items) / len(items)
+        avg_cmf = sum(_g(d, "cmf", 0.0) for d in items) / len(items)
+        avg_chg = sum(_g(d, "change_pct", 0.0) for d in items) / len(items)
 
         # Eger RSI vb. disaridan gelmemisse (50.0 varsayilan ise), sadece change_pct uzerinden dinamik rejim hesapla
         if avg_rsi == 50.0 and avg_cmf == 0.0:

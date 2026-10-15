@@ -41,4 +41,13 @@ dsrc = open(os.path.join(ROOT, "services", "engine", "darwin_evolution_engine.py
 ok("sapma koşulu 10 dk tabanı içerir", "regime_drift = bool(live_crypto and snap and live_crypto != snap and time_elapsed >= 600)" in dsrc)
 ok("sentez kripto rejim anlık görüntüsünü saklar", 'self.state["crypto_regime_snapshot"] = crypto_regime' in dsrc)
 
+# 4) None taşıyan TV alanları (anahtar var, değer yok) rejimi DÜŞÜRMEZ (eskiden endpoint 'error' döndürüp panel donuyordu)
+eng2 = MarketRegimeEngine()
+res2 = eng2.compute_regime({
+    "BTCUSDT": {"market": "CRYPTO", "change_pct": 1.2, "rsi": 60.0, "cmf": 0.1, "volume_ratio": None},
+    "ETHUSDT": {"market": "CRYPTO", "change_pct": 0.8, "rsi": None, "cmf": None, "volume_ratio": 1.2},
+})
+ok("None alanlar hata vermez ve rejim döner", res2["CRYPTO"] in ("MEGA_BULL", "BULL", "SIDEWAYS", "POST_CRASH_REBOUND", "BEAR", "CRASH"), res2)
+ok("RSI kapsamı None'ları saymaz", eng2.last_stats["CRYPTO"]["rsi_coverage"] == 0.5, eng2.last_stats["CRYPTO"])
+
 print(f"\n{n} kontrol geçti.")
