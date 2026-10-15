@@ -14,6 +14,8 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from core.logger import logger
 
+TOXIC_LOCK_S = 24 * 3600     # varlık-özgü toksik kilidin süresi (kural metniyle aynı)
+
 class TradePostMortem(BaseModel):
     trade_id: str
     symbol: str
@@ -361,6 +363,21 @@ class ExperienceMemoryEngine:
                 })
                 rule_idx += 1
 
+    def _last_loss_age_s(self, symbol: str) -> float:
+        """Sembolün son ZARARLI işleminden bu yana geçen süre (sn). Zarar yoksa / zaman okunamazsa sonsuz (kilit uygulanmaz)."""
+        best = None
+        for t in self.trade_history:
+            if t.symbol != symbol or t.is_win:
+                continue
+            try:
+                dt = datetime.strptime(t.timestamp, "%Y-%m-%d %H:%M:%S")      # sunucu yerel saati (naive), bkz. record_completed_trade
+            except Exception:
+                continue
+            best = dt if best is None or dt > best else best
+        if best is None:
+            return float("inf")
+        return max(0.0, (datetime.now() - best).total_seconds())
+
     def evaluate_signal_against_memory(self, symbol: str, action: str, indicators: Dict[str, Any], market_regime: str = "BİLİNMİYOR") -> Dict[str, Any]:
         """
         Hafıza filtresi: Varlığa özgü toksik kalkan ve ardışık zarar karantinası kesin bloke eder.
@@ -375,55 +392,60 @@ class ExperienceMemoryEngine:
             "reason": "Hafızada engel veya ödül bulunmuyor."
         }
 
-        for rule in self.learned_rules:
-            matched_key = rule["cluster_key"]
-
-            # ===== TIER-1 İNTİKAM YASAĞI (COOLDOWN) VE 24 SAAT TOKSİK KARANTİNA =====
-            symbol_history = [t for t in self.trade_history if t.symbol == symbol]
-            symbol_history.sort(key=lambda x: x.timestamp, reverse=True)
-            
-            if symbol_history:
-                last_trade = symbol_history[0]
-                if not last_trade.is_win:
-                    # Son işlem zarar. Ne zaman kapanmış?
-                    try:
-                        trade_dt = datetime.strptime(last_trade.timestamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Europe/Istanbul"))
-                        time_since_last = (datetime.now(ZoneInfo("Europe/Istanbul")) - trade_dt).total_seconds()
-                    except Exception:
-                        time_since_last = 0.0
-                    
-                    consecutive_loss_count = 0
-                    for t in symbol_history:
-                        if not t.is_win:
-                            consecutive_loss_count += 1
-                        else:
-                            break
-                            
-                    # 🧬 DARWİNİZM DERSİ 1: 2 VE DAHA FAZLA STOP OLAN TAHTAYA 24 SAAT TAM KİLİT!
-                    if consecutive_loss_count >= 2:
-                        if time_since_last < 24 * 3600:
-                            rem_hours = round((24 * 3600 - time_since_last) / 3600, 1)
-                            logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} {consecutive_loss_count} ardışık stop! 24 saat tam kilit devrede. Kalan süre: {rem_hours} saat.")
-                            return {
-                                "is_safe": False,
-                                "confidence_modifier": -100.0,
-                                "qty_multiplier": 0.0,
-                                "reason": f"24 Saatlik Toksik Karantina ({consecutive_loss_count} ardışık stop). Kalan bekleme: {rem_hours} sa."
-                            }
-                    
-                    # Tek zarar durumunda 6 Saatlik İntikam Yasağı (Cooldown)
-                    elif time_since_last < 6 * 3600:
-                        rem_hours = round((6 * 3600 - time_since_last) / 3600, 1)
-                        logger.warning(f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {rem_hours} saat.")
+        # ===== TIER-1 İNTİKAM YASAĞI (COOLDOWN) VE 24 SAAT TOKSİK KARANTİNA =====
+        # (Eskiden learned_rules döngüsünün İÇİNDEYDİ: kural yoksa hiç çalışmıyor, varsa her kural için tekrarlanıyordu.)
+        symbol_history = [t for t in self.trade_history if t.symbol == symbol]
+        symbol_history.sort(key=lambda x: x.timestamp, reverse=True)
+        
+        if symbol_history:
+            last_trade = symbol_history[0]
+            if not last_trade.is_win:
+                # Son işlem zarar. Ne zaman kapanmış?
+                try:
+                    # İşlem zamanı datetime.now() (sunucu YEREL saati, naive) ile yazılır -> yine yerel saatle karşılaştır
+                    # (eskiden İstanbul diye yorumlanıyordu: UTC sunucuda kilit 3 saat erken düşüyordu)
+                    trade_dt = datetime.strptime(last_trade.timestamp, "%Y-%m-%d %H:%M:%S")
+                    time_since_last = (datetime.now() - trade_dt).total_seconds()
+                except Exception:
+                    time_since_last = 0.0
+                
+                consecutive_loss_count = 0
+                for t in symbol_history:
+                    if not t.is_win:
+                        consecutive_loss_count += 1
+                    else:
+                        break
+                        
+                # 🧬 DARWİNİZM DERSİ 1: 2 VE DAHA FAZLA STOP OLAN TAHTAYA 24 SAAT TAM KİLİT!
+                if consecutive_loss_count >= 2:
+                    if time_since_last < 24 * 3600:
+                        rem_hours = round((24 * 3600 - time_since_last) / 3600, 1)
+                        logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} {consecutive_loss_count} ardışık stop! 24 saat tam kilit devrede. Kalan süre: {rem_hours} saat.")
                         return {
                             "is_safe": False,
                             "confidence_modifier": -100.0,
                             "qty_multiplier": 0.0,
-                            "reason": f"6 Saatlik İntikam Yasağı (Cooldown). Kalan bekleme: {rem_hours} sa."
+                            "reason": f"24 Saatlik Toksik Karantina ({consecutive_loss_count} ardışık stop). Kalan bekleme: {rem_hours} sa."
                         }
+                
+                # Tek zarar durumunda 6 Saatlik İntikam Yasağı (Cooldown)
+                elif time_since_last < 6 * 3600:
+                    rem_hours = round((6 * 3600 - time_since_last) / 3600, 1)
+                    logger.warning(f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {rem_hours} saat.")
+                    return {
+                        "is_safe": False,
+                        "confidence_modifier": -100.0,
+                        "qty_multiplier": 0.0,
+                        "reason": f"6 Saatlik İntikam Yasağı (Cooldown). Kalan bekleme: {rem_hours} sa."
+                    }
+
+        for rule in self.learned_rules:
+            matched_key = rule["cluster_key"]
 
             # ===== VAR LIK-ÖZGÜ TOKSİK BLOK (HARD BLOCK) =====
-            if matched_key == toxic_key and rule["type"] == "BLOCK":
+            # Kural metni '24 saat kilit' der; eskiden süre HİÇ denetlenmiyordu (kayıt defterinde zaman yok) -> kilit kalıcıydı ve
+            # %20 isabet ölçütüyle neredeyse tüm kripto evreni (BTC dahil) süresiz kapanıyordu. Artık son zarar 24 saatten eskiyse kilit düşer.
+            if matched_key == toxic_key and rule["type"] == "BLOCK" and self._last_loss_age_s(symbol) < TOXIC_LOCK_S:
                 return {
                     "is_safe": False,
                     "confidence_modifier": -1.0,
