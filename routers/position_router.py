@@ -392,6 +392,8 @@ def get_active_positions():
                     "binance_commission": round(crypto_comm, 2),
                     "binance_cash": round(binance_cash, 2),
                     "binance_budget_limit": round(binance_budget_limit, 2),
+                    "binance_paper_max": int(settings.paper_crypto_max_positions),
+                    "binance_tr_max": int(settings.tr_live_max_positions),
                     "active_positions": active_list,
                     "history": live_trade_manager.trade_history[:10],
                     "trading_mode": settings.trading_mode,

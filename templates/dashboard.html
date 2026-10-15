@@ -1524,13 +1524,17 @@
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span class="live-dot" style="background: #f59e0b; box-shadow: 0 0 10px #f59e0b;"></span>
-                            <span style="color: #fbbf24; font-weight: 800; font-size: 11px; letter-spacing: 0.8px;">🇹🇷 BINANCE TR (KRİPTO)</span>
+                            <span style="color: #fbbf24; font-weight: 800; font-size: 11px; letter-spacing: 0.8px;">📄 BINANCE KRİPTO (KÂĞIT)</span>
                         </div>
                         <span id="binancePosCount" style="color: #fcd34d; font-size: 11px; font-weight: 700; font-family:'JetBrains Mono', monospace;"><span style="background:rgba(245,158,11,0.2); color:#fcd34d; border:1px solid rgba(245,158,11,0.4); padding:2px 8px; border-radius:12px;">(Dolu: 0/6 • %0)</span></span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: baseline;">
                         <span id="binanceBudgetDisplay" style="color: #fff; font-size: 15px; font-weight: 800; font-family:'JetBrains Mono', monospace;">$2000.00 Limit</span>
                         <span id="binanceCash" style="color: #94a3b8; font-size: 11px; font-family:'JetBrains Mono', monospace;">(Mevcut: $0.00)</span>
+                    </div>
+                    <div id="binanceTrRow" style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-family:'JetBrains Mono', monospace; color:#fcd34d;">
+                        <span>🇹🇷 Gerçek Binance TR</span>
+                        <span id="binanceTrCount">0/5</span>
                     </div>
                     <!-- Progress Bar -->
                     <div style="width: 100%; height: 6px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; margin-top: 2px;">
@@ -2814,11 +2818,19 @@
             const cryptoOpen = openList.filter(isCrypto);
             const alpacaOpen = openList.filter(p => !isCrypto(p));
 
-            const cryptoCount = cryptoOpen.length;
+            // KÂĞIT kripto (is_paper) ve GERÇEK Binance TR (is_paper=false) AYRI sayılır; her biri kendi kotasına tabidir.
+            const paperCryptoOpen = cryptoOpen.filter(p => p.is_paper === true);
+            const trLiveOpen = cryptoOpen.filter(p => p.is_paper !== true);
+            const cryptoCount = paperCryptoOpen.length;
+            const trCount = trLiveOpen.length;
+            if (summaryData && summaryData.binance_paper_max) {
+                window.binanceCaps = { paper: summaryData.binance_paper_max, tr: summaryData.binance_tr_max };
+            }
             const alpacaCount = alpacaOpen.length;
 
             const alpacaMax = 12;
-            const binanceMax = 6;
+            const binanceMax = (window.binanceCaps && window.binanceCaps.paper) || 8;
+            const trMax = (window.binanceCaps && window.binanceCaps.tr) || 5;
 
             const alpacaPct = Math.min(100, Math.round((alpacaCount / alpacaMax) * 100));
             const cryptoPct = Math.min(100, Math.round((cryptoCount / binanceMax) * 100));
@@ -2833,6 +2845,9 @@
                 const badgeBg = alpacaPct >= 85 ? 'rgba(239,68,68,0.2)' : (alpacaPct >= 50 ? 'rgba(245,158,11,0.2)' : 'rgba(16,185,129,0.2)');
                 elAlpacaCount.innerHTML = `<span style="background:${badgeBg}; color:${badgeColor}; border:1px solid ${badgeColor}66; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:800; letter-spacing:0.3px;">(Dolu: ${alpacaCount}/${alpacaMax} • %${alpacaPct})</span>`;
             }
+
+            const elTrCount = document.getElementById('binanceTrCount');
+            if (elTrCount) elTrCount.textContent = `${trCount}/${trMax}${trCount ? ' • gerçek' : ''}`;
 
             if (elCryptoCount) {
                 const badgeColor = cryptoPct >= 85 ? '#ef4444' : (cryptoPct >= 50 ? '#fbbf24' : '#f59e0b');
