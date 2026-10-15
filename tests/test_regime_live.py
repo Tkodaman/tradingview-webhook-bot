@@ -38,7 +38,7 @@ ok("eski tam-yazım kaldırıldı", '"change_pct": 0.0,\n                       
 
 # 3) Darwin sapma tetikleyicisi: kod, sapma + 10 dk koşulunu içerir
 dsrc = open(os.path.join(ROOT, "services", "engine", "darwin_evolution_engine.py"), encoding="utf-8").read()
-ok("sapma koşulu 10 dk tabanı içerir", "regime_drift = bool(live_crypto and snap and live_crypto != snap and time_elapsed >= 600)" in dsrc)
+ok("sapma koşulu 10 dk tabanı içerir", "regime_drift = bool(live_crypto and live_crypto != snap and time_elapsed >= 600)" in dsrc)
 ok("sentez kripto rejim anlık görüntüsünü saklar", 'self.state["crypto_regime_snapshot"] = crypto_regime' in dsrc)
 
 # 4) None taşıyan TV alanları (anahtar var, değer yok) rejimi DÜŞÜRMEZ (eskiden endpoint 'error' döndürüp panel donuyordu)

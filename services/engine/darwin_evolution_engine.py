@@ -304,7 +304,8 @@ class DarwinEvolutionEngine:
             from services.engine.market_regime_engine import regime_engine
             live_crypto = regime_engine.current_regimes.get("CRYPTO")
             snap = self.state.get("crypto_regime_snapshot")
-            regime_drift = bool(live_crypto and snap and live_crypto != snap and time_elapsed >= 600)
+            # snap None (eski durum, anlık görüntü henüz yok) da sapma sayılır: bir kez sentez yapılır, sonra anlık görüntü dolar
+            regime_drift = bool(live_crypto and live_crypto != snap and time_elapsed >= 600)
         except Exception:
             regime_drift = False
 
