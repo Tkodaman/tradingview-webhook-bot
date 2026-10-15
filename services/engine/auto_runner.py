@@ -73,6 +73,49 @@ class TradingViewAutoStrategyRunner:
         except Exception as e:
             pass
 
+    def _run_scenario_playbook(self) -> None:
+        """🎭 SENARYO OYUN KİTABI: ham rejim + konsensüs -> onaylı senaryo (defansa anında, atağa onaylı). Girişler kapalıyken de
+        çalışır (çöküşte kâr kilidi gibi savunma hamleleri giriş yasaklarından bağımsızdır). Hata akışı durdurmaz."""
+        try:
+            from services.engine.scenario_playbook import scenario_playbook, SCENARIOS, profit_locks
+            if time.time() - regime_engine._last_update > 60:
+                regime_engine.compute_regime(live_trade_manager.market_prices)
+            raw = {str(k).upper(): v for k, v in (regime_engine.current_regimes or {}).items()}
+            try:
+                from services.engine import regime_consensus as _rc
+                stances = {mk: (d or {}).get("stance") for mk, d in (_rc.current().get("by_market") or {}).items()}
+            except Exception:
+                stances = {}
+            for ch in scenario_playbook.update(raw, stances):
+                logger.warning(f"🎭 [SENARYO] {ch['market']}: {ch['from']} -> {ch['to']} | {ch['why']}")
+                bot_thought_stream.add_throttled(
+                    f"🎭 SENARYO: {ch['to']}", ch["market"],
+                    f"Admin, {ch['market']} oyun planını {ch['from']} -> <b>{ch['to']}</b> olarak değiştirdim. Neden: {ch['why']}. Doktrin: {ch['doctrine']}",
+                    "WARNING" if SCENARIOS[ch["to"]]["rank"] < SCENARIOS[ch["from"]]["rank"] else "SUCCESS", cooldown_sec=60)
+            # DEFANS: kârdaki pozisyonların stop'u maliyet+pay seviyesine yükseltilir (yalnız yükseltir; satış emri vermez)
+            for mk in ("CRYPTO", "NASDAQ", "BIST"):
+                if not scenario_playbook.get(mk).get("protect_profits"):
+                    continue
+                cost = float(settings.crypto_round_trip_cost_pct if mk == "CRYPTO" else settings.stock_round_trip_cost_pct)
+                locks = profit_locks(list(live_trade_manager.positions.values()), mk, cost)
+                for pos, new_sl in locks:
+                    old_sl = pos.stop_loss_price
+                    pos.stop_loss_price = new_sl
+                    pos.trailing_stop_activated = True
+                    logger.warning(f"🛡️ [SENARYO KÂR KİLİDİ] {pos.symbol} ({scenario_playbook.scenario(mk)}): %{pos.unrealized_pnl_pct:.2f} kârda; SL {old_sl} -> {new_sl}")
+                    try:
+                        from services.market_feed.live_stream import _sim_crypto
+                        if not _sim_crypto(pos):
+                            from services.broker.factory import get_broker
+                            get_broker("BINANCE" if pos.market == "CRYPTO" else "ALPACA").update_bracket_orders(
+                                pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+                    except Exception as _be:
+                        logger.debug(f"[SENARYO KÂR KİLİDİ] {pos.symbol} borsa stop güncellemesi: {_be}")
+                if locks:
+                    live_trade_manager.save_state()
+        except Exception as e:
+            logger.warning(f"[SENARYO] oyun kitabı güncellenemedi: {e}")
+
     async def start_continuous_background_loop(self):
         """
         Hunter Mode v3 — Analiz Felci Kırıldı.
@@ -111,6 +154,8 @@ class TradingViewAutoStrategyRunner:
                 self.min_score_required = dyn_params.get("min_score_threshold", self.min_score_required)
             except Exception:
                 pass
+
+        self._run_scenario_playbook()
 
         paused, pause_reason = consecutive_loss_breaker.is_trading_paused()
         if paused:
@@ -1610,6 +1655,28 @@ class TradingViewAutoStrategyRunner:
                 continue
 
             # ==========================================
+            # 🎭 SENARYO OYUN KİTABI KAPISI (kâğıt + gerçek): kota oranı, nakit tabanı, elit skor
+            # ==========================================
+            try:
+                from services.engine.scenario_playbook import scenario_playbook as _spb, entry_check as _spb_check
+                _pb = _spb.get(_mtype_local)
+                _pb_ok, _pb_why = _spb_check(_pb["scenario"], open_count=market_open_pos, quota=current_max,
+                                             invested=total_invested, budget=active_budget_limit,
+                                             score=float(score), required_score=float(required_score))
+            except Exception as _pb_err:
+                _pb, _pb_ok, _pb_why = {"scenario": "?", "tr_live": "ACIK", "tr_quality_bonus": 0.0}, True, f"HATA:{_pb_err}"
+            if not _pb_ok:
+                msg = f"🎭 [SENARYO KAPISI] {sym} reddedildi: {_pb_why}"
+                logger.info(msg)
+                bot_thought_stream.add_throttled("🎭 Senaryo: Nakit Korunuyor", sym, f"Admin, {sym} fırsatını gördüm ama oyun planı izin vermiyor — {_pb_why}.", "INFO", cooldown_sec=300)
+                try:
+                    experience_memory_engine.add_live_log(_mtype_local, "BLOCK", msg)
+                    live_trade_manager.open_shadow_position(sym, "BUY", base_tp, base_sl, price, "Scenario Playbook")
+                except Exception:
+                    pass
+                continue
+
+            # ==========================================
             # MARKET REGIME NO-TRADE KALKANI (Tier-1 Skill)
             # ==========================================
             current_regime = regime_engine.current_regimes.get(_mtype_local, "SIDEWAYS")
@@ -1867,13 +1934,17 @@ class TradingViewAutoStrategyRunner:
                                     symbol=sym, score=float(score), volume_ratio=float(vol_ratio), xray_ratio=darwin_xr, change_24h=darwin_chg)
                                 # Bütçeyi bot yönetir: gerçek serbest TRY bakiyesi + kalan tavan; bölüşüm fırsat kalitesine göre dinamik.
                                 _q = _trg.quality_from_score(float(score), float(required_score))
-                                _caps = _trg.live_capacity(live_trade_manager.positions.values(), _q)
+                                _tr_mode = str(_pb.get("tr_live", "ACIK"))
+                                _q_eff = min(1.0, _q + float(_pb.get("tr_quality_bonus", 0.0)))   # MEGA BOĞA: tavanlar içinde daha büyük pay
+                                _caps = _trg.live_capacity(live_trade_manager.positions.values(), _q_eff)
                                 _tr_go, _tr_why = _trg.decide(
                                     enabled=True, listed=_trg.is_listed_on_tr(sym), mem_safe=bool(mem_check.get("is_safe", True)),
                                     darwin_ok=bool(_d_ok), regime=str(current_regime), score=float(score), required_score=float(required_score),
                                     tp_pct=float(dyn_tp_pct), cost_pct=float(settings.crypto_round_trip_cost_pct),
                                     caps=_caps, usdtry=_caps["usdtry"],
-                                    min_net_tp=float(settings.tr_live_min_net_tp_pct), darwin_regime=str(getattr(_dw, "_last_known_regime", "") or ""))
+                                    min_net_tp=float(settings.tr_live_min_net_tp_pct), darwin_regime=str(getattr(_dw, "_last_known_regime", "") or ""),
+                                    tr_mode=_tr_mode, quality=_q)
+                                _q = _q_eff
                                 if not _tr_go:
                                     logger.info(f"[TR LIVE] {sym}: gerçek giriş kapısı kapalı ({_tr_why}) -> kâğıt şeridi.")
                             except Exception as _tr_err:

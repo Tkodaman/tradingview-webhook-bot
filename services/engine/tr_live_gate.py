@@ -88,8 +88,9 @@ def capacity(positions: Iterable[Any], usdtry: float, free_try: float, quality: 
 
 def decide(*, enabled: bool, listed: bool, mem_safe: bool, darwin_ok: bool, regime: str, score: float, required_score: float,
            tp_pct: float, cost_pct: float, caps: Dict[str, Any], usdtry: float, min_net_tp: float = 4.0,
-           darwin_regime: str = "") -> Tuple[bool, str]:
-    """Gerçek TR girişine izin var mı? (ok, neden). Tüm koşullar VE'lenir; ilk başarısız koşulun nedeni döner."""
+           darwin_regime: str = "", tr_mode: str = "ACIK", quality: Optional[float] = None) -> Tuple[bool, str]:
+    """Gerçek TR girişine izin var mı? (ok, neden). Tüm koşullar VE'lenir; ilk başarısız koşulun nedeni döner.
+    tr_mode: senaryo oyun kitabının modu (ACIK / ELIT / KAPALI) — politikayı yalnız daha da KISITLAR."""
     if not enabled:
         return False, "TR_LIVE_KAPALI"
     if not (usdtry and usdtry > 0):
@@ -98,6 +99,14 @@ def decide(*, enabled: bool, listed: bool, mem_safe: bool, darwin_ok: bool, regi
         return False, "BINANCE_TR_DE_YOK"
     if str(regime or "").upper() in PANIC_REGIMES or str(darwin_regime or "").upper() in PANIC_REGIMES:
         return False, "COKUS_REJIMI"
+    mode = str(tr_mode or "ACIK").upper()
+    if mode == "KAPALI":
+        return False, "SENARYO_DEFANS(gerçek para kapalı)"
+    if mode == "ELIT":
+        from services.engine.scenario_playbook import ELITE_QUALITY
+        q = quality_from_score(score, required_score) if quality is None else float(quality)
+        if q < ELITE_QUALITY:
+            return False, f"SENARYO_BEKLE(yalnız elit: kalite {q:.2f}<{ELITE_QUALITY})"
     if not mem_safe:
         return False, "HAFIZA_KARANTINASI"
     if not darwin_ok:
@@ -185,9 +194,15 @@ def is_listed_on_tr(symbol: str, broker: Optional[Any] = None) -> bool:
 def authorize(symbol: str, tp_pct: float, cost_pct: float, positions: Iterable[Any], regime: str = "",
               broker: Optional[Any] = None, quality: float = 0.5) -> Dict[str, Any]:
     """Router'ın SAVUNMA katmanı: auto_runner'ın bayrağına güvenmeden bütçe/kota/liste/hedefi GERÇEK bakiyeyle yeniden doğrular.
-    (hafıza/Darwin/skor kapıları çağıran auto_runner'da çalışmıştır; burada bütçe ve borsa gerçekleri yeniden kontrol edilir.)"""
+    (hafıza/Darwin/skor kapıları çağıran auto_runner'da çalışmıştır; burada bütçe, borsa gerçekleri ve senaryo modu yeniden kontrol edilir.)"""
+    try:
+        from services.engine.scenario_playbook import scenario_playbook
+        tr_mode, _bonus = scenario_playbook.tr_mode("CRYPTO")
+    except Exception:
+        tr_mode = "ACIK"                                          # oyun kitabı okunamazsa auto_runner'daki kontrol geçerli kalır
     caps = live_capacity(positions, quality)
     ok, why = decide(enabled=bool(settings.tr_live_entries), listed=is_listed_on_tr(symbol, broker), mem_safe=True,
                      darwin_ok=True, regime=regime, score=10.0, required_score=0.0, tp_pct=tp_pct, cost_pct=cost_pct,
-                     caps=caps, usdtry=caps["usdtry"], min_net_tp=float(settings.tr_live_min_net_tp_pct))
+                     caps=caps, usdtry=caps["usdtry"], min_net_tp=float(settings.tr_live_min_net_tp_pct),
+                     tr_mode=tr_mode, quality=quality)
     return {"ok": ok, "reason": why, "caps": caps, "usdtry": caps["usdtry"]}

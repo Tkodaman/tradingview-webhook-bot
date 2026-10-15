@@ -450,6 +450,11 @@ def system_truth():
         out["regime"] = _rc.current()
     except Exception:
         out["regime"] = None
+    try:
+        from services.engine.scenario_playbook import scenario_playbook as _spb
+        out["scenario"] = _spb.snapshot()
+    except Exception:
+        out["scenario"] = None
     out["final_check"] = "3 kural (RSI>75, hacim<0.8x, RSI<30+zayıf skor) — kural tabanlı, LLM değil"
     return out
 
