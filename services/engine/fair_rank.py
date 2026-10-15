@@ -272,7 +272,8 @@ def sort_key(item: Dict[str, Any], prev_rank: int = 999, hysteresis: float = 2.5
     pk_dd = float(item.get("peak_drawdown_pct", 0.0) or 0.0)
     if tier == 2 and prev_rank <= 4 and pk_dd <= 2.0:
         score += hysteresis
-    runway = float(item.get("runway_pct") or 0.0)
+    rr = item.get("runway_real")
+    runway = float((rr if rr is not None else item.get("runway_pct")) or 0.0)   # gerçek yol (ATR+duvarlar); yoksa eski
     return (tier, score, runway)      # eşitlikte önünde daha çok temiz yol olan öne
 
 

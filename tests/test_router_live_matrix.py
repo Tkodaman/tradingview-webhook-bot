@@ -353,4 +353,47 @@ ms = {i["symbol"]: i for i in mrp.get("items", [])}
 ok("şerit yükü canlı matriste (2sa >= %1.5, azalan)", [i["symbol"] for i in mrp.get("items", [])][:2] == ["ZAMAUSDT", "DUSKUSDT"], str(list(ms)))
 ok("şerit: ZAMA elendi (RSI nedeni), DUSK aday", ms["ZAMAUSDT"]["status"] == "ELENDİ" and {"RSI", "CHG"} <= {x["code"] for x in ms["ZAMAUSDT"]["reasons"]} and ms["DUSKUSDT"]["status"] == "ADAY", str(ms))
 
+# ── Düşen bıçak cezası + tuzak rozeti korunur (yalnız gerçek veri bloğu 'VERİ EKSİK' yazar) ──
+LIVE.clear()
+for i in range(12):
+    mk(f"R{i:02d}USDT", "CRYPTO", change_pct=0.0, mtf=mtf_raw(i))
+mk("KNIFEUSDT", "CRYPTO", change_pct=-2.2, rsi=42.0, volume_ratio=1.2, cmf=0.0, xray_ratio=1.0, high=103.0, low=97.0, candle_open=100.0, candle_high=100.2, candle_low=99.8, price=100.0)
+mk("MILDUSDT", "CRYPTO", change_pct=-1.0, rsi=42.0, volume_ratio=1.2, cmf=0.0, xray_ratio=1.0, high=103.0, low=97.0, candle_open=100.0, candle_high=100.2, candle_low=99.8, price=100.0)
+mk("TRAPUSDT", "CRYPTO", change_pct=1.2, rsi=50.0, volume_ratio=2.2, cmf=0.02, xray_ratio=0.7, high=103.0, low=97.0, candle_open=99.5, candle_high=100.2, candle_low=99.4, price=100.0)
+res11 = run()
+by11 = {r["symbol"]: r for r in (res11.get("matrix") or [])}
+ok("düşen bıçak (-%2.2, PANIC değil) hafif düşenden en az 8 puan geride", by11["KNIFEUSDT"]["momentum_phase"] != "PANIC_DUMP" and by11["MILDUSDT"]["rank_key"] - by11["KNIFEUSDT"]["rank_key"] >= 8.0, str((by11["KNIFEUSDT"]["rank_key"], by11["MILDUSDT"]["rank_key"], by11["KNIFEUSDT"]["momentum_phase"])))
+ok("tuzak satırı kendi rozetini korur (VERİ EKSİK değil)", by11["TRAPUSDT"]["momentum_phase"] == "TRAP_DISTRIBUTION" and by11["TRAPUSDT"]["badge"] == "🚨 TUZAK", str((by11["TRAPUSDT"]["momentum_phase"], by11["TRAPUSDT"]["badge"])))
+ok("canlı matris makro savunma bilgisi taşır (gösterim)", isinstance(res11.get("macro_defense"), dict) and "level" in res11["macro_defense"], str(res11.get("macro_defense")))
+
+# ── Düşünce akışı: tahtanın kopyası değil, yalnız DURUM DEĞİŞİMİ; karar izi uçtan uca ──
+_bts = sys.modules["services.engine.bot_thought_stream"].bot_thought_stream
+_bts.add_throttled.reset_mock()
+MR._thought_last_state.clear()
+res12 = run()
+_n1 = _bts.add_throttled.call_count
+res12b = run()
+_n2 = _bts.add_throttled.call_count - _n1
+_cats = [c.kwargs.get("category") for c in _bts.add_throttled.call_args_list]
+ok("aynı durumda ikinci turda tahta satırları akışa TEKRAR yazılmaz", _n2 == 0, str((_n1, _n2)))
+ok("ilk turda yalnız rütbe>=2 adaylar akışa girer (izleme satırı kopyalanmaz)", all(int(r.get("tier", 0)) >= 2 for r in res12["grouped"]["CRYPTO"][:8] if any(c.kwargs.get("symbol") == r["symbol"] for c in _bts.add_throttled.call_args_list)))
+from services.engine.decision_trace import explain_from_cache as _xfc
+_tr = _xfc(res12, "TRAPUSDT")
+ok("karar izi canlı satırdan: tuzak engeli + puan dökümü", _tr is not None and any("Tuzak" in b for b in _tr["blockers"]) and _tr["parts"], str(_tr and _tr["blockers"]))
+_bd = by11["KNIFEUSDT"]["score_breakdown"]
+ok("puan dökümü üst kalemleri taşır (faz bonusu dahil düşen bıçak cezası)", _bd.get("state_bonus") is not None and _bd["state_bonus"] <= -8.0 and "darwin" in _bd and "persist" in _bd, str(_bd))
+
+# ── Sosyal nabız: satırda gözlem alanı, PUANA ETKİSİZ ──
+MR._ext_sig_cache.update(ts=time.time(), data={})
+_r0 = run()
+_k0 = {r["symbol"]: r.get("rank_key") for r in _r0["matrix"]}
+MR._ext_sig_cache.update(ts=time.time(), data={"KNIFEUSDT": {"social": 0.9, "news": 0.4}})
+_r1 = run()
+_b1 = {r["symbol"]: r for r in _r1["matrix"]}
+ok("sosyal/haber nabzı satırda görünür", _b1["KNIFEUSDT"]["social_pulse"] == 0.9 and _b1["KNIFEUSDT"]["news_pulse"] == 0.4)
+ok("sosyal nabız sıralama puanını DEĞİŞTİRMEZ (gözlem)", abs(_b1["KNIFEUSDT"]["rank_key"] - _k0["KNIFEUSDT"]) < 1e-6, str((_b1["KNIFEUSDT"]["rank_key"], _k0["KNIFEUSDT"])))
+from services.engine.board_recorder import row_of as _row_of
+ok("tahta kaydı sosyal nabzı taşır (etki ölçümü için)", _row_of(_b1["KNIFEUSDT"], time.time())["social"] == 0.9)
+MR._ext_sig_cache.update(ts=0.0, data={})
+
 print(f"\nTAMAM: {PASS} kontrol geçti")

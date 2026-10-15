@@ -55,6 +55,16 @@ def handler(route):
                 "items": [{"title": "SPRING listing <b>x</b>", "link": "https://example.com/a", "source": "google_news", "age_min": 12.0, "direction": 0.6, "strength": 0.55},
                           {"title": "Unsafe link item", "link": "javascript:alert(1)", "source": "yahoo_symbol", "age_min": 30.0, "direction": -0.5, "strength": 0.4}]}
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+    if url.startswith("http://dash.test/api/engine/explain/"):
+        body = {"symbol": "SPRINGUSDT", "headline": "SPRINGUSDT #1/5 — VCP sıkışma (en üst)", "lines": ["SPRINGUSDT #1/5 — VCP sıkışma (en üst), faz COILED_SPRING, güven %95.0.", "Podyum şartlarının <b>hepsi</b> geçti."],
+                "parts": [{"key": "state_bonus", "label": "Faz bonusu/cezası", "pts": 25.0}, {"key": "darwin", "label": "Darwin arena", "pts": -2.0}],
+                "gates": [{"name": "Veri", "ok": True, "detail": "tam"}, {"name": "İvme (geç kalma)", "ok": False, "detail": "aşıldı: chg_1h+3.0%"}], "blockers": []}
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+    if url.startswith("http://dash.test/api/engine/system-truth"):
+        body = {"quota": {"per_market": {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}, "total_max": 10}, "risk": {"open_real": 2, "last3_real_losses": True, "lot_mult_cooldown": 0.25},
+                "loss_guard": {"mode": "PROBE", "regime": "CHOPPY", "why": "rejim zararda"}, "macro": {"level": 2, "block_new_entries": True, "reasons": ["FOMC"]},
+                "tape": {"CRYPTO": "RISK_OFF"}, "darwin": {"winners": 3, "penalized": 1, "boost_min": -8.0, "boost_max": 5.0}, "final_check": "3 kural — kural tabanlı, LLM değil"}
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     if url.startswith("http://dash.test/api/"):
         return route.fulfill(status=200, content_type="application/json", body="{}")
     if url == "http://dash.test/":
@@ -211,6 +221,19 @@ with sync_playwright() as p:
     ok("şerit: neden metni HTML olarak yorumlanmaz (XSS yok)", pg.evaluate("document.querySelectorAll('#missedRisersStrip b').length") == 2 and "<b>yok</b>" in strip, strip)
     ev = pg.evaluate("document.getElementById('missedGateEvidence').innerText")
     ok("kapı kanıtı n ve öneri gösterir (kanıt yetersizse gevşetme yok)", "Yol / duvar" in ev and "n=12" in ev and "kanıt birikiyor 12/30" in ev and "GEVŞETME" not in ev, ev)
+    print("— F-KI karar izi + sistem gerçekliği")
+    pg.evaluate("window.__bot = []; window.appendMessage = (r, h) => window.__bot.push(h); window.toggleCopilot = () => {};")
+    pg.evaluate("explainSymbol('SPRINGUSDT')"); pg.wait_for_timeout(500)
+    kb = pg.evaluate("(window.__bot || []).join(' ')")
+    ok("karar izi: başlık + puan dökümü + kapılar basılır", "KARAR İZİ" in kb and "Faz bonusu" in kb and "İvme (geç kalma)" in kb and "⛔" in kb, kb[:300])
+    ok("karar izi metni HTML yorumlanmaz (XSS yok)", "&lt;b&gt;hepsi&lt;/b&gt;" in kb, kb[:300])
+    pg.evaluate("window.__bot = []")
+    pg.dispatch_event("#heatmap-box-SPRINGUSDT", "contextmenu"); pg.wait_for_timeout(500)
+    ok("kutucukta sağ tık karar izini açar", "KARAR İZİ" in pg.evaluate("(window.__bot || []).join(' ')"))
+    pg.evaluate("fetchSystemTruth()"); pg.wait_for_timeout(400)
+    intel = pg.evaluate("(() => { const p = getCategorizedIntelThoughts(); return p.risk.concat(p.council).join(' | '); })()")
+    ok("istihbarat şeridi canlı değerden: kota/lot/kayıp koruması/makro/yön/Darwin", all(x in intel for x in ("kripto 4", "0.25x", "PROBE", "L2", "RISK_OFF", "3 kanıtlı kazanan", "LLM değil")), intel[:400])
+    ok("eski sabit iddialar şeritte yok", "24 kantitatif" not in intel and "milisaniyelik" not in intel and "+3.5 puan" not in intel, intel[:300])
     state["missed"] = None
     pg.evaluate("fetchLiveMatrix()"); pg.wait_for_timeout(400)
     ok("veri yokken şerit çökmez, bilgi metni verir", "Elenen yükselen yok" in pg.evaluate("document.getElementById('missedRisersStrip').innerText"))

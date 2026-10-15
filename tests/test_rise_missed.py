@@ -159,4 +159,24 @@ ok("kripto ana seans adı istemcinin RTH kümesinde", _c[0] and _c[2].get("sessi
 _b = _MHV.is_market_open("BIST")
 ok("BIST açıkken seans adı RTH kümesinde (açık değilse atlanır)", (not _b[0]) or _b[2].get("session") in _RTH_SESSIONS, str(_b[2].get("session")))
 
+# ── Seans içi hacim oranı: gecikmeli veri + seans yeni açıldı + DST (30x sahte hacim hatası regresyonu) ──
+from services.data_ingestion.tradingview_live_client import TradingViewLiveClient as _TVC  # noqa: E402
+_f = _TVC._session_volume_ratio
+ok("seans yeni açıldı (elapsed<20): dünün toplam hacmi oran SAYILMAZ, göreli-hacim yedeği kullanılır", _f(118e6, 102e6, 12, 390, 1.14) == 1.14)
+ok("yedek de yoksa None (uydurma yok)", _f(118e6, 102e6, 12, 390, None) is None)
+ok("elapsed negatif (açılış öncesi) -> yedek/None", _f(118e6, 102e6, -3, 390, None) is None and _f(1, 1, None, 390, 0.9) == 0.9)
+ok("seans ortası: gerçek oran (ort.x geçen oran)", _f(50e6, 100e6, 195, 390, None) == 1.0)
+ok("oran 8x ile sınırlı", _f(900e6, 100e6, 195, 390, None) == 8.0 and _f(1, 1, 5, 390, 55.0) == 8.0)
+ok("erken kapanış gününde toplam süre kısa (210 dk)", _f(50e6, 100e6, 105, 210, None) == 1.0)
+ok("ortalama hacim yoksa None", _f(5, 0, 100, 390, None) is None)
+
+# ── BIST tatil / yarım gün + seans anahtarı ─────────────────────────────────────
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+def _bist(ts):
+    return _MHV.is_market_open("BIST", now=_dt.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=_tz.utc), for_exit=True)
+ok("BIST resmi tatil günü kapalı + session CLOSED", (lambda r: (not r[0]) and r[2].get("session") == "CLOSED" and r[2].get("reason") == "HOLIDAY")(_bist("2026-10-29 09:00")))
+ok("BIST arife: 12:15 TSİ açık, 12:40 TSİ kapalı", _bist("2026-10-28 09:15")[0] and not _bist("2026-10-28 09:40")[0])
+ok("BIST hafta sonu session CLOSED (istemci varsayılanı RTH olmamalı)", _bist("2026-10-17 09:00")[2].get("session") == "CLOSED")
+ok("BIST normal gün açık", _bist("2026-10-16 09:00")[0] and _bist("2026-10-16 09:00")[2].get("session") in _RTH_SESSIONS)
+
 print(f"TAMAM: {N} kontrol geçti")

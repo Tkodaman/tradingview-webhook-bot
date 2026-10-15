@@ -6,8 +6,9 @@ from datetime import datetime
 from core.logger import logger
 from services.market_feed.live_stream import live_trade_manager
 
-API_KEY = "tc_live_fwiknvr71Xjb8pOjcqvTzNDHPpSo-ZgRHzFkFuBX6Nc"
-URL = "https://tokens.deployapp.space/v1/chat/completions"
+from services.ai.llm_gateway import astra_credentials as _astra_cred
+API_KEY, _BASE = _astra_cred(prefer="astra")   # .env (eskiden kaynakta düz yazılıydı)
+URL = f"{_BASE}/chat/completions"
 
 class AIVoiceEngine:
     def __init__(self):

@@ -6,7 +6,7 @@ def interactive_bridge():
     url = "https://tokens.deployapp.space/v1/chat/completions"
     headers = {
         "Content-Type": "application/json",
-        "Authorization": "Bearer tc_live_5hcA1wcFFuWbFJ-4IBkeQ1abwTqLHIONAmu4IN6zmNw"
+        "Authorization": f"Bearer {__import__('os').environ.get('ASTRA_BRIDGE_API_KEY', '')}"
     }
     
     messages = [

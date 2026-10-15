@@ -20,13 +20,15 @@ MTF_EXTRA_COLUMNS = [
 
 
 # market_hours_validator ana seansı "REGULAR" döndürür; istemci eskiden yalnız "RTH" bekliyordu -> BIST'te (ve NASDAQ ana seansında)
-# hacim oranı HEP None, tüm satırlar DATA_BLOCKED / güven %0.0 oluyordu.
+# hacim oranı HEP None, tüm satırlar DATA_BLOCKED / güven %0.0 oluyordu. Ayrıca market_hours "is_open" GİRİŞ iznidir: açılışın ilk 30 dk'sı
+# ve kapanışın son 30 dk'sı is_open=False/session=REGULAR döner -> tüm piyasa 'seans dışı' sanılıp kör oluyordu. Ölçüm seansa bakar, girişe değil.
 _RTH_SESSIONS = ("RTH", "REGULAR")
 
 
 class TradingViewLiveClient:
     def __init__(self):
         self.last_fetch_time: float = 0.0
+        self._backoff_until: float = 0.0     # 429 sonrası geri çekilme (eskiden last_fetch_time=now ile ezilip etkisiz kalıyordu)
         self.cache_ttl_seconds: float = 6.0  # 6 saniyelik stabil önbellek (sıfır darboğaz)
         self.cached_us_data: Dict[str, Any] = {}
         self.cached_tr_data: Dict[str, Any] = {}
@@ -167,6 +169,43 @@ class TradingViewLiveClient:
             "missing_fields": self._missing_indicator_fields(vals)
         }
 
+    DATA_DELAY_MIN = 15      # NASDAQ/BIST TradingView akışı 'delayed_streaming_900' (15 dk gecikmeli): seans dakikasından düşülür
+
+    @staticmethod
+    def _session_volume_ratio(vol: float, vol_avg: float, elapsed_min: Optional[float], total_min: float,
+                              fallback_rel: Optional[float]) -> Optional[float]:
+        """Seans içi hacim oranı = bugünkü hacim / (10 gün ort. x geçen seans oranı). Gecikmeli veride seans yeni açıldıysa 'bugünkü hacim'
+        hâlâ DÜNÜN toplamı olabilir (oran 30x çıkıyordu): ilk 20 dk'da TradingView'in zaman-düzeltmeli göreli hacmi (5 dk) kullanılır, o da
+        yoksa None (uydurma yok). Üst sınır 8x (açılış hacim U-eğrisi sapması)."""
+        if elapsed_min is not None and elapsed_min >= 20 and vol_avg and vol_avg > 0 and total_min > 0:
+            exp = vol_avg * (min(elapsed_min, total_min) / float(total_min))
+            return round(min(vol / exp, 8.0), 2) if exp > 0 else None
+        return None if fallback_rel is None else round(min(max(float(fallback_rel), 0.0), 8.0), 2)
+
+    def _session_live(self, market: str) -> bool:
+        """Piyasa ana seansta mı (giriş kalkanından bağımsız)? 30 sn önbellekli; hata olursa False (dondurulmuş fiyatla örnek tutma)."""
+        c = getattr(self, "_sess_cache", None)
+        if c is None:
+            c = self._sess_cache = {}
+        hit = c.get(market)
+        if hit and time.time() - hit[0] < 30.0:
+            return hit[1]
+        try:
+            from services.risk_engine.market_hours import market_hours_validator
+            live = market_hours_validator.is_market_open(market, for_exit=True)[2].get("session", "CLOSED") in _RTH_SESSIONS
+        except Exception:
+            live = False
+        c[market] = (time.time(), live)
+        return live
+
+    def _rel_vol_fallback(self, vals: List[Any], market: str) -> Optional[float]:
+        X = getattr(self, "_mtf_off", {}).get(market)
+        try:
+            v = vals[X + 2] if X is not None else None
+            return None if v is None else float(v)
+        except (IndexError, TypeError, ValueError):
+            return None
+
     def _mtf(self, vals: List[Any], price: float, market: str, sym: Optional[str] = None) -> Dict[str, Optional[float]]:
         """Zaman dilimine özel ham özellikler (4h/günlük/5m dahil). Eksik değer None (uydurma yok)."""
         X = getattr(self, "_mtf_off", {}).get(market)
@@ -197,12 +236,19 @@ class TradingViewLiveClient:
             if sym:
                 try:
                     from services.engine.rise_tracker import rise_tracker as _rt
-                    _rt.observe(sym, price)
-                    _rt.request_backfill(sym)
-                    out["chg_4h"] = _rt.change(sym, 240, price)
-                    out["chg_2h"] = _rt.change(sym, 120, price)
-                    if out.get("chg_1h") is None:
-                        out["chg_1h"] = _rt.change(sym, 60, price)
+                    if market == "CRYPTO":
+                        _rn = time.time()
+                    elif self._session_live(market):
+                        _rn = time.time() - self.DATA_DELAY_MIN * 60.0     # NASDAQ/BIST fiyatı 15 dk gecikmeli: örnek gerçek zamanına damgalanır
+                    else:
+                        _rn = None                                          # seans dışı: fiyat dondurulmuş, örnek EKLENMEZ, değişim ölçülemez
+                    if _rn is not None:
+                        _rt.observe(sym, price, now=_rn)
+                        _rt.request_backfill(sym)
+                        out["chg_4h"] = _rt.change(sym, 240, price, _rn)
+                        out["chg_2h"] = _rt.change(sym, 120, price, _rn)
+                        if out.get("chg_1h") is None:
+                            out["chg_1h"] = _rt.change(sym, 60, price, _rn)
                 except Exception:
                     pass
         return {k: (None if v is None else round(v, 5)) for k, v in out.items()}
@@ -228,6 +274,8 @@ class TradingViewLiveClient:
         # 'bid_ask_ratio' gerçek emir defteri DEĞİLDİ: hacim oranından türetilmiş sahte vekildi (hacmi ikinci kez sayıyor,
         # 'derinlikte balina alımı' sanılıyordu). Gerçek derinlik verisi bağlı değil -> None.
         row["bid_ask_ratio"] = None
+        # Akış gecikmesi gizlenmez: NASDAQ/BIST TradingView akışı 'delayed_streaming_900'. (source_timestamp 'şimdi' kalır; yaş kapısı bozulmasın.)
+        row["data_delay_s"] = TradingViewLiveClient.DATA_DELAY_MIN * 60 if market in ("NASDAQ", "BIST") else 0
         absent = [k for k, v in (("rsi", row.get("rsi")), ("macd", row.get("macd")), ("cmf", row.get("cmf")),
                                   ("atr", row.get("atr_pct")), ("volume_average", row.get("volume_ratio"))) if v is None]
         row["missing_fields"] = sorted(set(row.get("missing_fields") or []) | set(absent))
@@ -252,7 +300,7 @@ class TradingViewLiveClient:
         """
         import time
         now = time.time()
-        if now - self.last_fetch_time < self.cache_ttl_seconds and self.cached_us_data:
+        if now < self._backoff_until or (now - self.last_fetch_time < self.cache_ttl_seconds and self.cached_us_data):
             return {**self.cached_us_data, **self.cached_tr_data, **self.cached_crypto_data}
 
         # MTF Ortalama (15m + 1h + 2h). Elite Sentinel Proxy verileri eklendi (BB, CCI, Pivot)
@@ -366,19 +414,22 @@ class TradingViewLiveClient:
                             
                             status_tuple = market_hours_validator.is_market_open("NASDAQ")
                             is_open = status_tuple[0]
-                            session_type = status_tuple[2].get("session", "RTH")
+                            session_type = status_tuple[2].get("session", "CLOSED")
                             
                             import datetime
                             now_utc = datetime.datetime.now(datetime.timezone.utc)
                             
                             # Pre/Post Market Kolon Verileri
-                            pre_close = float(vals[66]) if len(vals) > 66 and vals[66] is not None else None
-                            pre_chg = float(vals[67]) if len(vals) > 67 and vals[67] is not None else None
-                            pre_vol = float(vals[68]) if len(vals) > 68 and vals[68] is not None else None
-                            
-                            post_close = float(vals[69]) if len(vals) > 69 and vals[69] is not None else None
-                            post_chg = float(vals[70]) if len(vals) > 70 and vals[70] is not None else None
-                            post_vol = float(vals[71]) if len(vals) > 71 and vals[71] is not None else None
+                            # Ek seans sütunları columns_mtf'nin SONUNA eklenir (eskiden 66-68/69-71 okunuyordu: günlük high/low/open'ı
+                            # 'premarket close/change/volume' sanıp fiyatı/değişimi/hacmi bozuyordu). Taban = len(columns_mtf).
+                            _xb = self._mtf_off["CRYPTO"]
+                            def _xv(i):
+                                try:
+                                    return None if vals[_xb + i] is None else float(vals[_xb + i])
+                                except (IndexError, TypeError, ValueError):
+                                    return None
+                            pre_close, pre_chg, pre_vol = _xv(0), _xv(1), _xv(2)
+                            post_close, post_chg, post_vol = _xv(3), _xv(4), _xv(5)
 
                             if session_type == "PRE_MARKET":
                                 if pre_close is not None and pre_close > 0:
@@ -387,15 +438,18 @@ class TradingViewLiveClient:
                                     chg = round(pre_chg, 2)
                                 if pre_vol is not None and pre_vol > 0:
                                     vol = pre_vol
-                                    # 11:00 TSİ = 08:00 UTC. Toplam Pre-Market: 330 dakika.
-                                    elapsed_pre_mins = (now_utc.hour * 60 + now_utc.minute) - (8 * 60)
+                                    # Pre-Market 04:00-09:30 ET (330 dk): ET saatinden hesaplanır (UTC 08:00 sabiti kışın 60 dk kayıktı).
+                                    from services.risk_engine.market_hours import to_eastern
+                                    _et = to_eastern(now_utc)
+                                    elapsed_pre_mins = (_et.hour * 60 + _et.minute) - (4 * 60) - self.DATA_DELAY_MIN
                                     elapsed_pre_mins = max(15, min(330, elapsed_pre_mins))
                                     expected_pre_cum_vol = (vol_avg * 0.015) * (elapsed_pre_mins / 330.0)
                                     vol_ratio = round(vol / expected_pre_cum_vol, 2) if expected_pre_cum_vol > 0 else None
                                     vol_ratio = min(vol_ratio, 8.0) if vol_ratio is not None else None  # Aşırı pre-market şişmesini sınırla
                                 else:
                                     vol = 0.0
-                                    vol_ratio = 0.0  # Pre-market'te işlem yok: gerçek oran 0 (uydurma 0.05 değil)
+                                    # Alan YOKSA (None) oran ölçülemez -> None; alan 0 ise gerçekten işlem yok -> 0.0
+                                    vol_ratio = 0.0 if pre_vol is not None else None
 
                             elif session_type == "POST_MARKET":
                                 if post_close is not None and post_close > 0:
@@ -404,28 +458,34 @@ class TradingViewLiveClient:
                                     chg = round(post_chg, 2)
                                 if post_vol is not None and post_vol > 0:
                                     vol = post_vol
-                                    # 23:00 TSİ = 20:00 UTC. Toplam Post-Market: 240 dakika.
-                                    mins_from_20 = (now_utc.hour * 60 + now_utc.minute) - (20 * 60)
-                                    if mins_from_20 < 0: mins_from_20 += 1440
-                                    elapsed_post_mins = max(15, min(240, mins_from_20))
+                                    # Post-Market 16:00-20:00 ET (240 dk; erken kapanışta 13:00 ET'den): ET saatinden hesaplanır.
+                                    from services.risk_engine.market_hours import to_eastern, get_us_session
+                                    _et = to_eastern(now_utc)
+                                    _post_start = (13 if get_us_session(now_utc).get("early_close") else 16) * 60
+                                    mins_since_post = (_et.hour * 60 + _et.minute) - _post_start - self.DATA_DELAY_MIN
+                                    elapsed_post_mins = max(15, min(240, mins_since_post))
                                     expected_post_cum_vol = (vol_avg * 0.010) * (elapsed_post_mins / 240.0)
                                     vol_ratio = round(vol / expected_post_cum_vol, 2) if expected_post_cum_vol > 0 else None
                                     vol_ratio = min(vol_ratio, 8.0) if vol_ratio is not None else None
                                 else:
                                     vol = 0.0
-                                    vol_ratio = 0.0
+                                    vol_ratio = 0.0 if post_vol is not None else None   # alan yoksa ölçülemez
 
-                            elif is_open and session_type in _RTH_SESSIONS:
-                                elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
-                                elapsed_minutes = max(15, min(390, elapsed_minutes))
-                                expected_cumulative_vol = vol_avg * (elapsed_minutes / 390.0)
-                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else None
+                            elif session_type in _RTH_SESSIONS:   # is_open DEĞİL: açılış/kapanış kalkanı (is_open=False, session=REGULAR) sırasında da hacim ÖLÇÜLÜR
+                                # Seans dakikası DST'ye duyarlı (eskiden 14:30 UTC sabitti: yaz saatinde açılıştan ÖNCE negatif -> 15 dk tabanı -> 30x sahte hacim).
+                                from services.risk_engine.market_hours import get_us_session
+                                _us = get_us_session(now_utc)
+                                _since, _to_close = _us.get("minutes_since_open"), _us.get("minutes_to_close")
+                                _total = (_since + _to_close) if (_since is not None and _to_close is not None) else 390
+                                elapsed_minutes = None if _since is None else _since - self.DATA_DELAY_MIN   # veri 15 dk gecikmeli: gerçek seans dakikası
+                                vol_ratio = self._session_volume_ratio(vol, vol_avg, elapsed_minutes, _total, self._rel_vol_fallback(vals, "NASDAQ"))
+                                expected_cumulative_vol = vol_avg * (max(15, elapsed_minutes or 15) / float(_total))
                                 
                                 if vol_ratio is not None and vol_ratio >= 2.5:
                                     try:
                                         from services.engine.bot_thought_stream import bot_thought_stream
                                         def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
-                                        msg = f"Bugün seans açılalı {int(elapsed_minutes)} dk oldu. Normalde {clean_sym} için {_fvol(expected_cumulative_vol)} hacim olması lazımdı, ama şu an {_fvol(vol)} var! Demek ki devasa bir kurumsal alım ({vol_ratio}x Patlama) var."
+                                        msg = f"Bugün seans açılalı {int(max(0, elapsed_minutes or 0))} dk oldu. Normalde {clean_sym} için {_fvol(expected_cumulative_vol)} hacim olması lazımdı, ama şu an {_fvol(vol)} var! Demek ki devasa bir kurumsal alım ({vol_ratio}x Patlama) var."
                                         bot_thought_stream.add_throttled(
                                             category="🔥 HACİM RADARI", 
                                             symbol=clean_sym, 
@@ -523,7 +583,7 @@ class TradingViewLiveClient:
                     self.cached_us_data = results
                 elif res_us.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (US). Dinlenmeye geçiliyor...")
-                    self.last_fetch_time = time.time() + 15.0
+                    self._backoff_until = time.time() + 15.0     # last_fetch_time sonda ezildiği için geri çekilme ayrı tutulur
                     return {**self.cached_us_data, **self.cached_tr_data, **self.cached_crypto_data}
         except Exception as e:
             logger.warning(f"[TRADINGVIEW LIVE FETCH ERROR - US]: {e}")
@@ -583,25 +643,26 @@ class TradingViewLiveClient:
                             
                             status_tuple = market_hours_validator.is_market_open("BIST")
                             is_open = status_tuple[0]
-                            session_type = status_tuple[2].get("session", "RTH")
+                            session_type = status_tuple[2].get("session", "CLOSED")
                             
-                            if is_open and session_type in _RTH_SESSIONS:
+                            if session_type in _RTH_SESSIONS:   # is_open DEĞİL (kalkan penceresinde de ölçülür)
                                 import datetime
                                 now_utc = datetime.datetime.utcnow()
                                 
                                 # BIST UTC 07:00 - 15:00 arasıdır (8 saat = 480 dakika)
-                                elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (7 * 60 + 0)
-                                elapsed_minutes = max(15, min(480, elapsed_minutes)) # En az 15dk, en çok 480dk
+                                elapsed_minutes = (now_utc.hour * 60 + now_utc.minute) - (7 * 60 + 0) - self.DATA_DELAY_MIN   # veri 15 dk gecikmeli
                                 
                                 # Günlük beklenen hacim (O ana kadar ki)
-                                expected_cumulative_vol = vol_avg * (elapsed_minutes / 480.0)
-                                vol_ratio = round(vol / expected_cumulative_vol, 2) if expected_cumulative_vol > 0 else None
+                                expected_cumulative_vol = vol_avg * (max(15, min(480, elapsed_minutes)) / 480.0)
+                                from services.risk_engine.market_hours import BIST_HALF_DAYS as _BHD
+                                _bist_total = _BHD.get((now_utc + datetime.timedelta(hours=3)).strftime("%Y-%m-%d"), 18 * 60) - 10 * 60   # arife: 150 dk
+                                vol_ratio = self._session_volume_ratio(vol, vol_avg, elapsed_minutes, _bist_total, self._rel_vol_fallback(vals, "BIST"))
                                 
                                 if vol_ratio is not None and vol_ratio >= 2.5:
                                     try:
                                         from services.engine.bot_thought_stream import bot_thought_stream
                                         def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
-                                        msg = f"Bugün seans açılalı {int(elapsed_minutes)} dk oldu. Normalde {clean_sym} için {_fvol(expected_cumulative_vol)} lot hacim olmalıydı, ama piyasada şu an {_fvol(vol)} lot var! Demek ki devasa bir kurumsal alım ({vol_ratio}x Patlama) var."
+                                        msg = f"Bugün seans açılalı {int(max(0, elapsed_minutes or 0))} dk oldu. Normalde {clean_sym} için {_fvol(expected_cumulative_vol)} lot hacim olmalıydı, ama piyasada şu an {_fvol(vol)} lot var! Demek ki devasa bir kurumsal alım ({vol_ratio}x Patlama) var."
                                         bot_thought_stream.add_throttled(
                                             category="🔥 HACİM RADARI", 
                                             symbol=clean_sym, 
@@ -665,7 +726,7 @@ class TradingViewLiveClient:
                     self.cached_tr_data = {k: v for k, v in results.items() if v["market"] == "BIST"}
                 elif res_tr.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (BIST).")
-                    self.last_fetch_time = time.time() + 15.0
+                    self._backoff_until = time.time() + 15.0     # last_fetch_time sonda ezildiği için geri çekilme ayrı tutulur
         except Exception as e:
             logger.warning(f"[TRADINGVIEW LIVE FETCH ERROR - TR]: {e}")
 
@@ -775,10 +836,15 @@ class TradingViewLiveClient:
                             # 4. xray_ratio >= 1.20 olmalı (Net Taker Alıcı hakimiyeti!)
                             # 5. Fiyat pozitif olmalı (chg_pct > 0.0, düşen varlık patlama olamaz)
                             min_vol_threshold = 250000.0 if "USDT" in clean_sym else 500000.0
+                            # TradingView kripto 'volume' BASE varlık adedidir (BTC: ~13 bin BTC). Eşikler $ cinsinden: adet x fiyat.
+                            # (Eskiden adet doğrudan $ sanılıyordu: BTC/ETH için eşik hiç geçilmiyor, ucuz coinlerde birkaç dolar bile geçiyordu.)
+                            _px_usd = price if "USDT" in clean_sym else 0.0
+                            vol_usd = vol * _px_usd if _px_usd > 0 else vol
+                            exp_usd = expected_cumulative_vol * _px_usd if _px_usd > 0 else expected_cumulative_vol
                             is_massive_opportunity = (
                                 vol_ratio is not None and vol_ratio >= 3.0 and
-                                vol >= min_vol_threshold and
-                                expected_cumulative_vol >= 50000.0 and
+                                vol_usd >= min_vol_threshold and
+                                exp_usd >= 50000.0 and
                                 xray_ratio is not None and
                                 xray_ratio >= 1.20 and
                                 chg > 0.0
@@ -880,11 +946,12 @@ class TradingViewLiveClient:
                     self.cached_crypto_data = {k: v for k, v in results.items() if v["market"] == "CRYPTO"}
                 elif res_crypto.status_code == 429:
                     logger.warning("[TRADINGVIEW RATE LIMIT] 429 Too Many Requests (CRYPTO).")
-                    self.last_fetch_time = time.time() + 15.0
+                    self._backoff_until = time.time() + 15.0     # last_fetch_time sonda ezildiği için geri çekilme ayrı tutulur
         except Exception as e:
             logger.warning(f"[TRADINGVIEW LIVE FETCH ERROR - CRYPTO]: {e}")
 
         self.last_fetch_time = now
-        return results if results else {**self.cached_us_data, **self.cached_tr_data, **self.cached_crypto_data}
+        # Kısmi sonuç = eksik piyasa olmasın: başarısız piyasanın önbelleği (kendi eski damgasıyla; yaş kapısı STALE yapar) korunur.
+        return {**self.cached_us_data, **self.cached_tr_data, **self.cached_crypto_data, **results}
 
 tradingview_live_client = TradingViewLiveClient()

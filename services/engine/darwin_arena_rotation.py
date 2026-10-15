@@ -450,7 +450,8 @@ class DarwinArenaRotation:
             else:
                 # Köprü bayat/yok (canlı matris hesaplanmıyor): eski skor YÜKSELMİŞ varlığı ödüllendirir (momentum). Gece yarısı bu yolla
                 # ZK(+%15), DUSK, PYTH gibi zaten yükselmiş coinler seçildi. İvmelenmiş/aşırı alımlı varlık seçilmez (yalnız yedek yol).
-                if _f(t.get("change_pct")) >= 3.0 or _f(t.get("rsi_mtf", t.get("rsi")), 50.0) >= 65.0:
+                # Sert düşen (-%1.5 altı) varlık da seçilmez: yedek yol 'düşen bıçağı' tier 2 olarak yarışa sokuyordu.
+                if _f(t.get("change_pct")) >= 3.0 or _f(t.get("change_pct")) <= -1.5 or _f(t.get("rsi_mtf", t.get("rsi")), 50.0) >= 65.0:
                     continue
                 sc = self.score_asset(t, genes, regime)
                 sc["tier"] = 2

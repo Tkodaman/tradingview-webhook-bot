@@ -422,3 +422,40 @@ Testler: `test_learning_loop` (18), `test_dynamic_exit` (10), `test_early_signal
 
 **Sınırlar:** yeni eşikler (mikro akış 1.5x/0.05, kırılım payı %60) TAHMİNDİR; şerit/defter kanıt biriktirir, hiçbir eşiği otomatik değiştirmez. Hisse/BIST 4 saatlik değişimi yalnız yeterli fiyat geçmişi birikince ölçülür (öncesinde `None`).
 Testler: `test_rise_missed` (44), `test_router_live_matrix` (56), `test_frontend_dashboard` (57) + önceki paketler.
+
+---
+## 16. TUR — Veri bütünlüğü ve puanlama denetimi (iki bağımsız denetçi + canlı VPS gözlemi)
+
+**Gözlem:** NASDAQ ve BIST kutuları "Güven %0.0 / Hac -" gösterip çöküştekileri üstte sıralıyordu. Kök nedenler: (1) market_hours ana seansı `REGULAR` döndürür, istemci `RTH` bekliyordu; (2) `is_open` GİRİŞ iznidir (açılış/kapanış 30 dk kalkanında False) ama veri katmanı bunu 'seans kapalı' sanıp hacmi None yapıyordu → tüm piyasa DATA_BLOCKED, sıralama rastgele; (3) NASDAQ seans dakikası UTC 14:30 sabitti (yaz saatinde 30x sahte hacim); (4) NASDAQ/BIST akışı 15 dk gecikmeli: seans yeni açılınca `volume` hâlâ dünün toplamı; (5) pre/post-market sütunları 66-71'den okunuyordu (günlük high/low/open'ı fiyat/değişim/hacim sanıyordu; doğru: len(columns_mtf)+0..5).
+
+| Düzeltme | Yer |
+|---|---|
+| Seans adı kümesi (`RTH`/`REGULAR`), ölçüm seansa bakar (is_open'a değil), varsayılan `CLOSED`, BIST dönüşlerine `session` | `tradingview_live_client.py`, `market_hours.py` |
+| DST'ye duyarlı seans dakikası, 15 dk gecikme düşümü, ilk 20 dk'da TradingView göreli hacmi yedeği, oran ≤ 8x | `_session_volume_ratio` |
+| Pre/post sütun indeksleri, ET saatine göre pre/post dakikası | istemci |
+| BIST tatil/arife takvimi (2026; yıllık güncelleme gerekir) | `market_hours.BIST_HOLIDAYS/HALF_DAYS` |
+| Kripto hacim eşikleri $ cinsinden (adet x fiyat) | istemci |
+| 429 geri çekilme (`_backoff_until`), kısmi sonuç = önbellekli diğer piyasalar korunur | istemci |
+| Fiyat geçmişi yalnız seans açıkken ve gecikme düşülerek | `_session_live`, `rise_tracker` |
+| `data_delay_s` alanı + panelde "⏱ Akış 15 dk gecikmeli" | istemci, router, panel |
+| Bloklu satır "VERİ EKSİK" (tuzak rozeti korunur; tuzak skoru 28 tavanı) | router, panel |
+| Düşen bıçak cezası (-%1.5 altı NEUTRAL/PULLBACK −8), ADX yön şartı, aşırı-satım/gün-dibi ödülleri yalnız düşüşü durmuşsa tam | router |
+| Eski tick-bazlı 'tutarlılık +3' kaldırıldı (çifte sayım); tier-2 yol teşviki ve eşitlik bozucu GERÇEK yola (runway_real) bakar | router, fair_rank |
+| Arena yedek yolu sert düşeni seçmez; dip avcısı kaydı açık kapı taşır; VCP/FÜZE düşünce mesajı veri kapısı kapalıyken yazılmaz | arena, router |
+
+**Bilerek yapılmayanlar (kanıt gerekir):** yeni efektif pay tablosu, state_bonus ölçeğinin küçültülmesi, VCP/FÜZE kapısında runway_real, MTF'de RSI/EMA ters işaretleri, sosyal medya (kaynak yok — bağlı değil), makro seviyesinin puana eklenmesi (tüm adaylara eşit kayma, sıralamayı değiştirmez; giriş kapısı olarak zaten etkili).
+
+---
+## 17. TUR — Dürüst iç ses, karar izi, tek LLM geçidi, rejim konsensüsü, anahtar güvenliği
+
+| Konu | Değişiklik |
+|---|---|
+| Uydurma iç ses | "Karanlık havuz +30", "derinlikte balina +15" (emir defteri bağlı değil), "7'li konsey/füze", rastgele kalıp cümleler, sabit "24 indikatör Bayes / +3.5 Darwin / 3 pozisyon / %50 lot / NQ vadeli / order-book" metinleri ve sahte model adı kaldırıldı; iç ses yalnız ölçülen alanlardan (`analytics_router._sync_autonomous_internal_monologue`) |
+| Tekrar | İlk 8 kripto her 90 sn tahtanın kopyası olarak yazılıyordu → yalnız faz/rütbe/giriş-hazır DEĞİŞİMİ |
+| Sistem gerçekliği | `/api/engine/system-truth`: kota, lot çarpanı, kayıp koruması, makro, piyasa yönü, Darwin, rejim konsensüsü — panel şeridi buradan okur |
+| Karar izi | `services/engine/decision_trace.py`, `/api/engine/explain/{sym}`; kutucukta sağ tık / "🔍 Karar izi"; Co-Pilot mesajdaki sembolün izini alır; puan dökümüne faz/Darwin/RS/kalıcılık/hücre/tetik kalemleri eklendi |
+| Rejim konsensüsü | `services/engine/regime_consensus.py`: konsey + Darwin duruşu (yalnız kripto) + rejim motoru → piyasa başına DEFANS/NÖTR/ATAK, çelişki ve Darwin kararının yaşı görünür (davranış değişmez: en temkinli kazanır) |
+| Tek LLM geçidi | `services/ai/llm_gateway.py`: kimlik bilgisi yalnız .env; Co-Pilot, /api/chat, ses motoru, Telegram ajanına aynı "kanıt kartı" kuralı |
+| Anahtar güvenliği | 5 dosyadaki düz `tc_live_` anahtarı .env'e (`ASTRA_API_KEY`, `ASTRA_BRIDGE_API_KEY`) taşındı. **Anahtarlar git geçmişinde açık kaldı: sağlayıcıda YENİLEYİN.** |
+| Sosyal nabız | news_pulse (Reddit/Bluesky/Telegram) sembol skoru satıra ve tahta kaydına GÖZLEM olarak (puana etkisiz; etki ölçülünce pay) |
+| Küçük | Kelly ADL satırı tek sefer loglanır; BIST arife seans süresi; pre/post hacim alanı yoksa None; Darwin defans mesajı yalnız eksik şartları yazar |

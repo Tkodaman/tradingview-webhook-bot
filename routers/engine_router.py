@@ -385,6 +385,74 @@ def darwin_arena_status():
     }
 
 
+@router.get("/engine/explain/{symbol}")
+def explain_symbol(symbol: str):
+    """KARAR İZİ: varlığın sırası, puan dökümü, kapıları ve elenme nedenleri — canlı matris satırından (LLM değil)."""
+    from routers.market_router import _matrix_cache
+    from services.engine.decision_trace import explain_from_cache
+    tr = explain_from_cache(_matrix_cache.get("data"), symbol)
+    return tr or {"symbol": symbol, "error": "canlı matriste bulunamadı (yarış listesinde değil ya da matris henüz hesaplanmadı)"}
+
+
+@router.get("/engine/system-truth")
+def system_truth():
+    """Panel 'Otonom Ajan İstihbaratı' şeridinin GERÇEK durum kaynağı: her alan canlı bir değişkenden okunur; okunamayan alan
+    None döner (panel o satırı yazmaz). Sabit/pazarlama metni yoktur."""
+    import json, os, time
+    out = {"ts": int(time.time())}
+    try:
+        from services.engine import fair_rank as _fr
+        p = os.path.join(os.getcwd(), "data", "darwin_learned_weights.json")
+        w = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+        out["darwin"] = {"winners": len(w.get("proven_winners") or {}), "penalized": len(w.get("penalized_symbols") or {}),
+                         "boost_min": _fr.DARWIN_BOOST_MIN, "boost_max": _fr.DARWIN_BOOST_MAX}
+    except Exception:
+        out["darwin"] = None
+    try:
+        from services.market_feed.live_stream import live_trade_manager as _ltm
+        real = [t for t in (_ltm.trade_history or []) if not t.get("is_shadow")]
+        last3 = real[:3]
+        cold = len(real) >= 5 and len(last3) == 3 and all(float(t.get("net_pnl", 0.0)) < 0 for t in last3)
+        opened = [p_ for p_ in _ltm.positions.values() if p_.status == "OPEN"]
+        out["risk"] = {"lot_mult_cooldown": 0.25 if cold else None, "last3_real_losses": bool(cold), "open_real": len(opened),
+                       "trailing_active": sum(1 for p_ in opened if p_.trailing_stop_activated),
+                       "break_even": sum(1 for p_ in opened if p_.break_even_activated)}
+    except Exception:
+        out["risk"] = None
+    try:
+        from routers.market_router import SHADOW_QUOTA, SHADOW_TOTAL_MAX, _matrix_cache
+        out["quota"] = {"per_market": SHADOW_QUOTA, "total_max": SHADOW_TOTAL_MAX}
+        rows = ((_matrix_cache.get("data") or {}).get("matrix")) or []
+        tape = {}
+        for r in rows:
+            mk = r.get("market")
+            if mk and r.get("tape") and mk not in tape:
+                tape[mk] = r.get("tape")
+        out["tape"] = tape or None
+    except Exception:
+        out["quota"], out["tape"] = None, None
+    try:
+        from services.engine import loss_guard as _lg
+        from services.engine.shadow_archive_engine import shadow_archive_engine as _sa
+        pol = _lg.policy_now(_sa.archive_history)
+        out["loss_guard"] = {"mode": pol.get("mode"), "regime": pol.get("regime"), "why": pol.get("why")}
+    except Exception:
+        out["loss_guard"] = None
+    try:
+        from services.engine.macro_event_radar import macro_event_radar as _mer
+        d = _mer.get_defense()
+        out["macro"] = {"level": int(d.get("level", 0)), "block_new_entries": bool(d.get("block_new_entries")), "reasons": list(d.get("reasons") or [])[:2]}
+    except Exception:
+        out["macro"] = None
+    try:
+        from services.engine import regime_consensus as _rc
+        out["regime"] = _rc.current()
+    except Exception:
+        out["regime"] = None
+    out["final_check"] = "3 kural (RSI>75, hacim<0.8x, RSI<30+zayıf skor) — kural tabanlı, LLM değil"
+    return out
+
+
 @router.get("/engine/missed-risers")
 def missed_risers_status():
     """Kaçırılan yükselenler defteri: kapı bazlı kanıt (tek engel girişler), son kayıtlar, fiyat-geçmişi kapsamı. Öneri yalnız n>=30'da."""

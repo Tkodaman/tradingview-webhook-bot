@@ -29,7 +29,8 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "accel": it.get("accel") or [], "tape": it.get("tape"), "rs_4h": it.get("rs_4h"), "squeeze_pct": it.get("squeeze_pct"),
             "catalyst": it.get("catalyst"), "persist_s": it.get("persist_s"), "cell_pts": it.get("cell_pts"), "entry_ready": it.get("entry_ready"),
             "rank_delta": it.get("rank_delta"), "podium": bool(it.get("podium_eligible")), "late": bool(it.get("is_late_fomo")),
-            "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h")}
+            "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h"),
+            "social": it.get("social_pulse"), "news_pulse": it.get("news_pulse")}   # sosyal/haber nabzı: puana etkisiz gözlem (etki ölçülecek)
 
 
 class BoardRecorder:

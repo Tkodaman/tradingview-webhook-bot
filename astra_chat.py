@@ -3,7 +3,7 @@ import json
 import sys
 import os
 
-API_KEY = "tc_live_fwiknvr71Xjb8pOjcqvTzNDHPpSo-ZgRHzFkFuBX6Nc"
+API_KEY = os.environ.get("ASTRA_API_KEY", "")   # .env (eskiden kaynakta düz yazılıydı)
 URL = "https://tokens.deployapp.space/v1/chat/completions"
 
 print("="*60)

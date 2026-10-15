@@ -43,137 +43,89 @@ def get_strategy_map():
 
 def _sync_autonomous_internal_monologue():
     """
-    Fakeout Guard, Stop-Hunt Evader, Darwin Arena, Kasa Koruma ve Pozisyon Bekcisi
-    aracılığıyla 'bot_thought_stream'e periyodik ve dinamik otonom ic ses enjekte eder.
+    Botun iç sesi — YALNIZ ÖLÇÜLEN DURUMDAN (dosya/pozisyon/kayıp serisi/seans). Kural: her cümle bir veri alanına dayanır;
+    ölçülmeyen şey (emir defteri, karanlık havuz, vadeli endeks, 'milisaniyelik denetim') İDDİA EDİLMEZ, eksik alan varsayılan
+    sayıyla doldurulmaz (o satır yazılmaz). Aynı içerik tekrar yazılmaz (bot_thought_stream.add_throttled + içerik değişim şartı).
     """
     try:
-        import os, json
+        import json
         from pathlib import Path
         BASE_DIR = Path(__file__).resolve().parent.parent
 
-        # 1. Darwin Arena Podyum & Karantina Gözlemi
+        # 1. Darwin podyumu / karantina — yalnız dosyada gerçekten bulunan sayılarla
         weights_file = BASE_DIR / "data" / "darwin_learned_weights.json"
         if weights_file.exists():
             try:
                 with open(weights_file, "r", encoding="utf-8") as f:
                     wdata = json.load(f)
-                pw = wdata.get("proven_winners", {})
-                for sym, info in list(pw.items())[:2]:
-                    ret = float(info.get("recent_pnl_pct", 2.0))
-                    bonus = float(info.get("score_bonus", 3.5))
+                for sym, info in list((wdata.get("proven_winners") or {}).items())[:2]:
+                    ret, bonus = info.get("recent_pnl_pct"), info.get("score_bonus")
+                    if ret is None or bonus is None:
+                        continue
                     bot_thought_stream.add_throttled(
-                        category="🧬 Darwin Podyumu",
-                        symbol=sym,
-                        message=f"{sym} son 2 saatlik arena testinde +%{ret:.2f} kâr ile liderliğe oturdu. Canlı kuant skoruna +{bonus:.1f} puan evrim bonusu verildi.",
-                        level="SUCCESS",
-                        cooldown_sec=240
-                    )
-                pen = wdata.get("penalized_symbols", {})
-                for sym, info in list(pen.items())[:2]:
-                    pen_score = float(info.get("score_penalty", -7.0))
+                        category="🧬 Darwin Podyumu", symbol=sym,
+                        message=f"{sym}: arena kaydında %{float(ret):+.2f}; sıralama puanına {float(bonus):+.1f} (sınır -8/+5) uygulanıyor.",
+                        level="SUCCESS", cooldown_sec=1800)
+                for sym, info in list((wdata.get("penalized_symbols") or {}).items())[:2]:
+                    pen = info.get("score_penalty")
+                    if pen is None:
+                        continue
                     bot_thought_stream.add_throttled(
-                        category="🧪 Darwin Karantina",
-                        symbol=sym,
-                        message=f"{sym} simülasyonda sahte kırılım / kayıp ürettiği için {pen_score:.1f} puan ceza ile geçici karantinaya alındı.",
-                        level="WARNING",
-                        cooldown_sec=240
-                    )
+                        category="🧪 Darwin Karantina", symbol=sym,
+                        message=f"{sym}: arena kaydındaki kayıp nedeniyle sıralama puanına {float(pen):+.1f} ceza (süreli).",
+                        level="WARNING", cooldown_sec=1800)
             except Exception:
                 pass
 
-        # 2. Shame Protocol & Kasa Koruma
-        shame_file = BASE_DIR / "data" / "consecutive_loss_state.json"
-        if shame_file.exists():
-            try:
-                with open(shame_file, "r", encoding="utf-8") as f:
-                    sdata = json.load(f)
-                consec = int(sdata.get("consecutive_losses", 0))
-                if consec > 0:
-                    bot_thought_stream.add_throttled(
-                        category="🛡️ Kasa Kalkanı",
-                        symbol="RISK_ENGINE",
-                        message=f"Son işlemler sonrası Shame Protocol savunma kalkanı devrede (Kayıp Serisi: {consec}). Pozisyon katsayısı %50 korumalı, risk iştahı minimumda.",
-                        level="WARNING",
-                        cooldown_sec=180
-                    )
-                else:
-                    bot_thought_stream.add_throttled(
-                        category="🛡️ Kasa Kalkanı",
-                        symbol="RISK_ENGINE",
-                        message="Portföy sermaye kalkanı devrede. Günlük maksimum kayıp ve marjin tavanı optimal korumada.",
-                        level="INFO",
-                        cooldown_sec=300
-                    )
-            except Exception:
-                pass
-
-        # 3. Açık Pozisyonlar & Trailing Stop Nöbetçisi
-        open_positions = [p for p in live_trade_manager.positions.values() if p.status == "OPEN"]
-        if open_positions:
-            for p in open_positions[:3]:
-                sym = p.symbol
-                pnl = float(p.unrealized_pnl_pct or 0.0)
-                if pnl >= 1.0:
-                    bot_thought_stream.add_throttled(
-                        category="🎯 Trailing Kâr Kilidi",
-                        symbol=sym,
-                        message=f"{sym} pozisyonunda kâr +%{pnl:.2f}. Trailing Stop başabaş seviyesine çekilerek kâr güvenceye alındı.",
-                        level="SUCCESS",
-                        cooldown_sec=120
-                    )
-                elif pnl < -1.5:
-                    bot_thought_stream.add_throttled(
-                        category="🛡️ Pozisyon Koruyucu",
-                        symbol=sym,
-                        message=f"{sym} (%{pnl:.2f}) dinamik ATR bandında seyrediyor. Panik satışına izin verilmiyor, piyasa yapıcı süpürmesi engelleniyor.",
-                        level="WARNING",
-                        cooldown_sec=120
-                    )
-                else:
-                    bot_thought_stream.add_throttled(
-                        category="💼 Pozisyon Nöbetçisi",
-                        symbol=sym,
-                        message=f"{sym} aktif pozisyonu (%{pnl:.2f}) gözetim altında. Order-book derinliği ve taker emir dengesi takip ediliyor.",
-                        level="INFO",
-                        cooldown_sec=180
-                    )
-            
-            # Korelasyon Kalkanı
-            crypto_cnt = len([p for p in open_positions if p.market == "CRYPTO" or "USDT" in p.symbol])
-            stock_cnt = len(open_positions) - crypto_cnt
-            bot_thought_stream.add_throttled(
-                category="🛑 Korelasyon Kalkanı",
-                symbol="GLOBAL",
-                message=f"Aynı piyasada maksimum 3 pozisyon kotası devrede (Kripto: {crypto_cnt}, Hisse: {stock_cnt}). Sektörel aşırı risk alımı kilitlendi.",
-                level="INFO",
-                cooldown_sec=300
-            )
-
-        # 4. Seans ve Piyasa Rejimi
+        # 2. Kayıp serisi ve GERÇEK lot çarpanı (kelly_criterion kuralının aynısı: son 3 gerçek işlem zararsa 0.25x)
         try:
-            from services.risk_engine.market_hours import is_market_open
-            nasdaq_open = is_market_open("NASDAQ")
-            if nasdaq_open:
+            real = [t for t in (live_trade_manager.trade_history or []) if not t.get("is_shadow")]
+            last3 = real[:3]
+            if len(real) >= 5 and len(last3) == 3 and all(float(t.get("net_pnl", 0.0)) < 0 for t in last3):
                 bot_thought_stream.add_throttled(
-                    category="🦅 NASDAQ Seansı",
-                    symbol="WALL_STREET",
-                    message="Amerikan seansı açık. Kapanış öncesi 30 dk gap defansı ve kurumsal hacim hareketleri taranıyor.",
-                    level="INFO",
-                    cooldown_sec=300
-                )
-            else:
+                    category="🛡️ Kasa Kalkanı", symbol="RISK_ENGINE",
+                    message=f"Son 3 gerçek işlem zararla kapandı ({', '.join(str(t.get('symbol')) for t in last3)}): yeni pozisyon lot çarpanı 0.25x.",
+                    level="WARNING", cooldown_sec=1800)
+        except Exception:
+            pass
+
+        # 3. Açık pozisyonlar — pozisyon nesnesindeki GERÇEK stop/kâr-kilidi durumu
+        open_positions = [p for p in live_trade_manager.positions.values() if p.status == "OPEN"]
+        for p in open_positions[:3]:
+            pnl = float(p.unrealized_pnl_pct or 0.0)
+            sl, tp = float(p.stop_loss_price or 0.0), float(p.target_profit_price or 0.0)
+            state = "kâr kilidi (trailing) aktif" if p.trailing_stop_activated else ("stop başabaşa çekildi" if p.break_even_activated else "ilk stop yerinde")
+            bot_thought_stream.add_throttled(
+                category="💼 Pozisyon Nöbetçisi", symbol=p.symbol,
+                message=f"{p.symbol} %{pnl:+.2f} | stop {sl:g} | hedef {tp:g} | {state}.",
+                level="SUCCESS" if pnl >= 1.0 else ("WARNING" if pnl < -1.5 else "INFO"), cooldown_sec=600)
+        if open_positions:
+            try:
+                from routers.market_router import SHADOW_QUOTA, SHADOW_TOTAL_MAX
+                cnt = {"CRYPTO": 0, "NASDAQ": 0, "BIST": 0}
+                for p in open_positions:
+                    mk = "CRYPTO" if ("USDT" in p.symbol or p.market == "CRYPTO") else ("BIST" if p.market == "BIST" else "NASDAQ")
+                    cnt[mk] += 1
                 bot_thought_stream.add_throttled(
-                    category="🌙 Seans Nöbeti",
-                    symbol="WALL_STREET",
-                    message="NASDAQ seans dışı. Vadeli endeksler (NQ) ve gece spread genişlemeleri arka planda izleniyor.",
-                    level="INFO",
-                    cooldown_sec=300
-                )
+                    category="🛑 Pozisyon Kotası", symbol="GLOBAL",
+                    message=f"Açık gerçek pozisyon: kripto {cnt['CRYPTO']}, NASDAQ {cnt['NASDAQ']}, BIST {cnt['BIST']} "
+                            f"(gölge arena kotası {SHADOW_QUOTA['CRYPTO']}/{SHADOW_QUOTA['NASDAQ']}/{SHADOW_QUOTA['BIST']}, toplam {SHADOW_TOTAL_MAX}).",
+                    level="INFO", cooldown_sec=1800)
+            except Exception:
+                pass
+
+        # 4. Seans — market_hours'un kendi mesajı (uydurma 'NQ vadeli izleniyor' yok)
+        try:
+            from services.risk_engine.market_hours import market_hours_validator
+            ok_, msg_, det_ = market_hours_validator.is_market_open("NASDAQ")
+            bot_thought_stream.add_throttled(
+                category="🦅 NASDAQ Seansı", symbol="WALL_STREET",
+                message=f"{msg_} (oturum: {det_.get('session', '?')}; akış 15 dk gecikmeli).",
+                level="INFO", cooldown_sec=1800)
         except Exception:
             pass
     except Exception:
         pass
-
 
 _thought_stream_cache = {"ts": 0.0, "data": None}
 

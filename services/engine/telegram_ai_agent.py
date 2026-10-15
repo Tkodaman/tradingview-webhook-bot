@@ -114,6 +114,12 @@ Kurallar:
 - Kuru ve cansız bir robot gibi değil; savaş meydanında strateji çizen, olasılıkları masaya yatıran bir Karargah Kurmayı gibi konuş.
 - Kararsızlık yok, çakışma yok. Fikrini net ve keskin savun. İhtimalleri değerlendir ve 'Bizim Otonom Kalkanımız bu senaryoda şöyle yapar' tarzında derinlik kat.
 """
+try:
+    from services.ai.llm_gateway import with_evidence_rule as _wer
+    SYSTEM_PROMPT = _wer(SYSTEM_PROMPT)   # tek geçidin 'kanıt kartı' kuralı: bağlamda olmayan sayı/olay üretme
+except Exception:
+    pass
+
 
 ARMED_STATE_FILE = "bot_armed_state.json"
 PENDING_TRADES_FILE = "pending_trades.json"

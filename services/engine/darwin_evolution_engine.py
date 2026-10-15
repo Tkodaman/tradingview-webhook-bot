@@ -696,7 +696,16 @@ class DarwinEvolutionEngine:
             min_xr = guard_rules.get("min_xray_ratio", 1.15)
 
             if norm_score < min_score or volume_ratio < min_vol or xray_ratio < min_xr:
-                return False, f"🛡️ DEFANS MODU (ÇÖKÜŞ KORUMASI): Piyasa çöküş rejiminde. Skor ({norm_score:.1f} < {min_score}) veya Hacim ({volume_ratio:.1f}x < {min_vol}x) veya XR ({xray_ratio:.2f} < {min_xr}) yetersiz, nakitte beklendi.", {"status": "WAIT_IN_CASH"}
+                # Yalnız GERÇEKTEN eksik kalan şartlar yazılır (eskiden üçü birden '<' ile yazılıyordu: 'Skor 127.8 < 80.0' gibi yanlış cümle)
+                _fails = []
+                if norm_score < min_score:
+                    _fails.append(f"skor {norm_score:.1f} < {min_score:.1f}")
+                if volume_ratio < min_vol:
+                    _fails.append(f"hacim {volume_ratio:.2f}x < {min_vol:.2f}x")
+                if xray_ratio < min_xr:
+                    _fails.append(f"XR {xray_ratio:.2f} < {min_xr:.2f}")
+                return False, (f"🛡️ DEFANS MODU: Darwin duruşu GUARD (evrim motorunun kendi rejim kararı; kayıp korumasının rejim etiketinden "
+                               f"farklı olabilir). Eksik şart: {', '.join(_fails)} — nakitte beklendi."), {"status": "WAIT_IN_CASH"}
 
             return True, f"🛡️ DEFANS MODU ONAYLI ELİT DİP DÖNÜŞÜ ({clean_sym}): Skor {norm_score:.1f}, Hacim {volume_ratio:.1f}x, XR {xray_ratio:.2f}. Kontrollü defansif alım.", {
                 "capital_mult": 0.4,

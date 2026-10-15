@@ -125,6 +125,12 @@ def to_eastern(now_utc: datetime) -> datetime:
     return (now_utc + timedelta(hours=off)).replace(tzinfo=timezone(timedelta(hours=off)))
 
 
+# BIST resmi tatil / yarım gün takvimi (kayan dini bayramlar her yıl elle güncellenmelidir; TAKVİM YOKSA hafta içi her gün açık sayılır).
+# Tatilde TradingView 'volume' dünün toplamında dondurulur: eskiden saatler içinde sahte 'kurumsal alım' ve ALLOW_ENTRY üretirdi.
+BIST_HOLIDAYS = {"2026-10-29"}                                         # Cumhuriyet Bayramı (2027 takvimi eklenmeli)
+BIST_HALF_DAYS = {"2026-10-28": 12 * 60 + 30}                          # Cumhuriyet Bayramı arifesi: seans 12:30'da biter
+
+
 def get_us_session(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
     """
     Saf ABD hisse seansı bilgisi (POLİTİKA İÇERMEZ).
@@ -300,14 +306,19 @@ class MarketHoursValidator:
         if market == "BIST":
             if weekday >= 5:
                 return False, "🔴 PİYASA KAPALI: Hafta sonu.", {
-                    "market": "BIST", "is_open": False, "reason": "WEEKEND", "trt_time": current_time_str}
-            if not (10 * 60 <= current_minute <= 18 * 60 + 5):
+                    "market": "BIST", "is_open": False, "reason": "WEEKEND", "session": "CLOSED", "trt_time": current_time_str}
+            _d = trt.strftime("%Y-%m-%d")
+            if _d in BIST_HOLIDAYS:
+                return False, "🔴 BIST KAPALI: Resmi tatil.", {
+                    "market": "BIST", "is_open": False, "reason": "HOLIDAY", "session": "CLOSED", "trt_time": current_time_str}
+            _bist_close = BIST_HALF_DAYS.get(_d, 18 * 60 + 5)
+            if not (10 * 60 <= current_minute <= _bist_close):
                 return False, f"🔴 BIST KAPALI: Seans dışı (10:00-18:05 TSİ). Şu an: {current_time_str} TSİ", {
-                    "market": "BIST", "is_open": False, "reason": "OUTSIDE_HOURS", "trt_time": current_time_str}
+                    "market": "BIST", "is_open": False, "reason": "OUTSIDE_HOURS", "session": "CLOSED", "trt_time": current_time_str}
             if not for_exit and current_minute < 10 * 60 + 30:
                 rem = (10 * 60 + 30) - current_minute
                 return False, f"🛑 FIRTINA KALKANI: BIST açılışının ilk 30 dakikası. Kalan: {rem} dk.", {
-                    "market": "BIST", "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "trt_time": current_time_str}
+                    "market": "BIST", "is_open": False, "reason": "SESSION_OPEN_COOLDOWN", "session": "REGULAR", "trt_time": current_time_str}
             return True, f"🟢 BIST Seansı Açık ({current_time_str} TSİ)", {
                 "market": "BIST", "is_open": True, "session": "REGULAR", "trt_time": current_time_str}
 

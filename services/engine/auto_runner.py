@@ -1017,7 +1017,8 @@ class TradingViewAutoStrategyRunner:
                 logger.info(f"🚀 [FLASH IMPULSE] {sym} Kurumsal İmpuls Dalgası Onaylandı (Vol: {vol_ratio:.1f}x, CMF: {cmf_val:.2f})! İmpuls Kapısı Açıldı (+14 Puan).")
                 bot_thought_stream.add_throttled(
                     "🚀 FLASH IMPULSE", sym,
-                    f"Komutanım, {sym} tahtasında kurumsal bir fırlama (İmpuls) başladı! Hacim {vol_ratio:.1f}x, CMF {cmf_val:.2f} ile teyitli. Trene ilk vagondan biniyorum!",
+                    f"{sym}: yeşil mumda hacimli yükseliş (hacim {vol_ratio:.1f}x, CMF {cmf_val:+.2f}, iğne %{max(0.0, pk_dd):.1f}) — skora +14. "
+                    f"Alıcının kurumsal olup olmadığı ölçülemez; giriş kararı diğer kapılara bağlı.",
                     "SUCCESS", cooldown_sec=300
                 )
 
@@ -1030,7 +1031,9 @@ class TradingViewAutoStrategyRunner:
             # 1. 0 <= chg_pct < 1.5 -> Fiyat eksiye düşmemiş, yatay veya hafif yeşil.
             # 2. bid_ask_ratio >= 0.55 -> Giren devasa hacim, ALICI (Buy Wall) baskısı. Satış değil!
             # 3. 55 <= rsi <= 68 -> Trend momentumu boğa tarafında tırmanışa geçmiş.
-            if 0.0 <= chg_pct < 1.5 and vol_ratio >= 1.5 and 55.0 <= rsi <= 68.0 and bid_ask_ratio >= 0.55:
+            # [R16] bid_ask_ratio GERÇEK emir defteri değildi (hacimden türetilmiş vekil; artık None -> 0.5): 'derinlikte balina' ölçülemiyor.
+            # Gerçek derinlik verisi bağlanana kadar bu dal KAPALI (sahte kanıtla +15 verilmez).
+            if data.get("bid_ask_ratio") is not None and 0.0 <= chg_pct < 1.5 and vol_ratio >= 1.5 and 55.0 <= rsi <= 68.0 and bid_ask_ratio >= 0.55:
                 is_foresight_early_jump = True
                 score += 15.0  # +15 çok güçlü bir itici güçtür ama ML veya Direnç bloklarını (Trap) tamamen körü körüne delmez.
                 logger.info(f"🔮 [FORESIGHT PRE-BREAKOUT] {sym} Piyasadan önce balina ALIMI saptandı (Bid/Ask: %{bid_ask_ratio*100:.1f})! Erkenden atlanıyor (+15 Puan).")
@@ -1046,14 +1049,17 @@ class TradingViewAutoStrategyRunner:
             is_dark_pool = False
             # Fiyat adeta donmuş (-0.5 ile +0.5 arası) ancak hacim son 20 mumun 5 KATINDAN FAZLA!
             # Bu durum perakende (küçük) yatırımcı olamaz, devasa OTC (tezgah altı) kurumsal balina alımıdır.
+            # [R16] 'Karanlık havuz' borsa verisinden ÖLÇÜLEMEZ (OTC/dark pool akışı bağlı değil). Fiyat yatay + hacim >=5x yalnız bir
+            # ANOMALİDİR, yön bilgisi taşımaz. 75 günlük Binance geri testinde 'yüksek hacim + yatay fiyat' örneklerinde +%4 net isabeti
+            # ~%0-1 çıktı (tools/early_catch_backtest.py): eski +30 'kesin onay' puanı kanıtsızdı -> puan 0, yalnız gözlem notu.
             if abs(chg_pct) <= 0.5 and vol_ratio >= 5.0 and rsi < 65.0:
                 is_dark_pool = True
-                score += 30.0  # Çok nadir ve kesin bir fırsat! Kesin Onay (Sniper)
-                logger.info(f"🌑 [DARK POOL DETECTED] {sym} tahtasında fiyat sabit ama Hacim {vol_ratio}x patladı! Kurumsal Akümülasyon seziyorum (+30 Puan).")
+                logger.info(f"[HACİM ANOMALİSİ] {sym}: fiyat yatay (%{chg_pct:.2f}) ama hacim {vol_ratio:.1f}x — yön teyitsiz, puan verilmedi.")
                 bot_thought_stream.add_throttled(
-                    "🌑 Karanlık Havuz (Dark Pool)", sym, 
-                    f"Komutanım, {sym} tahtasında inanamayacağınız bir anormallik var. Fiyat yatay (%{chg_pct:.2f}) ama hacim normalin {vol_ratio:.1f} KATI! Devasa bir fon veya kurumsal balina kimseye çaktırmadan mal topluyor. Radarı delip geçiyorum!", 
-                    "SUCCESS", cooldown_sec=600
+                    "🌑 Hacim Anomalisi", sym,
+                    f"{sym}: fiyat yatay (%{chg_pct:+.2f}) ama hacim normalin {vol_ratio:.1f} katı. Alıcı mı satıcı mı belli değil; "
+                    f"geri testte bu kalıbın isabeti çok düşük — puan verilmedi, yön teyidi bekleniyor.",
+                    "INFO", cooldown_sec=1800
                 )
 
             # =========================================================
@@ -1901,56 +1907,17 @@ class TradingViewAutoStrategyRunner:
             rsi = best["rsi"]
             vol = best["vol"]
             
-            reasons = []
-            if rsi <= 35: reasons.append("fiyatı dibi gördü (aşırı satım)")
-            elif 35 < rsi <= 50: reasons.append("dipten dönüş (toparlanma) sinyalleri veriyor")
-            elif rsi > 70: reasons.append("fiyatı çok şişmiş durumda (aşırı alım), tepeden girmemek için temkinliyim")
-            
-            if vol > 1.2: reasons.append("arkada sessiz bir kurumsal hacim (balina) girişi tespit ettim")
-            
-            reason_str = ", ayrıca ".join(reasons) if reasons else "gelişmeleri yakından izliyorum"
+            # [R16] Eskiden rastgele kalıp cümleler + ölçülmeyen iddialar yazılıyordu (hacim>1.2 için 'kurumsal balina girişi' iddiası
+            # için, "fiyatı dibi gördü" RSI<=35 için, "ML motorundan son teyit bekliyorum", skor 35'lik ölçekte iken "x/8"). Artık yalnız
+            # ölçülen değerler ve GERÇEK engel cümleye girer; aynı girdiye her seferinde aynı cümle (deterministik).
             block_r = best.get("block_reason", "")
-            if block_r:
-                reason_str += f", ancak şu an {block_r} olduğu için eyleme geçemiyorum"
-            
-            import random
-            
-            # Rastgele cümle kalıpları ile zenginleştirilmiş dil yapısı
-            intros_high_score = [
-                "Selam Admin. Piyasayı taradım ve şu an en çok dikkatimi çeken 'Potansiyel Aday' varlık",
-                "Admin, algoritmalarım alarm veriyor. Şu an pusuda izlediğim ana hedef",
-                "Tüm piyasayı eledim ve şu an izleme listemin (Watchlist) en tepesindeki kurulum",
-                "Admin, radarıma çok güçlü bir sinyal takıldı ancak tetiğe basmak için onay bekliyorum:"
-            ]
-            
-            intros_low_score = [
-                "Admin, fırsat havuzunda henüz tam olgunlaşmamış izlemeye aldığım varlıklardan biri",
-                "Şu an arka planda sessizce takip ettiğim (işlem açmadığım) tahta",
-                "Piyasada henüz net bir kırılım yok, pusudayım. Sadece potansiyel gördüğüm varlık",
-                "Admin, henüz tetiğe basmak için erken, sadece gözüm üzerinde:"
-            ]
-            
-            outros_high_score = [
-                "Sahte kırılıma (fakeout) düşmemek için Yüce Divan ve bütçe (cephane) onayı bekliyorum.",
-                "Hacim teyidi ve Konsey onayı geldiği an tetiğe basıp işlemi Aktif Pozisyonlara düşüreceğim.",
-                "Risk/Ödül oranı şu an iyi. Karar aşamasındayım, şartlar 100% olursa işleme gireceğim.",
-                "Makine Öğrenimi motorumdan son teyidi bekliyorum, onay gelirse işlem listesinde (Hedeflerde) göreceksiniz."
-            ]
-            
-            outros_low_score = [
-                "Tam bir güvenli kırılım (breakout) teyidi alamadığım için eyleme geçmeden beklemedeyim.",
-                "Piyasa yapıcıların (Smart Money) ayak izlerini daha net görmem gerekiyor.",
-                "Volatility düşük, bu yüzden sermayeyi riske atmak yerine izlemeyi tercih ediyorum.",
-                "Şartların biraz daha olgunlaşmasını beklemek en mantıklısı."
-            ]
-            
-            sc_clamped = max(0.0, min(8.0, sc))
-            intro = random.choice(intros_high_score if sc >= 2.0 else intros_low_score)
-            outro = random.choice(outros_high_score if sc >= 2.0 else outros_low_score)
+            rsi_note = ("aşırı satım bölgesi (dönüş teyidi yok)" if rsi <= 35 else
+                        ("aşırı alım bölgesi (tepeden alım riski)" if rsi > 70 else "nötr RSI bölgesi"))
+            status = (f"henüz girilmedi: {block_r}" if block_r else
+                      ("giriş kapıları değerlendiriliyor (kota, kayıp koruması, son kural kontrolü)" if sc >= 2.0 else "skor giriş eşiğinin altında, izlemede"))
             styled_sym = f"<b>{sym}</b>"
-            
-            # Dinamik düşünce metni oluştur
-            thought = f"{intro} {styled_sym} (YZ Skoru: {sc_clamped:.1f}/8). Bu varlıkta {reason_str}. {outro}"
+            thought = (f"{styled_sym} izleme listesinin başında: otonom skor {sc:.1f}, RSI {rsi:.1f} ({rsi_note}), hacim {vol:.2f}x. "
+                       f"Durum: {status}.")
             
             if sc >= 2.0:
                 if sym not in self.virtual_paper_trades and sym not in live_trade_manager.positions:

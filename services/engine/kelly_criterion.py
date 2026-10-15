@@ -28,7 +28,10 @@ class KellyCriterionEngine:
         # ADL (Auto-Deleveraging) Intraday Drawdown Soğutması
         recent_3 = trade_history[:3]
         if len(recent_3) == 3 and all(float(t.get("net_pnl", 0.0)) < 0 for t in recent_3):
-            logger.error("[ADL DEVRE KESİCİ] Üst üste 3 zarar! Sistem Soğutma Modunda (Cooldown). İntikam işlemi kalkanı devrede. Lot Çarpanı: 0.25x")
+            _key = tuple(str(t.get("symbol")) + str(t.get("net_pnl")) for t in recent_3)
+            if getattr(self, "_adl_logged", None) != _key:      # eskiden HER çağrıda (saniyede birkaç kez) aynı satır yazılıyordu
+                self._adl_logged = _key
+                logger.error("[ADL DEVRE KESİCİ] Üst üste 3 zarar! Sistem Soğutma Modunda (Cooldown). İntikam işlemi kalkanı devrede. Lot Çarpanı: 0.25x")
             return 0.25
             
         wins = 0

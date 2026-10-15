@@ -1,4 +1,5 @@
 from core.logger import logger
+import os
 import time
 import asyncio
 from fastapi import APIRouter
@@ -41,6 +42,32 @@ def speak_turkish(text):
         pass
 # Kisa cache — karar matrix'i dashboard'da stale görünmesin (6 sn optimum stabil akış)
 _matrix_cache = {"data": None, "ts": 0}
+# Gölge arena pozisyon kotaları (TEK KAYNAK: düşünce akışı/panel bu sayıları buradan okur; metne sabit sayı yazılmaz)
+SHADOW_QUOTA = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
+SHADOW_TOTAL_MAX = 10
+_ext_sig_cache = {"ts": 0.0, "data": {}}
+
+
+def _external_signals() -> dict:
+    """news_pulse'un yazdığı sembol başına haber/SOSYAL nabız (data/external_signals.json; tanh -1..+1). 60 sn önbellek.
+    GÖZLEM: sıralama puanına ETKİSİZ (etkisi tahta etiketleriyle ölçülene kadar); yoksa {}."""
+    now = time.time()
+    if now - _ext_sig_cache["ts"] < 60.0:
+        return _ext_sig_cache["data"]
+    data = {}
+    try:
+        import json as _json
+        p = os.path.join(os.getcwd(), "data", "external_signals.json")
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as fh:
+                data = _json.load(fh) or {}
+    except Exception:
+        data = {}
+    _ext_sig_cache.update(ts=now, data=data)
+    return data
+
+
+_thought_last_state = {}   # düşünce akışı: sembol -> (faz, rütbe, giriş-hazır) — yalnız değişim yazılır
 _CACHE_TTL = 6  # saniye (hızlı akış + sıfır CPU yığılması)
 _matrix_lock = asyncio.Lock()
 _score_history = {}  # { "AAPL": [(timestamp, score), ...], ... }
@@ -726,6 +753,7 @@ async def get_live_buy_sell_wait_matrix():
             "xray_imbalance": data.get("xray_imbalance"),
             "xray_source": data.get("xray_source"),
             "mtf_raw": data.get("mtf"),
+            "data_delay_s": data.get("data_delay_s", 0),
             "adx": adx_value if data.get("adx") is not None else None,
             "cmf": cmf_value if data.get("cmf") is not None else None,                    # ← Kurumsal para akışı
             "atr_pct": atr_pct_value if data.get("atr_pct") is not None else None,             # ← Dinamik TP için ATR
@@ -955,10 +983,13 @@ async def get_live_buy_sell_wait_matrix():
         if   adx >= 40: adx_raw = 1.0
         elif adx >= 25: adx_raw = (adx - 25) / 15.0
         else:           adx_raw = adx / 50.0  # Zayıf trend
+        # [R16] ADX yönsüzdür: güçlü DÜŞÜŞ trendi (SuperTrend aşağı) tam trend puanı almaz (düşen bıçak 'güçlü trend' sayılmasın).
+        adx_raw *= (1.0 if supertrend_b else 0.3)
         tech_score += adx_raw * 0.35  # ADX dilim içi %35
+        _not_falling = (chg_pct >= -0.5 and cmf >= 0.0)   # aşırı satım/dip ödülleri yalnız para çıkışı olmayan, düşüşü durmuş varlıkta tam
 
         # Stoch K: Aşırı satımdan çıkış ve ideal bölge
-        if   stoch_k < 20:  stoch_raw = 0.7  # Aşırı satım (fırsat)
+        if   stoch_k < 20:  stoch_raw = 0.7 if _not_falling else 0.35  # Aşırı satım (fırsat) — düşüş sürüyorsa 'fırsat' değil
         elif stoch_k < 50:  stoch_raw = 1.0  # İdeal bölge
         elif stoch_k < 70:  stoch_raw = 0.7  # Normal
         else:               stoch_raw = 0.2  # Aşırı alım
@@ -970,7 +1001,7 @@ async def get_live_buy_sell_wait_matrix():
         # Gün içi fiyat pozisyonu: Alt %30 = fırsat, Üst %70+ = riskli
         if high > low:
             pos_range = (price - low) / (high - low)
-            if   pos_range <= 0.25: pos_raw = 1.0   # Dibe yakın = fırsat
+            if   pos_range <= 0.25: pos_raw = 1.0 if _not_falling else 0.5   # Dibe yakın = fırsat (yalnız düşüşü durmuşsa)
             elif pos_range <= 0.50: pos_raw = 0.75
             elif pos_range <= 0.75: pos_raw = 0.50
             else:                   pos_raw = 0.15  # Zirveye yakın = riskli
@@ -1226,6 +1257,8 @@ async def get_live_buy_sell_wait_matrix():
             state_bonus = +25.0
             decision = "BUY"
             try:
+                if m.get("decision_gate") != "ALLOW_ENTRY":
+                    raise LookupError("veri kapısı kapalı: düşünce akışına mesaj yazılmaz")   # DATA_BLOCKED varlık 'sıkışma/kırılım' mesajı üretmesin
                 from services.engine.bot_thought_stream import bot_thought_stream
                 bot_thought_stream.add_throttled(
                     "💎 SIKIŞMA PATLAMASI", sym,
@@ -1243,6 +1276,8 @@ async def get_live_buy_sell_wait_matrix():
             state_bonus = +16.0
             decision = "BUY"
             try:
+                if m.get("decision_gate") != "ALLOW_ENTRY":
+                    raise LookupError("veri kapısı kapalı: düşünce akışına mesaj yazılmaz")   # DATA_BLOCKED varlık 'sıkışma/kırılım' mesajı üretmesin
                 from services.engine.bot_thought_stream import bot_thought_stream
                 bot_thought_stream.add_throttled(
                     "🚀 TAZE KIRILIM", sym,
@@ -1301,6 +1336,11 @@ async def get_live_buy_sell_wait_matrix():
             decision = "WAIT"
 
         # ── SKOR VE HİSTEREZİS DÜZELTME (ANALİZ FELCİ VE UÇURUM CEZALARI KALDIRILDI) ──
+        # [R16] DÜŞEN BIÇAK: PANIC eşiğine (-%3) varmamış ama hâlâ sert düşen (-%1.5 altı) NEUTRAL/PULLBACK varlık, aşırı-satım ve gün-dibi
+        # 'fırsat' puanlarıyla tier-1 listesinin tepesine çıkıyordu (RISK_OFF'ta liste düşenlerle doluyordu). Yükselmeye yakınlık ölçüsüne ters:
+        # sınırlı ceza. TAHMİN (ters ödüller kanıtla ayrıca ele alınacak); ölçülü ve yalnız tier<=1.
+        if tier == 1 and chg_pct < -1.5 and semantic_phase in ("NEUTRAL", "PULLBACK"):
+            state_bonus -= 8.0
         raw_score = base_raw_score + state_bonus
 
         # Asimetrik Hızlı Reaksiyon (Düşüşte anlık tepki, yükselişte 2 barlık teyit)
@@ -1320,21 +1360,16 @@ async def get_live_buy_sell_wait_matrix():
         # Tier=3 (ERKEN FÜZE/VCP) zaten state_bonus içinde +16/+18 aldı.
         # Runway bonusu artık YALNIZCA Tier=2 (BIRIKIM/GÖRECELI_GÜÇ) için çalışır.
         # Bu sayede ERKEN FÜZE çifte ödüllenmez, VCP ile adil rekabet edilir.
-        if runway_pct >= 5.0 and tier == 2:
+        # [R16] teşvik GERÇEK yola (ATR+duvarlar) bakar: eski runway_pct oynaklığın kendisini 'yol' sayıyordu (ATR>=%1.8 olan herkes geçiyordu).
+        if _rr["room"] >= 5.0 and tier == 2:
             smoothed_score += 4.0  # Tier-2 için runway teşvik (Tier-3 zaten max bonus aldı)
-        elif runway_pct >= 5.0 and tier == 3:
+        elif _rr["room"] >= 5.0 and tier == 3:
             smoothed_score += 1.5  # Sembolik onay — çifte ödül değil
         elif runway_pct < 3.0 and tier <= 1:
             smoothed_score *= 0.90  # Sadece düşük tier ve dar runway'de indiri — adil
 
-        # ── [KONSEY ÖNERİSİ +2 Ajan-1]: KÜMÜLATİF MOMENTUM TUTARLILIK BONUSU ────
-        # Bir varlık 2+ tick boyunca Tier>=2 koruyorsa +3.0 Tutarlılık Bonusu alır.
-        # Tek bar anlık spike yapıp düşen sahte kırılımlar bu bonusu asla kazanamaz.
-        prev_scores_for_bonus = _score_history.get(sym, [])
-        if len(prev_scores_for_bonus) >= 2 and tier >= 2:
-            # Son 2 skorun ortalaması da yüksekse tutarlı momentum onaylanmış demektir
-            if all(s >= 55.0 for s in prev_scores_for_bonus[-2:]):
-                smoothed_score += 3.0  # 🏆 Tutarlı Momentum Bonusu
+        # [R16] Eski 'tutarlılık +3' (2 TUR ~ saniyeler; gerçek zamanda anlamsızdı) KALDIRILDI: aynı kanıt aşağıdaki duvar-saatli KALICILIK
+        # puanıyla (+2/+3) zaten ödüllendiriliyor (çifte sayım + sıralama histerezisi: eski lider en fazla +8.5 alıyordu).
 
         # [R13] KALICILIK (duvar saati): kesintisiz podyum-uygun süre >= 2 dk +2, >= 5 dk +3. Tek tur spike bonus almaz.
         try:
@@ -1342,6 +1377,7 @@ async def get_live_buy_sell_wait_matrix():
             _pt = _pers.touch(sym, bool(tier >= 2 and m.get("decision_gate") == "ALLOW_ENTRY" and semantic_phase not in _fr.LATE_PHASES))
             smoothed_score += _pt["bonus"]
             m["persist_s"] = _pt["age_s"]
+            m["persist_bonus"] = _pt["bonus"]
         except Exception:
             m["persist_s"] = 0.0
         # [R14] ÖĞRENİLMİŞ HÜCRE PUANI: tahta etiketlerinden (faz/kalıcılık/gerçek yol/seans/piyasa yönü) kanıtlı kötü -3 / kanıtlı iyi +2, [-6,+4].
@@ -1363,7 +1399,8 @@ async def get_live_buy_sell_wait_matrix():
         darwin_boost = _fr.clamp_darwin_boost(_get_darwin_learned_boost(sym, market_name=m.get("market") or ""))  # sınırlı [-8,+5]
         smoothed_score += darwin_boost
         # [F11] Rölatif güç (4s, grup medyanına göre): sınırlı ±3 puan. Piyasadan iyi giden aday öne, geri kalan arkaya.
-        smoothed_score += _es.rs_points(_rs_) if _es is not None else 0.0
+        _rs_pts = _es.rs_points(_rs_) if _es is not None else 0.0
+        smoothed_score += _rs_pts
         # [R9] GERÇEK HABER PAYI: sembol bazlı gerçek haber (Yahoo/Google/KAP haberleri). Sınırlı [-4,+3], kanıt şartlı
         # (>=2 bilgilendirici haber, >=2 kaynak); haber yoksa 0. Tier kapısını değiştirmez; FOMO tavanından ÖNCE eklenir.
         try:
@@ -1385,6 +1422,10 @@ async def get_live_buy_sell_wait_matrix():
         m["news_pts"] = _nw["pts"]
         m["news_sources"] = _nw["sources"]
         m["news_top"] = (_nw["items"][0]["title"][:110] if _nw["items"] else None)
+        # SOSYAL NABIZ (Reddit/Bluesky/Telegram; news_pulse): yalnız GÖZLEM alanı — puana eklenmez, tahta kaydına yazılır (kanıt ölçümü)
+        _xs = _external_signals().get(str(sym).upper()) or {}
+        m["social_pulse"] = _xs.get("social")
+        m["news_pulse"] = _xs.get("news")
         if darwin_boost > 0:
             m["reason"] += f" | 🧬 DARWIN: 🏆+{darwin_boost:.1f}p"
         elif darwin_boost < 0:
@@ -1414,10 +1455,11 @@ async def get_live_buy_sell_wait_matrix():
             rank_key = min(rank_key, 28.0)
 
         # Sadece gerçek veri kesintisi durumunda skor bloke edilir
-        if m.get("decision_gate") in ("DATA_BLOCKED", "BLOCKED"):
+        if m.get("decision_gate") == "DATA_BLOCKED":
             ranking_score = 0.0
             confidence_score = 0.0
             rank_key = 0.0
+            # (decision_gate=="BLOCKED" = ölümcül tuzak: giriş kapalı kalır ama skor yukarıdaki 28 tavanıyla görünür; eskiden 0'a ezilip tavan ölü koddu)
             # Bloklu satır 'Konsolidasyon / yön bekleniyor' gibi sahte bir piyasa yorumu taşımaz: gerçek neden (eksik veri) görünür.
             _miss_txt = ", ".join(m.get("missing_fields") or []) or "güncel anlık görüntü"
             semantic_badge = "⛔ VERİ EKSİK"
@@ -1461,6 +1503,13 @@ async def get_live_buy_sell_wait_matrix():
             "price_change":  round(slice_change, 2),
             "ml_history":    round(slice_ml, 2),
             "data_quality":  round(slice_quality, 2),
+            # Karar izi (decision trace) için tabanın ÜSTÜNE eklenen kalemler: panel 'Neden bu sırada?' ve Co-Pilot bunları okur
+            "state_bonus":   round(state_bonus, 2),
+            "darwin":        round(darwin_boost, 2),
+            "rel_strength":  round(_rs_pts, 2),
+            "persist":       round(float(m.get("persist_bonus") or 0.0), 2),
+            "cell":          round(float(m.get("cell_pts") or 0.0), 2),
+            "mtf_trigger":   round(float((m.get("mtf") or {}).get("boost_pts") or 0.0), 2),
         }
         
         # ── OTONOM GÖLGE ARENA ENJEKSİYONU (Canlı Paper Trading - Gerçek Para Disiplini) ──
@@ -1488,9 +1537,9 @@ async def get_live_buy_sell_wait_matrix():
 
                 # KOTA DİSİPLİNİ: Max 4 Kripto, Max 4 NASDAQ, Max 2 BIST (Toplam Max 10 Elit Varlık)
                 market_quota_available = (
-                    (market == "CRYPTO" and crypto_open < 4 and not is_crypto_night_locked) or
-                    (market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open < 4) or
-                    (market == "BIST" and bist_open < 2)
+                    (market == "CRYPTO" and crypto_open < SHADOW_QUOTA["CRYPTO"] and not is_crypto_night_locked) or
+                    (market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open < SHADOW_QUOTA["NASDAQ"]) or
+                    (market == "BIST" and bist_open < SHADOW_QUOTA["BIST"])
                 )
 
                 # ASLA TEPEDEN / İĞNEDEN ALIM YOK: FOMO, Geç Kalınmışlık, Aşırı Tepeye Yakınlık veya Tuzak Filtresi
@@ -1539,7 +1588,7 @@ async def get_live_buy_sell_wait_matrix():
                     not _radar_block and
                     _mh_open and
                     not is_already_open and
-                    total_open < 10 and
+                    total_open < SHADOW_TOTAL_MAX and
                     market_quota_available and
                     is_pure_candidate and
                     _lg_ok and _lg_cool <= 0 and _edge_ok
@@ -1657,6 +1706,8 @@ async def get_live_buy_sell_wait_matrix():
                 "badge": "🔮 DİP AVCISI",
                 "reason": rev_status,
                 "is_reversal": True,
+                # Açık kapı: düşen/veri-doğrulanmamış dip kaydı varsayılan 'ALLOW_ENTRY' ile podyum-uygun sayılmasın (yalnız kill-switch + pozitif tepki).
+                "decision_gate": "ALLOW_ENTRY" if (rev_chg >= 0 and reversal_engine.is_active) else "BLOCKED",
                 "tier": 2 if (rev_chg >= 0 and reversal_engine.is_active) else 0,
                 "score": 0,
                 "momentum_phase": "PANIC_DUMP" if rev_chg < 0 else "REVERSAL_MONITOR",
@@ -1727,33 +1778,36 @@ async def get_live_buy_sell_wait_matrix():
         pass
 
     # ── BOT DÜŞÜNCE AKIŞI (CANLI KRİPTO FIRSAT BESLEMESİ) ──
-    # Kullanıcı Direktifi: "(a10) Bot Düşünce Akışı (Canlı) Kripto akışı bekleniyor. akmıyor fırsat varlıklar"
+    # Eskiden ilk 8 kripto her 90 sn'de tahtadaki gerekçenin AYNISIYLA akışa yazılıyordu (kutucuğun kopyası, 'düşünce' değil).
+    # Artık yalnız DURUM DEĞİŞİMİ yazılır: faz/rütbe/giriş-hazır değişti mi? İlk görülen varlık yalnız rütbe>=2 ise yazılır.
     try:
         from services.engine.bot_thought_stream import bot_thought_stream
         for rank_idx, c in enumerate(final_crypto[:8]):
             c_sym = c.get("symbol", "")
             if not c_sym:
                 continue
-            c_badge = c.get("badge", "KRİPTO")
+            c_tier = int(c.get("tier", 1) or 1)
+            c_phase = c.get("momentum_phase", "?")
+            c_ready = bool(c.get("entry_ready"))
+            prev = _thought_last_state.get(c_sym)
+            cur = (c_phase, c_tier, c_ready)
+            _thought_last_state[c_sym] = cur
+            if prev == cur or (prev is None and c_tier < 2):
+                continue
             c_conf = float(c.get("confidence_score", 0.0) or 0.0)
             c_chg = float(c.get("change_pct", 0.0) or 0.0)
-            c_vol = float(c.get("volume_ratio", 1.0) or 1.0)
-            c_cmf = float(c.get("cmf", 0.0) or 0.0)
-            c_reason = c.get("reason", "")
-            c_tier = int(c.get("tier", 1) or 1)
-
-            lvl = "SUCCESS" if c_tier >= 2 else ("INFO" if c_tier == 1 else "WARNING")
-            clean_ticker = c_sym.replace("USDT", "").replace("BINANCE:", "").replace("CRYPTO:", "")
-            msg = f"{c_reason} [Güven: %{c_conf:.1f} | 24s: %{c_chg:+.2f} | Hacim: {c_vol:.1f}x | CMF: {c_cmf:+.2f}]"
-
+            c_vol = c.get("volume_ratio")
+            c_cmf = c.get("cmf")
+            facts = f"Güven %{c_conf:.1f} | gün %{c_chg:+.2f} | hacim {('%.1fx' % c_vol) if c_vol is not None else '-'} | CMF {('%+.2f' % c_cmf) if c_cmf is not None else '-'}"
+            if prev is None:
+                head = f"#{rank_idx + 1} sıraya yarış adayı olarak girdi ({c_phase}, rütbe {c_tier})."
+            else:
+                head = f"#{rank_idx + 1}: {prev[0]} (rütbe {prev[1]}) → {c_phase} (rütbe {c_tier})" + (" — giriş-hazır" if c_ready and not prev[2] else "") + "."
             bot_thought_stream.add_throttled(
-                category=c_badge,
-                symbol=c_sym,
-                message=msg,
-                level=lvl,
-                cooldown_sec=90
-            )
-    except Exception as _bte:
+                category=c.get("badge", "KRİPTO"), symbol=c_sym,
+                message=f"{head} {c.get('reason', '')} [{facts}]",
+                level="SUCCESS" if c_tier >= 2 else ("INFO" if c_tier == 1 else "WARNING"), cooldown_sec=90)
+    except Exception:
         pass
 
     # === GLOBAL MACRO FORESIGHT (SESLİ ÖNSEZİ) ===
@@ -1821,6 +1875,14 @@ async def get_live_buy_sell_wait_matrix():
         "grouped": grouped_matrix,
         "matrix": matrix_results
     }
+    # Küresel olay/makro savunma seviyesi (şu an yalnız gölge arena GİRİŞİNİ durdurur; sıralama puanına bağlı DEĞİL — panelde açıkça gösterilir)
+    try:
+        from services.engine.macro_event_radar import macro_event_radar as _mer2
+        _df = _mer2.get_defense()
+        result["macro_defense"] = {"level": int(_df.get("level", 0)), "block_new_entries": bool(_df.get("block_new_entries")),
+                                   "reasons": list(_df.get("reasons") or [])[:2]}
+    except Exception:
+        pass
     # Son 2 saatin en çok yükselenleri + elenme nedenleri + kapı bazlı kanıt (hata panoyu düşürmez)
     try:
         from services.engine.missed_risers import missed_risers as _mr

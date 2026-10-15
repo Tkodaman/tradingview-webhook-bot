@@ -20,7 +20,7 @@ class CopilotRequest(BaseModel):
     api_key: Optional[str] = None
     include_context: bool = True
 
-def _build_system_context() -> str:
+def _build_system_context(user_text: str = "") -> str:
     # Portfolio statüsünü çek
     bal = live_trade_manager.account_balance
     cash = live_trade_manager.available_cash
@@ -45,6 +45,26 @@ def _build_system_context() -> str:
     except Exception:
         pass
 
+    # KARAR İZİ: kullanıcı mesajında geçen semboller için canlı matristen deterministik iz (Co-Pilot sayı uydurmasın)
+    trace_str = ""
+    try:
+        import re as _re
+        from routers.market_router import _matrix_cache
+        from services.engine.decision_trace import explain_from_cache
+        seen = set()
+        for tok in _re.findall(r"[A-Za-z0-9]{2,12}", user_text or ""):
+            t = tok.upper()
+            if t in seen or len(seen) >= 3:
+                continue
+            tr = explain_from_cache(_matrix_cache.get("data"), t)
+            if tr:
+                seen.add(t)
+                trace_str += "\n".join(tr["lines"]) + "\n"
+    except Exception:
+        pass
+    if not trace_str:
+        trace_str = "Mesajda canlı listedeki bir sembol yok."
+
     return f"""Sen 'Derin Masa'nın süper zeki Yapay Zeka Yardımcı Pilotusun (Co-Pilot).
 Görevin: Kullanıcıya kripto, borsa (BIST/NASDAQ) ve genel fon yönetimi konusunda en proaktif, net ve taktiksel tavsiyeleri vermek.
 Eğer analiz yaparsan, teknik (RSI, Trend, Hacim) ve temel (Psikoloji, Risk) detayları sentezle.
@@ -61,6 +81,9 @@ AKTİF POZİSYONLAR:
 SON 2 SAATİN EN ÇOK YÜKSELENLERİ (panel şeridi, elenme nedenleriyle):
 {mr_str}
 (Eşik önerisi yalnız kapı kanıtında n>=30 varsa yapılabilir; yoksa 'kanıt yetersiz' de.)
+
+KARAR İZİ (sorulan semboller; canlı matristen, kesin değerler — bunların dışında sayı UYDURMA, bilmiyorsan 'veri yok' de):
+{trace_str}
 ---
 """
 
@@ -73,7 +96,9 @@ async def chat_copilot_stream(req: CopilotRequest):
         if not model_name or "gemini" in model_name.lower():
             model_name = "gemini-flash-lite-latest" # Force upgrade legacy frontend requests to latest
             
-        system_prompt = _build_system_context() if req.include_context else None
+        _last_user = next((m.content for m in reversed(req.messages) if m.role == "user"), "")
+        from services.ai.llm_gateway import with_evidence_rule, astra_credentials
+        system_prompt = with_evidence_rule(_build_system_context(_last_user)) if req.include_context else with_evidence_rule("")
             
         async def event_generator():
             try:
@@ -108,8 +133,7 @@ async def chat_copilot_stream(req: CopilotRequest):
                     from openai import AsyncOpenAI
                     
                     # ai_chat_router.py'deki Pro key veya .env
-                    api_key = os.environ.get("OPENAI_API_KEY", "tc_live_fwiknvr71Xjb8pOjcqvTzNDHPpSo-ZgRHzFkFuBX6Nc")
-                    base_url = os.environ.get("OPENAI_API_BASE", "https://tokens.deployapp.space/v1")
+                    api_key, base_url = astra_credentials(prefer="openai")   # tek geçit (.env)
                     
                     client = AsyncOpenAI(api_key=api_key, base_url=base_url)
                     
