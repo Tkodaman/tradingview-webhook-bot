@@ -297,11 +297,23 @@ class DarwinEvolutionEngine:
 
         time_triggered = (time_elapsed >= TWO_HOURS_SECONDS)
         size_triggered = (size_growth >= TWO_MB_BYTES) or (current_size >= TWO_MB_BYTES and last_size == 0)
+        # Canlı kripto rejimi son sentezdekinden saparsa (ör. BOĞA -> YATAY) duruş 2 saat beklemeden güncellensin.
+        # 10 dk'lık taban: rejim kısa süre titrerse sentez fırtınası olmasın.
+        regime_drift = False
+        try:
+            from services.engine.market_regime_engine import regime_engine
+            live_crypto = regime_engine.current_regimes.get("CRYPTO")
+            snap = self.state.get("crypto_regime_snapshot")
+            regime_drift = bool(live_crypto and snap and live_crypto != snap and time_elapsed >= 600)
+        except Exception:
+            regime_drift = False
 
-        if force or time_triggered or size_triggered:
+        if force or time_triggered or size_triggered or regime_drift:
             trigger_reason = []
             if force:
                 trigger_reason.append("MANUEL TETİKLEME")
+            if regime_drift:
+                trigger_reason.append(f"KRİPTO REJİM SAPMASI ({self.state.get('crypto_regime_snapshot')} -> {live_crypto})")
             if time_triggered:
                 trigger_reason.append(f"2 SAAT SÜRE DOLDU ({int(time_elapsed//60)} dk)")
             if size_triggered:
@@ -462,6 +474,7 @@ class DarwinEvolutionEngine:
             crypto_regime = regime_engine.current_regimes.get("CRYPTO", "SIDEWAYS")
         except Exception:
             crypto_regime = "SIDEWAYS"
+        self.state["crypto_regime_snapshot"] = crypto_regime   # sapma tespiti için son sentez anındaki kripto rejimi
 
         if regime == "PANIC_CRASH" or (crypto_regime in ["CRASH", "BEAR"] and regime != "POST_CRASH_REBOUND"):
             active_stance = "GUARD"

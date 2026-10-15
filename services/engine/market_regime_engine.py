@@ -140,6 +140,8 @@ class MarketRegimeEngine:
             "BIST":   REGIME_SIDEWAYS,
         }
         self._last_update: float = 0.0
+        # Son hesabın girdileri: arayüzde ve teşhiste "neden bu rejim" görünsün
+        self.last_stats: dict = {}
 
     # ─────────────────────────────────────────────
     # REJIM HESAPLAMA
@@ -162,11 +164,14 @@ class MarketRegimeEngine:
                 groups[market].append(data)
 
         result = {}
+        self.last_stats = {}
         for market_key, items in groups.items():
             if not items:
                 result[market_key] = REGIME_SIDEWAYS
+                self.last_stats[market_key] = {"n": 0}
                 continue
             result[market_key] = self._classify(items, market_key)
+            self.last_stats[market_key] = self._stats(items)
 
         self.current_regimes = result
 
@@ -174,6 +179,21 @@ class MarketRegimeEngine:
             logger.info(f"[REGIME ENGINE] {mkt} -> {reg}")
 
         return result
+
+    @staticmethod
+    def _stats(items: list) -> dict:
+        n = len(items)
+        def avg(key, default):
+            vals = [float(d[key]) for d in items if d.get(key) is not None]
+            return round(sum(vals) / len(vals), 3) if vals else None
+        return {
+            "n": n,
+            "avg_rsi": avg("rsi", 50.0),
+            "avg_vol": avg("volume_ratio", 1.0),
+            "avg_cmf": avg("cmf", 0.0),
+            "avg_chg": avg("change_pct", 0.0),
+            "rsi_coverage": round(sum(1 for d in items if d.get("rsi") is not None) / n, 2),
+        }
 
     def _classify(self, items: list, market: str) -> str:
         """Verilen piyasa grubunun ortalamasina bakarak rejim dondurur."""

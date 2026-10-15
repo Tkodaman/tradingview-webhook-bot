@@ -229,8 +229,8 @@ def get_market_regime():
         from core.config import settings
         import time
 
-        # 60 saniyeden eskiyse yeniden hesapla
-        if time.time() - regime_engine._last_update > 60:
+        # 15 saniyeden eskiyse yeniden hesapla (panel 5 sn'de bir sorgular; eski 60 sn'lik önbellek rejimi 'donuk' gösteriyordu)
+        if time.time() - regime_engine._last_update > 15:
             regime_engine.compute_regime(live_trade_manager.market_prices)
 
         display = regime_engine.get_regime_display()
@@ -255,7 +255,8 @@ def get_market_regime():
             "regimes": display,
             "trade_profiles": profiles,
             "market_is_open": market_status,
-            "last_updated": regime_engine._last_update
+            "last_updated": regime_engine._last_update,
+            "stats": getattr(regime_engine, "last_stats", {}),
         }
     except Exception as e:
         import traceback

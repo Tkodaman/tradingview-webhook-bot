@@ -2050,15 +2050,19 @@ class LiveTradeManager:
                             p_info = rt_dict.get(pos.symbol) or rt_dict.get(pos.symbol.upper())
                             p_val = float(p_info.get("price", 0.0)) if isinstance(p_info, dict) else float(p_info or 0.0)
                             if p_val > 0:
-                                self.market_prices[pos.symbol] = {
+                                # Mevcut kaydı (RSI/CMF/hacim/MTF/değişim) KORU; eskiden tüm kayıt yeniden yazılıp bu alanlar siliniyordu
+                                # ve rejim ortalamasına change=0 / RSI=50 değerleri karışıyordu.
+                                rec = dict(self.market_prices.get(pos.symbol) or {})
+                                rec.update({
                                     "price": p_val,
-                                    "change_pct": 0.0,
-                                    "high": p_val,
-                                    "low": p_val,
-                                    "market": getattr(pos, "market", "CRYPTO"),
+                                    "high": max(float(rec.get("high") or 0.0), p_val),
+                                    "low": min(float(rec.get("low") or p_val), p_val),
+                                    "market": rec.get("market") or getattr(pos, "market", "CRYPTO"),
                                     "last_updated_ts": time.time(),
                                     "source": "BINANCE_LIVE"
-                                }
+                                })
+                                rec.setdefault("change_pct", 0.0)
+                                self.market_prices[pos.symbol] = rec
                                 search_sym = pos.symbol
                     except Exception:
                         pass

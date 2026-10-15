@@ -5484,7 +5484,11 @@
                             prf.style.color = '#64748b';
                         } else {
                             const entryStr = profile.entry_allowed ? '✅ Giriş AÇIK' : '🚫 Giriş KAPALI';
-                            prf.textContent = `${entryStr} | TP:%${profile.tp_pct} SL:%${profile.sl_pct} | Max:${profile.max_global_pos} pos`;
+                            // Girdi özeti: rejimin NEDEN seçildiği (n = veri sayısı, değişim/RSI/CMF ortalamaları)
+                            const st = (data.stats || {})[market] || {};
+                            const f = (v, d) => (v === null || v === undefined) ? '—' : Number(v).toFixed(d);
+                            const inputStr = st.n ? ` | n=${st.n} Δ%${f(st.avg_chg, 2)} RSI${f(st.avg_rsi, 0)} CMF${f(st.avg_cmf, 2)}` : '';
+                            prf.textContent = `${entryStr} | TP:%${profile.tp_pct} SL:%${profile.sl_pct} | Max:${profile.max_global_pos} pos${inputStr}`;
                             prf.style.color = profile.entry_allowed ? '#22c55e' : '#ef4444';
                         }
                     }
