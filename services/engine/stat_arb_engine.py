@@ -41,6 +41,10 @@ class StatisticalArbitrageEngine:
         """
         opportunities = []
         for pair_name, data in pairs_data.items():
+            # Girdi çift serisi ({"A": [...], "B": [...]}) olmalı. main.py tick sözlüğü (market_prices) veriyordu: her 5 dk
+            # "Hata: 'A'" basılıyordu ve motor hiç çalışmadı. Uyumsuz girdi sessizce atlanır (sahte fırsat üretilmez).
+            if not isinstance(data, dict) or not isinstance(data.get("A"), list) or not isinstance(data.get("B"), list):
+                continue
             z = self.calculate_z_score(data["A"], data["B"])
             
             if z >= self.z_score_threshold:
