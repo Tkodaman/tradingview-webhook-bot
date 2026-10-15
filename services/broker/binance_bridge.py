@@ -178,8 +178,16 @@ class BinanceTRClient:
             params["price"] = str(price)
             params["timeInForce"] = timeInForce
         data = self._sign_and_request("POST", "/open/v1/orders", params)
-        order_data = data.get("data", {})
-        order_data["orderId"] = order_data.get("orderId") or order_data.get("id") or int(time.time() * 1000)
+        # Borsa reddettiyse (code != 0) HATA fırlat. Eskiden hata yutulup zaman damgasından UYDURMA bir orderId ile 'başarılı'
+        # dönülüyordu: ör. NEAR_TRY kısmi satışı 'Incorrect Order Type' ile reddedildi ama yerel defter yarıyı satılmış ve
+        # $429 kâr alınmış sandı (coinler borsada kaldı).
+        if not isinstance(data, dict) or data.get("code", 0) != 0:
+            raise RuntimeError(f"Binance TR emri reddedildi: code={(data or {}).get('code')} msg={(data or {}).get('msg')}")
+        order_data = data.get("data") or {}
+        oid = order_data.get("orderId") or order_data.get("id")
+        if not oid:
+            raise RuntimeError(f"Binance TR emir yanıtında orderId yok: {data}")
+        order_data["orderId"] = oid
         return order_data
 
 

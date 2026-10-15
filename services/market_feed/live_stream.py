@@ -1439,6 +1439,10 @@ class LiveTradeManager:
         if not pos or pos.status != "OPEN" or pos.partial_profit_taken or getattr(pos, '_is_partial_locked', False):
             return
         
+        # Borsa reddettiyse 10 dk tekrar deneme (her döngüde aynı başarısız emir + log seli olmasın)
+        if time.time() - float(getattr(pos, "partial_fail_ts", 0.0) or 0.0) < 600.0:
+            return
+
         # RACE CONDITION (Duplicate Kayıt) Kilidi
         pos._is_partial_locked = True
 
@@ -1450,6 +1454,7 @@ class LiveTradeManager:
         close_qty = round(pos.quantity * ratio, 4)
         if close_qty <= 0 or close_qty >= pos.quantity:
             logger.warning(f"[BUG FIX] Kısmi kâr iptal edildi. close_qty ({close_qty}) mantıksız. Mevcut qty: {pos.quantity}")
+            pos._is_partial_locked = False        # kilit açık kalırsa bu pozisyonda bir daha kısmi kâr alınamıyordu
             return
 
         if pos.side == "BUY":
@@ -1465,15 +1470,19 @@ class LiveTradeManager:
             total_comm = comm_details["total_commission"]
         net_pnl = round(gross_pnl - total_comm, 2)
 
-        # Broker: gerçek kısmi satış emri (best-effort; hata olursa sadece lokal muhasebe güncellenir)
-        if pos.market in ["NASDAQ", "CRYPTO"]:
+        # Broker: kısmi satış emri. Kâğıt kripto pozisyonda broker'a HİÇ gidilmez (aynı coindeki gerçek bakiye satılırdı).
+        # Gerçek rotada emir başarısızsa yerel miktar ve kâr DEĞİŞMEZ (eskiden 'best-effort': hata yutulup kâr defterine yazılıyordu).
+        if pos.market in ["NASDAQ", "CRYPTO"] and not _sim_crypto(pos):
+            sent, err = False, None
             try:
                 from services.broker.factory import get_broker
                 target_broker_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                 broker = get_broker(target_broker_name)   # paper/live tek yerden (settings.paper_for) çözülür
-                
+
                 if target_broker_name == "BINANCE" and broker and getattr(broker, 'client', None):
-                    broker.place_market_order(pos.symbol, "SELL" if pos.side == "BUY" else "BUY", close_qty)
+                    res = broker.place_market_order(pos.symbol, "SELL" if pos.side == "BUY" else "BUY", close_qty)
+                    sent = isinstance(res, dict) and res.get("status") == "success"
+                    err = None if sent else (res or {}).get("message")
                 elif target_broker_name == "ALPACA" and broker and getattr(broker, 'api', None):
                     tif = "day"
                     broker.api.submit_order(
@@ -1483,8 +1492,17 @@ class LiveTradeManager:
                         type="market",
                         time_in_force=tif,
                     )
+                    sent = True
+                else:
+                    err = "broker bağlantısı yok"
             except Exception as e:
-                logger.warning(f"[KÂR KİLİDİ BROKER WARN] {pos.symbol} kısmi kâr emri iletilemedi: {e}")
+                err = str(e)
+            if not sent:
+                logger.error(f"🚨 [KÂR KİLİDİ İPTAL] {pos.symbol} kısmi satış borsada GERÇEKLEŞMEDİ ({err}). "
+                             f"Yerel miktar/kâr değiştirilmedi; pozisyon olduğu gibi izlenmeye devam ediyor.")
+                pos._is_partial_locked = False
+                pos.partial_fail_ts = time.time()
+                return
 
         net_usd = self._pnl_to_usd(pos, net_pnl)
         self.realized_pnl = round(self.realized_pnl + net_usd, 2)
@@ -2203,8 +2221,10 @@ class LiveTradeManager:
                         if not pos.partial_profit_taken:
                             logger.info(f"🚀 [MOONBAG / KÂR KİLİDİ] {pos.symbol} Ana hedefe (TP: ${pos.target_profit_price}) ulaştı! %50 Kâr cebe atılıyor (Golden Lock), kalan %50 Giriş Fiyatına (Breakeven) kilitlenip trendin sonuna kadar koşmaya bırakılıyor.")
                             self._take_partial_profit(pos_id, ratio=0.50)
-                            # Kalan %50'yi uzaya bırak (Sanal TP'yi çok uzağa taşı ki sadece iz sürücü stop çıkarsın)
-                            pos.target_profit_price = round(pos.entry_price * 1.50, 8) # %50 daha yukarı
+                            # Kalan %50'yi uzaya bırak — YALNIZ kısmi satış GERÇEKLEŞTİYSE. (Eskiden sonuç kontrol edilmeden TP +%50'ye
+                            # taşınıyordu: borsa satışı reddedince pozisyon tam miktarla, hedefsiz 'moonbag' moduna düşüyordu.)
+                            if pos.partial_profit_taken:
+                                pos.target_profit_price = round(pos.entry_price * 1.50, 8) # %50 daha yukarı
                             continue
                         else:
                             # Zaten partial aldıysa ve "uzay" TP'sine de çarptıysa komple kapat
