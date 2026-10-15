@@ -1099,11 +1099,13 @@ class LiveTradeManager:
         # 🎯 DİJİTAL İKİZ KASA DİSİPLİNİ & DARWİN ARENA KÜMÜLATİF TEST ROTASYONU
         now_trt_h = (datetime.now(timezone.utc).hour + 3) % 24
         clean_upper = symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
-        if market == "CRYPTO" and (2 <= now_trt_h < 5) and clean_upper not in ("BTCUSDT", "ETHUSDT", "BTC", "ETH"):
+        is_darwin = bypass_quota or ("DARWIN" in reason.upper())
+        # Gece kilidi gerçek-para ikizi gölge girişlerinde sürer; Darwin ARENA seçimleri (test/öğrenme) ise gece de girer:
+        # aksi halde Asya seansı verisi hiç toplanmaz ve kilidin kendisi ölçülemez (kullanıcı kararı 2026-10-16: arena özgür test alanı).
+        if market == "CRYPTO" and (2 <= now_trt_h < 5) and clean_upper not in ("BTCUSDT", "ETHUSDT", "BTC", "ETH") and not is_darwin:
             logger.warning(f"🌙 [NOCTURNAL LOCK] {symbol} TSİ 02:00-05:00 Gece Kilidi devrede. Altcoin gölge işlem açılmadı.")
             return None
 
-        is_darwin = bypass_quota or ("DARWIN" in reason.upper())
         if not is_darwin:
             crypto_open = sum(1 for p in self.shadow_positions.values() if p.market == "CRYPTO" and "SHADOW_OPEN" in p.status)
             nasdaq_open = sum(1 for p in self.shadow_positions.values() if p.market in ("NASDAQ", "US_STOCK", "STOCK") and "SHADOW_OPEN" in p.status)

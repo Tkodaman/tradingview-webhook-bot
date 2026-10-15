@@ -154,8 +154,10 @@ def entry_check(scenario: str, *, open_count: int, quota: int, invested: float, 
     cap = slot_cap(scenario, quota)
     if open_count >= cap:
         return False, f"{p['scenario']}/{p['posture']}: kota {open_count}/{cap} (tam kota {quota}) — kalan yuvalar nakitte"
+    # Skor kontrolü YALNIZ ek elit cezası olan senaryolarda: diğerlerinde baraj kararı mevcut akışındır (kâğıt şeridin -2 gevşetmesi,
+    # VCP vb. yollar barajın altını bilerek kabul eder; burada tam barajı yeniden dayatmak gizli bir ikinci kapı olurdu).
     need = float(required_score) + float(p["elite_delta"])
-    if float(score) < need:
+    if float(p["elite_delta"]) > 0 and float(score) < need:
         return False, f"{p['scenario']}/{p['posture']}: yalnız elit giriş (skor {score:.1f} < {need:.1f})"
     if budget and budget > 0:
         used = max(0.0, float(invested)) / float(budget)
