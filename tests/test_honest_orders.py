@@ -4,6 +4,9 @@ from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+# CANLI VERİTABANI YALITIMI: yerel .env uzak Postgres'e bağlı; bu test botun modüllerini içe aktarır (yükleme/kayıt).
+# Testler canlı DB'ye ASLA yazmamalı (2026-10-15: bu dosyanın eski sürümü canlı trade_history'ye sahte satır yazdı).
+os.environ["USE_POSTGRES"] = "false"
 
 import services.market_feed.live_stream as LS
 import services.broker.factory as F
@@ -54,6 +57,7 @@ def mkpos(is_paper):
 
 
 import services.engine.ha_manager as HA
+LS.db_manager.insert_trade_history = lambda *a, **k: None     # emniyet: test hiçbir DB'ye işlem yazmaz
 HA.ha_manager.is_leader = True
 orig_gb = F.get_broker
 try:
@@ -84,5 +88,14 @@ try:
     ok("kâğıt kripto: kâğıt defterinde kısmi kâr işlenir", p.quantity == 25.0 and p.partial_profit_taken)
 finally:
     F.get_broker = orig_gb
+
+# ── 3) TP1 kuralı: hedefte %80 sat, %20 koşsun (kullanıcı kararı); hedef yalnız satış gerçekleşirse uzağa taşınır
+import inspect
+src = inspect.getsource(LS.LiveTradeManager)
+ok("TP1 oranı %80", LS.TP1_FRAC == 0.80)
+ok("TP'de pozisyon başına tp1_frac / varsayılan TP1_FRAC kullanılır",
+   'ratio=float(getattr(pos, "tp1_frac", None) or TP1_FRAC)' in src)
+ok("kalan %20'nin hedefi yalnız kısmi satış gerçekleştiyse uzağa taşınır",
+   "if pos.partial_profit_taken:\n                                pos.target_profit_price" in src)
 
 print(f"\nTAMAM: {n} kontrol geçti")

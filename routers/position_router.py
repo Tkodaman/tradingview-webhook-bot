@@ -543,6 +543,16 @@ def close_live_position(pos_id: str):
     current_pos = live_trade_manager.positions.get(matched_pos_id)
     if not local_res:
         if current_pos and current_pos.status == "PENDING_CLOSE":
+            err = getattr(current_pos, "close_error", None)
+            if err:
+                # Borsa satışı GERÇEKLEŞMEDİ (ör. Binance TR reddi / kısmi dolum). Eskiden bu da 'piyasa kapalı, sıraya alındı' diye
+                # başarı dönüyordu: kullanıcı kapattı sanıyor, varlık borsada açık kalıyordu.
+                return JSONResponse(status_code=409, content={
+                    "status": "pending",
+                    "message": f"Borsa satışı gerçekleşmedi: {err}. Pozisyon kapanış sırasında (PENDING_CLOSE), bot yeniden deneyecek.",
+                    "closed_position": None,
+                    "quantity_left": getattr(current_pos, "quantity", None),
+                })
             return {
                 "status": "success",
                 "message": "Kapatma emri borsaya iletildi ancak piyasa kapalı olduğu için sıraya alındı (Queued).",

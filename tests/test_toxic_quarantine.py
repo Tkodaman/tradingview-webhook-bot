@@ -4,6 +4,9 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+# CANLI VERİTABANI YALITIMI: yerel .env uzak Postgres'e bağlı; bu test botun modüllerini içe aktarır (yükleme/kayıt).
+# Testler canlı DB'ye ASLA yazmamalı (2026-10-15: test_honest_orders canlı trade_history'ye sahte satır yazmıştı).
+os.environ["USE_POSTGRES"] = "false"
 
 from services.engine import experience_memory_engine as EM
 

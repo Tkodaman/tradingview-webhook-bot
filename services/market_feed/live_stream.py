@@ -34,6 +34,10 @@ def _base_of(symbol: str) -> str:
 
 
 
+# TP1 KURALI (kullanıcı kararı 2026-10-15): pozisyon hedefe (TP1) değince %80 satılır, kalan %20 R-birimli iz sürücüyle koşar.
+# Pozisyon başına `tp1_frac` ile değiştirilebilir. 0 / None yapılırsa eski davranış (TP'de %50 moonbag + +1R kademesi) döner.
+TP1_FRAC = 0.80
+
 def _sim_crypto(pos) -> bool:
     """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde
     gerçek bir Binance bakiyesi varsa onu satmak/güncellemek olur."""
@@ -1483,6 +1487,16 @@ class LiveTradeManager:
                     res = broker.place_market_order(pos.symbol, "SELL" if pos.side == "BUY" else "BUY", close_qty)
                     sent = isinstance(res, dict) and res.get("status") == "success"
                     err = None if sent else (res or {}).get("message")
+                    exq = float((res or {}).get("executed_qty") or 0.0) if sent else 0.0
+                    if sent and 0.0 < exq < close_qty:          # borsada daha az doldu: muhasebe GERÇEK dolum kadar
+                        logger.warning(f"[KÂR KİLİDİ] {pos.symbol} kısmi doldu: {exq} / {close_qty}")
+                        close_qty = exq
+                        ratio = close_qty / pos.quantity
+                        gross_pnl = round(close_qty * ((curr_price - pos.entry_price) if pos.side == "BUY" else (pos.entry_price - curr_price)), 2)
+                        if not is_sim:
+                            total_comm = self.calculate_alpaca_commission(pos.symbol, pos.market, pos.entry_price, curr_price, close_qty,
+                                                                          round(close_qty * pos.entry_price, 2))["total_commission"]
+                        net_pnl = round(gross_pnl - total_comm, 2)
                 elif target_broker_name == "ALPACA" and broker and getattr(broker, 'api', None):
                     tif = "day"
                     broker.api.submit_order(
@@ -1640,8 +1654,23 @@ class LiveTradeManager:
                 broker = get_broker(target_broker_name)   # paper/live tek yerden (settings.paper_for) çözülür
                 
                 if broker and getattr(broker, 'api', None) or (target_broker_name == "BINANCE" and getattr(broker, 'client', None)):
-                    # Liquidation cancels attached bracket orders automatically
-                    close_res = broker.close_position(pos.symbol)
+                    # Binance: YALNIZ botun pozisyon miktarı satılır (kullanıcının aynı coindeki diğer bakiyesine dokunulmaz)
+                    if target_broker_name == "BINANCE":
+                        close_res = broker.close_position(pos.symbol, qty=pos.quantity)
+                    else:
+                        close_res = broker.close_position(pos.symbol)
+                    if close_res.get("status") == "partial" and target_broker_name == "BINANCE":
+                        # Kısmi dolum: satılan kadar düş, kalan için PENDING_CLOSE (yeniden denenecek); yerelde 'kapandı' yazma
+                        exq = float(close_res.get("executed_qty") or 0.0)
+                        pos.quantity = round(max(0.0, pos.quantity - exq), 8)
+                        pos.close_error = close_res.get("message")
+                        logger.error(f"🚨 [BINANCE KISMİ KAPATMA] {pos.symbol}: {close_res.get('message')} -> kalan {pos.quantity} PENDING_CLOSE.")
+                        pos.status = "PENDING_CLOSE"
+                        if reason != "RETRY_PENDING_CLOSE":
+                            pos.pending_close_reason = reason
+                        pos._is_close_locked = False
+                        self.save_state()
+                        return None
                     # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
                     if close_res.get("status") == "success":
                         # Eğer Alpaca, emri sıraya almışsa (Piyasa Kapalıysa), geçmişe taşıma
@@ -1668,6 +1697,7 @@ class LiveTradeManager:
                             # Gerçek Binance kapatması BAŞARISIZ: yerelde "kapandı" yazıp bütçeyi serbest bırakma
                             # (coin borsada kalırdı). Kuyruğa al, sync_with_broker yeniden denesin.
                             logger.error(f"🚨 [BINANCE KAPATMA HATASI] {pos.symbol}: {close_res.get('message')} -> PENDING_CLOSE (yeniden denenecek).")
+                            pos.close_error = close_res.get("message")
                             pos.status = "PENDING_CLOSE"
                             if reason != "RETRY_PENDING_CLOSE":
                                 pos.pending_close_reason = reason
@@ -1940,7 +1970,7 @@ class LiveTradeManager:
                         be_min_pct=LiveTradeManager._be_floor_of(pos, e))
         pos.dx_p, pos.dx_t = res["progress"], res["time_frac"]        # fırsat-maliyeti rotasyonu 'durağan mı' kararı için
         # KADEME: +1R'de pozisyonun 1/3'ü satılır; kalan TP'de moonbag (%50) + iz sürücüyle koşar. partial bayrağı geri açılır ki moonbag çalışsın.
-        if feats["ladder"] and not getattr(pos, "dx_rung", False) and not pos.partial_profit_taken \
+        if feats["ladder"] and not TP1_FRAC and not getattr(pos, "dx_rung", False) and not pos.partial_profit_taken \
                 and now - float(getattr(pos, "dx_rung_try_ts", 0.0) or 0.0) > 300.0:
             f = DX.ladder_due(e, float(pos.dx_init_sl), curr_price, False, feats.get("ladder_frac", DX.LADDER_FRAC))
             if f > 0:
@@ -2219,8 +2249,10 @@ class LiveTradeManager:
                 if curr_price >= pos.target_profit_price:
                     if is_open:
                         if not pos.partial_profit_taken:
-                            logger.info(f"🚀 [MOONBAG / KÂR KİLİDİ] {pos.symbol} Ana hedefe (TP: ${pos.target_profit_price}) ulaştı! %50 Kâr cebe atılıyor (Golden Lock), kalan %50 Giriş Fiyatına (Breakeven) kilitlenip trendin sonuna kadar koşmaya bırakılıyor.")
-                            self._take_partial_profit(pos_id, ratio=0.50)
+                            _f1 = float(getattr(pos, "tp1_frac", None) or TP1_FRAC or 0.5)
+                            logger.info(f"🎯 [TP1] {pos.symbol} hedefe ({pos.target_profit_price}) ulaştı: pozisyonun %{_f1 * 100:.0f}'i satılıyor, "
+                                        f"kalan %{(1 - _f1) * 100:.0f} iz sürücüyle koşacak.")
+                            self._take_partial_profit(pos_id, ratio=float(getattr(pos, "tp1_frac", None) or TP1_FRAC))
                             # Kalan %50'yi uzaya bırak — YALNIZ kısmi satış GERÇEKLEŞTİYSE. (Eskiden sonuç kontrol edilmeden TP +%50'ye
                             # taşınıyordu: borsa satışı reddedince pozisyon tam miktarla, hedefsiz 'moonbag' moduna düşüyordu.)
                             if pos.partial_profit_taken:

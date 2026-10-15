@@ -332,10 +332,24 @@ def test_live_ladder_and_policy_switch():
         pos.partial_profit_taken = True
         pos._is_partial_locked = True
     fake = NS(market_prices={"ABCUSDT": {"price": 102.2, "atr_pct": 1.0}}, _take_partial_profit=fake_partial)
+    # TP1 kuralı (hedefte %80 sat, %20 koş) etkinken +1R kademesi ÇALIŞMAZ: TP1'den önce 1/3 satıp kuralı bozmasın.
     LS.LiveTradeManager._dynamic_exit_step(fake, pos, 102.2, "ABCUSDT")
+    assert calls == [] and not getattr(pos, "dx_rung", False), "TP1 kuralı varken +1R kademesi çalışmamalı"
+    # TP1 kapalıysa (TP1_FRAC = 0) eski +1R kademesi aynen çalışır
+    _tp1 = LS.TP1_FRAC
+    LS.TP1_FRAC = 0.0
+    try:
+        pos.dx_last_ts = 0; pos.dx_rung_try_ts = 0
+        LS.LiveTradeManager._dynamic_exit_step(fake, pos, 102.2, "ABCUSDT")
+    finally:
+        LS.TP1_FRAC = _tp1
     assert calls == [1 / 3] and pos.dx_rung is True and pos.partial_profit_taken is False and pos._is_partial_locked is False
     pos.dx_last_ts = 0; pos.dx_rung_try_ts = 0
-    LS.LiveTradeManager._dynamic_exit_step(fake, pos, 102.2, "ABCUSDT")
+    LS.TP1_FRAC = 0.0
+    try:
+        LS.LiveTradeManager._dynamic_exit_step(fake, pos, 102.2, "ABCUSDT")
+    finally:
+        LS.TP1_FRAC = _tp1
     assert calls == [1 / 3], "kademe bir kez uygulanır"
     assert pos.dx_p is not None and pos.dx_t is not None
     # politika FIXED seçilirse dinamik adım hiç çalışmaz

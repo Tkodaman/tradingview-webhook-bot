@@ -144,6 +144,13 @@ class BinanceTRClient:
             pass
         return []
 
+    def get_order(self, order_id) -> dict:
+        """Tek emrin borsadaki gerçek durumu (GET /open/v1/orders/detail): status, executedQty, executedQuoteQty."""
+        data = self._sign_and_request("GET", "/open/v1/orders/detail", {"orderId": order_id})
+        if not isinstance(data, dict) or data.get("code", 0) != 0:
+            raise RuntimeError(f"Binance TR emir sorgusu başarısız: {data}")
+        return data.get("data") or {}
+
     def get_open_orders(self, symbol: str) -> list:
         clean_sym = symbol.upper()
         if "_" not in clean_sym:
@@ -161,22 +168,41 @@ class BinanceTRClient:
             else: clean_sym = clean_sym + "_TRY"
         return self._sign_and_request("POST", "/open/v1/orders/cancel", {"symbol": clean_sym, "orderId": orderId})
 
-    def create_order(self, symbol: str, side: str, type: str, quantity: str, price: str = None, timeInForce: str = "GTC") -> dict:
+    # Binance TR open API (https://www.binance.tr/apidocs/ POST /open/v1/orders): side ve type SAYISAL.
+    # Eskiden "SELL"/"MARKET" metni gönderiliyordu -> 'Incorrect Order Type' (3201): bot hiçbir emri borsada gerçekleştiremiyordu.
+    SIDE_CODE = {"BUY": 0, "SELL": 1}
+    TYPE_CODE = {"LIMIT": 1, "MARKET": 2, "STOP_LOSS": 3, "STOP_LOSS_LIMIT": 4, "TAKE_PROFIT": 5, "TAKE_PROFIT_LIMIT": 6, "LIMIT_MAKER": 7}
+    TIF_CODE = {"GTC": 1, "IOC": 2, "FOK": 3, "GTX": 4}
+    STATUS = {-2: "SYSTEM_PROCESSING", 0: "NEW", 1: "PARTIALLY_FILLED", 2: "FILLED", 3: "CANCELED", 4: "PENDING_CANCEL", 5: "REJECTED", 6: "EXPIRED"}
+
+    @staticmethod
+    def _tr_symbol(symbol: str) -> str:
         clean_sym = symbol.upper()
         if "_" not in clean_sym:
             if clean_sym.endswith("TRY"): clean_sym = clean_sym[:-3] + "_TRY"
             elif clean_sym.endswith("USDT"): clean_sym = clean_sym[:-4] + "_USDT"
             else: clean_sym = clean_sym + "_TRY"
-        params = {
-            "symbol": clean_sym,
-            "side": side.upper(),
-            "type": type.upper(),
-            "quantity": str(quantity),
-            "recvWindow": 60000
-        }
-        if type.upper() == "LIMIT":
+        return clean_sym
+
+    def create_order(self, symbol: str, side: str, type: str, quantity: str = None, price: str = None, timeInForce: str = "GTC",
+                     quoteOrderQty: str = None) -> dict:
+        clean_sym = self._tr_symbol(symbol)
+        sd, tp = str(side).upper(), str(type).upper()
+        if sd not in self.SIDE_CODE or tp not in self.TYPE_CODE:
+            raise ValueError(f"Binance TR: desteklenmeyen side/type: {side}/{type}")
+        params = {"symbol": clean_sym, "side": self.SIDE_CODE[sd], "type": self.TYPE_CODE[tp], "recvWindow": 60000}
+        if tp == "MARKET" and sd == "BUY":
+            # Belge: MARKET BUY quoteOrderQty (harcanacak TRY/USDT) ister; adetle alış BORSADA reddedilir -> açıkça hata.
+            if not quoteOrderQty:
+                raise ValueError("Binance TR MARKET BUY quoteOrderQty ister (adet değil)")
+            params["quoteOrderQty"] = str(quoteOrderQty)
+        else:
+            if quantity is None:
+                raise ValueError("Binance TR: quantity zorunlu")
+            params["quantity"] = str(quantity)
+        if tp in ("LIMIT", "STOP_LOSS_LIMIT", "TAKE_PROFIT_LIMIT", "LIMIT_MAKER"):
             params["price"] = str(price)
-            params["timeInForce"] = timeInForce
+            params["timeInForce"] = self.TIF_CODE.get(str(timeInForce).upper(), 1)
         data = self._sign_and_request("POST", "/open/v1/orders", params)
         # Borsa reddettiyse (code != 0) HATA fırlat. Eskiden hata yutulup zaman damgasından UYDURMA bir orderId ile 'başarılı'
         # dönülüyordu: ör. NEAR_TRY kısmi satışı 'Incorrect Order Type' ile reddedildi ama yerel defter yarıyı satılmış ve
@@ -198,7 +224,7 @@ class BinanceBroker(BaseBroker):
         self.secret_key = settings.binance_secret_key
         self.is_tr = getattr(settings, "binance_is_tr", False)
         
-        if self.is_tr:
+        if getattr(self, "is_tr", False):
             if self.api_key and self.secret_key:
                 tr_url = getattr(settings, "binance_tr_base_url", "https://www.binance.tr")
                 self.client = BinanceTRClient(self.api_key, self.secret_key, base_url=tr_url)
@@ -344,7 +370,11 @@ class BinanceBroker(BaseBroker):
             logger.error(f"[BINANCE SYNC] Failed to fetch open positions: {e}")
             return []
 
-    def close_position(self, symbol: str) -> Dict[str, Any]:
+    def close_position(self, symbol: str, qty: float = None) -> Dict[str, Any]:
+        """Pozisyonu kapat: YALNIZ botun pozisyon miktarı (qty) satılır.
+        Eskiden: (1) semboldeki TÜM açık emirler iptal ediliyordu -> kullanıcının borsadan verdiği emirler de siliniyordu;
+        (2) coinin TÜM serbest bakiyesi satılıyordu -> kullanıcının botla ilgisiz varlığı da satılırdı.
+        Binance TR'de qty verilmezse kapatma REDDEDİLİR (yetim/sahipsiz bakiye satılmaz)."""
         if not self.client:
             if getattr(self, "is_paper", False):
                 logger.info(f"[BINANCE MOCK] {symbol} pozisyonu sanal olarak kapatildi.")
@@ -352,58 +382,60 @@ class BinanceBroker(BaseBroker):
             return {"status": "error", "message": "Client not initialized"}
         try:
             sym = self._format_symbol(symbol)
-            # Taban varlık: formatlı sembolün ilk parçası ("BTC_TRY" -> "BTC"). Eski zincir .replace("BTC","")
-            # BTC'yi boş string yapıp bakiyesiz sanıyordu (BTC stop/SELL'i borsada hiç kapanmıyordu).
             base_asset = sym.split("_")[0] if "_" in sym else (
                 sym[:-4] if sym.endswith("USDT") else (sym[:-3] if sym.endswith(("TRY", "USD")) else sym))
-            
-            # Önce bu coine ait tüm açık emirleri iptal et ki kilitli bakiye 'free' (boş) hale gelsin.
-            try:
-                open_orders = self.client.get_open_orders(symbol=sym)
-                for order in open_orders:
-                    order_id = order.get('orderId') or order.get('id')
-                    if order_id:
-                        self.client.cancel_order(symbol=sym, orderId=order_id)
-                if open_orders:
-                    logger.info(f"[BINANCE CLEANUP] {sym} için {len(open_orders)} adet açık emir iptal edildi (Bakiye serbest bırakıldı).")
-            except Exception as cancel_e:
-                logger.warning(f"[BINANCE CLEANUP WARN] {sym} açık emirleri iptal edilemedi: {cancel_e}")
-                
-            # Binance'da bakiye kontrolü
+            if qty is None or float(qty) <= 0:
+                if getattr(self, "is_tr", False):
+                    return {"status": "error", "message": "Binance TR: kapatma miktarı (pozisyon qty) zorunlu; tüm bakiye satılmaz"}
+                qty = None
             balance = self.client.get_asset_balance(asset=base_asset)
-            if balance and float(balance.get('free', 0.0)) > 0:
-                free_qty = float(balance['free'])
-                
-                # Minimum satılabilir miktar (LOT_SIZE) ve ondalık hassasiyet (stepSize) bul
-                info = self.client.get_symbol_info(sym)
-                step_size = 1.0
-                for f in info.get('filters', []):
-                    if f.get('filterType') == 'LOT_SIZE':
-                        step_size = float(f.get('stepSize', 1.0))
-                        break
-                
-                # Hassasiyete göre yuvarlama
-                precision = int(round(-math.log(step_size, 10), 0)) if step_size < 1.0 else 0
-                sell_qty = _floor_step(free_qty, step_size, precision) if step_size > 0 else free_qty
-                
-                if sell_qty > 0:
-                    logger.info(f"[BINANCE] Kapatiliyor: {sym} | Miktar: {sell_qty}")
-                    fmt_qty = f"{sell_qty:.{precision}f}" if precision > 0 else f"{int(sell_qty)}"
-                    order = self.client.create_order(
-                        symbol=sym,
-                        side="SELL",
-                        type="MARKET",
-                        quantity=fmt_qty
-                    )
-                    order_id = order.get('orderId') or order.get('id')
-                    return {"status": "success", "order_id": order_id, "details": order}
-                else:
-                    return {"status": "ignored", "message": "Bakiye lot size altinda."}
-            else:
-                return {"status": "ignored", "message": "Satilacak bakiye yok."}
+            free_qty = float((balance or {}).get('free', 0.0) or 0.0)
+            want = free_qty if qty is None else min(float(qty), free_qty)
+            if want <= 0:
+                return {"status": "ignored", "message": f"Satılacak serbest bakiye yok (serbest {free_qty})", "free": free_qty}
+            info = self.client.get_symbol_info(sym)
+            step_size, min_qty = 1.0, 0.0
+            for f in info.get('filters', []):
+                if f.get('filterType') == 'LOT_SIZE':
+                    step_size = float(f.get('stepSize', 1.0))
+                    min_qty = float(f.get('minQty', 0.0) or 0.0)
+                    break
+            precision = int(round(-math.log(step_size, 10), 0)) if step_size < 1.0 else 0
+            sell_qty = _floor_step(want, step_size, precision) if step_size > 0 else want
+            if sell_qty <= 0 or sell_qty < min_qty:
+                return {"status": "ignored", "message": f"Miktar lot altında ({sell_qty} < {min_qty})"}
+            short = qty is not None and sell_qty < float(qty) * 0.999
+            logger.info(f"[BINANCE] Kapatiliyor: {sym} | Miktar: {sell_qty} (pozisyon {qty}, serbest {free_qty})")
+            res = self.place_market_order(symbol, "SELL", sell_qty)
+            if res.get("status") != "success":
+                return {"status": "error", "message": res.get("message", "satış başarısız")}
+            exq = float(res.get("executed_qty") or 0.0)
+            if short or (qty is not None and exq < float(qty) * 0.999):
+                return {"status": "partial", "executed_qty": exq, "order_id": res.get("order_id"),
+                        "message": f"{exq} / {qty} satıldı (serbest bakiye {free_qty})"}
+            return {"status": "success", "order_id": res.get("order_id"), "executed_qty": exq, "details": res.get("details")}
         except Exception as e:
             logger.error(f"[BINANCE] Kapatma sirasinda hata {symbol}: {e}")
             return {"status": "error", "message": str(e)}
+
+    def _confirm_fill(self, order_id, wait_s: float = 4.0) -> Dict[str, Any]:
+        """Market emrinin borsada GERÇEKTEN dolduğunu teyit et (Binance TR). Dönen: {status, executed_qty, executed_quote}.
+        Teyit alınamazsa status 'unknown' (çağıran taraf bunu başarı SAYMAZ)."""
+        if not getattr(self, "is_tr", False) or not hasattr(self.client, "get_order"):
+            return {"status": "FILLED", "executed_qty": None, "executed_quote": None}
+        deadline = time.time() + wait_s
+        last = {}
+        while True:
+            try:
+                last = self.client.get_order(order_id)
+            except Exception as e:
+                last = {"error": str(e)}
+            st = BinanceTRClient.STATUS.get(int(last.get("status", -99)) if str(last.get("status", "")).lstrip("-").isdigit() else -99, "UNKNOWN")
+            if st in ("FILLED", "CANCELED", "REJECTED", "EXPIRED") or time.time() >= deadline:
+                break
+            time.sleep(0.5)
+        exq = float(last.get("executedQty") or 0.0)
+        return {"status": st, "executed_qty": exq, "executed_quote": float(last.get("executedQuoteQty") or 0.0), "raw": last}
 
     def place_market_order(self, symbol: str, side: str, qty: float, limit_price: float = None) -> Dict[str, Any]:
         if not self.client:
@@ -442,8 +474,14 @@ class BinanceBroker(BaseBroker):
                 quantity=fmt_qty
             )
             order_id = order.get('orderId') or order.get('id')
-            logger.info(f"[BINANCE] Emir Basarili: {order_id}")
-            return {"status": "success", "order_id": order_id, "details": order}
+            fill = self._confirm_fill(order_id)
+            exq = fill["executed_qty"]
+            if fill["status"] not in ("FILLED", "PARTIALLY_FILLED") or (exq is not None and exq <= 0):
+                logger.error(f"[BINANCE] Emir {order_id} borsada DOLMADI ({fill['status']}): {fill.get('raw')}")
+                return {"status": "error", "message": f"emir dolmadı: {fill['status']}", "order_id": order_id}
+            logger.info(f"[BINANCE] Emir doldu: {order_id} {bside} {exq if exq is not None else fmt_qty} {sym} ({fill['status']})")
+            return {"status": "success", "order_id": order_id, "details": order,
+                    "executed_qty": exq if exq is not None else float(fmt_qty), "fill_status": fill["status"]}
         except Exception as e:
             logger.error(f"[BINANCE] Emir basarisiz {sym}: {e}")
             return {"status": "error", "message": str(e)}
@@ -560,6 +598,10 @@ class BinanceBroker(BaseBroker):
     def update_bracket_orders(self, symbol: str, take_profit_price: float = None, stop_loss_price: float = None) -> Dict[str, Any]:
         if not self.client:
             return {"status": "error", "message": "Client not initialized"}
+        if getattr(self, "is_tr", False):
+            # Binance TR'de OCO yok: SL/TP bot tarafından market emriyle uygulanır. Eskiden burada semboldeki TÜM açık emirler
+            # (kullanıcının borsadan verdikleri dahil) her SL sıkılaşmasında iptal ediliyor, sonra var olmayan OCO çağrılıyordu.
+            return {"status": "skipped", "message": "Binance TR: çıkış bot tarafından yönetilir (borsa emri yok)"}
         
         sym = self._format_symbol(symbol)
         try:

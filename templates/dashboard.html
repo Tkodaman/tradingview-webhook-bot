@@ -4839,13 +4839,16 @@
             try {
                 const res = await fetch(`/api/positions/close/${posId}`, { method: 'POST' });
                 const json = await res.json();
-                if (res.ok) {
-                    showToast(`✅ ${posId} başarıyla kapatıldı!`, 'success');
-                    fetchPositions();
-                    fetchSummary();
+                if (res.ok && json.status === 'success' && json.closed_position) {
+                    showToast(`✅ ${posId} kapatıldı.`, 'success');
+                } else if (res.ok && json.status === 'success') {
+                    showToast(`⏳ ${json.message || 'Kapatma sıraya alındı.'}`, 'warning');
                 } else {
-                    showToast('Pozisyon kapatılamadı.', 'error');
+                    // Borsa satışı gerçekleşmedi: gerçek nedeni göster (eskiden 'başarıyla kapatıldı' yazabiliyordu)
+                    showToast(`❌ ${json.message || json.error || 'Pozisyon kapatılamadı.'}`, 'error');
                 }
+                fetchPositions();
+                fetchSummary();
             } catch (err) {
                 showToast('Hata: Pozisyon kapatılamadı.', 'error');
             }
