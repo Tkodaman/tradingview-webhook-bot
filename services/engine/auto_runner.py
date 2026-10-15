@@ -1865,12 +1865,14 @@ class TradingViewAutoStrategyRunner:
                                 from services.engine import tr_live_gate as _trg
                                 _d_ok, _d_why, _ = darwin_evolution_engine.evaluate_opportunity_safeguard(
                                     symbol=sym, score=float(score), volume_ratio=float(vol_ratio), xray_ratio=darwin_xr, change_24h=darwin_chg)
-                                _rate = _trg.usdt_try_rate()
+                                # Bütçeyi bot yönetir: gerçek serbest TRY bakiyesi + kalan tavan; bölüşüm fırsat kalitesine göre dinamik.
+                                _q = _trg.quality_from_score(float(score), float(required_score))
+                                _caps = _trg.live_capacity(live_trade_manager.positions.values(), _q)
                                 _tr_go, _tr_why = _trg.decide(
                                     enabled=True, listed=_trg.is_listed_on_tr(sym), mem_safe=bool(mem_check.get("is_safe", True)),
                                     darwin_ok=bool(_d_ok), regime=str(current_regime), score=float(score), required_score=float(required_score),
                                     tp_pct=float(dyn_tp_pct), cost_pct=float(settings.crypto_round_trip_cost_pct),
-                                    caps=_trg.capacity(live_trade_manager.positions.values(), _rate), usdtry=_rate,
+                                    caps=_caps, usdtry=_caps["usdtry"],
                                     min_net_tp=float(settings.tr_live_min_net_tp_pct), darwin_regime=str(getattr(_dw, "_last_known_regime", "") or ""))
                                 if not _tr_go:
                                     logger.info(f"[TR LIVE] {sym}: gerçek giriş kapısı kapalı ({_tr_why}) -> kâğıt şeridi.")
@@ -1879,7 +1881,10 @@ class TradingViewAutoStrategyRunner:
                                 logger.error(f"[TR LIVE] {sym}: kapı değerlendirilemedi ({_tr_err}); GÜVENLİ taraf: kâğıt şeridi.")
                         if _tr_go:
                             signal.indicators["tr_live"] = True
-                            logger.warning(f"🇹🇷 [TR LIVE ADAY] {sym}: tüm gerçek-para kapıları geçti (skor {score}/{required_score}, net hedef %{float(dyn_tp_pct) - float(settings.crypto_round_trip_cost_pct):.2f}). Router'a gönderiliyor.")
+                            signal.indicators["tr_live_quality"] = round(_q, 3)
+                            logger.warning(f"🇹🇷 [TR LIVE ADAY] {sym}: tüm gerçek-para kapıları geçti (skor {score}/{required_score}, kalite {_q:.2f}, "
+                                           f"net hedef %{float(dyn_tp_pct) - float(settings.crypto_round_trip_cost_pct):.2f}, ayrılacak ~{_caps['alloc_try']:.0f} TL, "
+                                           f"kalan bütçe {_caps['remaining_try']:.0f} TL). Router'a gönderiliyor.")
                             res = await asyncio.to_thread(process_order, signal)
                         elif _paper_lane:
                             # Kâğıt şeridi: gerçek borsa emri YOK (broker'a hiç gitmez); yalnız gölge defterine yazılır.

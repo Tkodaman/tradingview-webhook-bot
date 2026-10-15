@@ -26,6 +26,7 @@ m.positions.clear()
 m.is_macro_standby = False
 m.cooldown_list.clear()
 G.usdt_try_rate = lambda: 50.0                  # sabit kur; gerçek borsaya gidilmez
+G.try_balance = lambda: 1e9                     # bol serbest TRY (tavan belirler); gerçek borsaya gidilmez
 settings.trading_mode = "PAPER"
 assert settings.is_paper
 
@@ -52,18 +53,31 @@ ok("7. kâğıt pozisyon reddedilir (6 sınırı)", open_("GGGUSDT", 100.0) is N
 r2 = open_("NEARUSDT", 60.0, live=True)
 ok("kâğıt defter doluyken gerçek giriş açılabilir", r2 is not None and r2.tr_live, r2)
 
-# 4) gerçek defter 3'te dolar; kâğıt bundan etkilenmez
-r3 = open_("LINKUSDT", 60.0, live=True)
+# 4) gerçek defter 5 varlıkta dolar (sert üst sınır); kâğıt bundan etkilenmez
+r3 = open_("LINKUSDT", 15.0, live=True)
 ok("3. gerçek pozisyon açılır", r3 is not None)
-ok("4. gerçek pozisyon reddedilir (3 sınırı)", open_("XRPUSDT", 60.0, live=True) is None)
-cap = G.capacity(m.positions.values(), 50.0)
-ok("gerçek kapasite 3/3, kullanılan ~9000 TL (giriş kayması %0.08 dahil)", cap["count"] == 3 and abs(cap["used_try"] - 9000.0) < 20.0, cap)
+ok("4. gerçek pozisyon açılır", open_("AVAXUSDT", 15.0, live=True) is not None)
+ok("5. gerçek pozisyon açılır", open_("DOTUSDT", 15.0, live=True) is not None)
+ok("6. gerçek pozisyon reddedilir (5 sert üst sınır)", open_("XRPUSDT", 5.0, live=True) is None)
+cap = G.capacity(m.positions.values(), 50.0, 1e9)
+ok("gerçek kapasite 5/5", cap["count"] == 5 and cap["slots_left"] == 0, cap)
 
 # 5) bütçe tavanı: 10.000 TL (=200$) aşan gerçek giriş reddedilir
 m.positions.clear()
 ok("200$ üstü (10.000 TL) gerçek giriş reddedilir", open_("UNIUSDT", 210.0, live=True) is None)
 ok("200$ gerçek giriş açılır", open_("UNIUSDT", 190.0, live=True) is not None)
 ok("kalan 10$: ikinci gerçek giriş (50$) bütçeyi aşar -> reddedilir", open_("NEARUSDT", 50.0, live=True) is None)
+
+# 5b) BOT BÜTÇEYİ YÖNETİR: gerçek serbest TRY bakiyesi tavandan azsa bütçe ona göre dinamik
+m.positions.clear()
+G.try_balance = lambda: 3000.0                  # serbest 3.000 TL -> harcanabilir 2.940 TL (~58.8$)
+ok("bakiye 3.000 TL: 60$ giriş reddedilir", open_("UNIUSDT", 60.0, live=True) is None)
+ok("bakiye 3.000 TL: 50$ giriş açılır", open_("UNIUSDT", 50.0, live=True) is not None)
+G.try_balance = lambda: 0.0
+m.positions.clear()
+ok("bakiye 0/okunamıyor: gerçek giriş yok", open_("UNIUSDT", 30.0, live=True) is None)
+ok("bakiye 0: kâğıt giriş çalışır", open_("AAAUSDT", 100.0) is not None)
+G.try_balance = lambda: 1e9
 
 # 6) kur yoksa gerçek giriş yapılmaz (kâğıt etkilenmez)
 m.positions.clear()

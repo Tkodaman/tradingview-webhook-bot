@@ -1,4 +1,4 @@
-"""Binance TR gerçek giriş kapısı: karar mantığı, kapasite, kâğıt/gerçek kota ayrımı (python tests/test_tr_live_gate.py)"""
+"""Binance TR gerçek giriş kapısı: dinamik bütçe/bölüşüm, karar mantığı, kâğıt/gerçek ayrımı (python tests/test_tr_live_gate.py)"""
 import os, sys
 from types import SimpleNamespace as NS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,27 +23,46 @@ def pos(sym, nominal, tr_live=True, paper=False, status="OPEN", market="CRYPTO")
 
 
 RATE = 50.0
-EMPTY = G.capacity([], RATE)
+RICH = 50000.0                                     # serbest TRY bakiyesi bol
+EMPTY = G.capacity([], RATE, RICH)
 BASE = dict(enabled=True, listed=True, mem_safe=True, darwin_ok=True, regime="BULL", score=7.0, required_score=6.0,
             tp_pct=6.2, cost_pct=0.4, caps=EMPTY, usdtry=RATE, min_net_tp=4.0)
 
 # ── politika sabitleri (kullanıcı kararı)
-ok("toplam bütçe 10.000 TL, en çok 3 varlık", settings.tr_live_budget_try == 10000.0 and settings.tr_live_max_positions == 3)
-ok("net hedef tabanı %4", settings.tr_live_min_net_tp_pct == 4.0)
-ok("PAPER modda kripto kâğıt kotası 6 (kullanıcı kararı)", settings.is_paper and settings.max_positions_for("CRYPTO") == 6, settings.max_positions_for("CRYPTO"))
+ok("tavan 10.000 TL, sert üst sınır 5 varlık, tek varlık en çok %50",
+   settings.tr_live_budget_try == 10000.0 and settings.tr_live_max_positions == 5 and settings.tr_live_max_single_pct == 50.0)
+ok("net hedef tabanı %4, komisyon payı %2", settings.tr_live_min_net_tp_pct == 4.0 and settings.tr_live_reserve_pct == 2.0)
+ok("PAPER modda kripto kâğıt kotası 6", settings.is_paper and settings.max_positions_for("CRYPTO") == 6)
+ok("gölge arena sınırı 40", settings.shadow_total_max == 40)
 
-# ── kapasite
-ok("boş defter: 3 yuva, varlık başına ~3333 TL", EMPTY["slots_left"] == 3 and abs(EMPTY["alloc_try"] - 3333.33) < 0.01, EMPTY)
-c1 = G.capacity([pos("UNIUSDT", 60.0)], RATE)                 # 60$ x 50 = 3000 TL kullanılmış
-ok("1 pozisyon: 2 yuva, kalan 7000 TL", c1["slots_left"] == 2 and c1["remaining_try"] == 7000.0, c1)
-c3 = G.capacity([pos("A", 60), pos("B", 60), pos("C", 60)], RATE)
-ok("3 pozisyon: kota dolu, ayrılacak tutar 0", c3["slots_left"] == 0 and c3["alloc_try"] == 0.0, c3)
-cb = G.capacity([pos("A", 120), pos("B", 70)], RATE)          # 9500 TL kullanılmış
-ok("bütçe sınırı: kalan 500 TL ile ayrılan 500", cb["slots_left"] == 1 and cb["alloc_try"] == 500.0, cb)
-ok("kâğıt pozisyonlar gerçek kotayı TÜKETMEZ", G.capacity([pos("X", 500, tr_live=False, paper=True)] * 6, RATE)["count"] == 0)
-ok("kullanıcının elle aldığı/senkronlu (tr_live=False) bakiye sayılmaz", G.capacity([pos("NEAR_TRY", 800, tr_live=False)], RATE)["count"] == 0)
-ok("kapanmış pozisyon sayılmaz", G.capacity([pos("A", 60, status="CLOSED_SL")], RATE)["count"] == 0)
-ok("NASDAQ pozisyonu sayılmaz", G.capacity([pos("AAPL", 60, market="NASDAQ")], RATE)["count"] == 0)
+# ── bölüşüm planı (saf): bot karar verir
+pa = G.plan_allocation
+ok("10.000 TL, 5 yuva, orta kalite: ~3333 TL", abs(pa(10000, 5, 0.5) - 3333.33) < 0.01, pa(10000, 5, 0.5))
+ok("yüksek kalite daha çok (x1.3), zayıf daha az (x0.7)", pa(10000, 5, 1.0) > pa(10000, 5, 0.5) > pa(10000, 5, 0.0))
+ok("kalite 1.0: 4333 TL, kalite 0: 2333 TL", abs(pa(10000, 5, 1.0) - 4333.33) < 0.01 and abs(pa(10000, 5, 0.0) - 2333.33) < 0.01)
+ok("kalan bütçenin üçte biri: 6667 TL kaldıysa ~2222 TL", abs(pa(6666.67, 4, 0.5) - 2222.22) < 0.01)
+ok("tek varlık bütçenin %50'sini (5.000 TL) aşmaz", pa(10000, 1, 1.0) == 5000.0, pa(10000, 1, 1.0))
+ok("küçük bütçe dinamik: 500 TL -> 166,67 TL", abs(pa(500, 3, 0.5) - 166.67) < 0.01, pa(500, 3, 0.5))
+ok("asgari 150 TL: 300 TL kalan -> 150", pa(300, 3, 0.5) == 150.0, pa(300, 3, 0.5))
+ok("artık kullanılamayacak kadar küçükse hepsi katılır: 250 TL -> 250", pa(250, 3, 0.5) == 250.0, pa(250, 3, 0.5))
+ok("asgari altı bütçe: giriş yok", pa(120, 3, 0.5) == 0.0)
+ok("yuva yoksa giriş yok", pa(10000, 0, 0.5) == 0.0)
+ok("kalite hesabı: baraj +%25 = tam kalite", G.quality_from_score(7.5, 6.0) == 1.0 and G.quality_from_score(6.0, 6.0) == 0.0
+   and abs(G.quality_from_score(6.75, 6.0) - 0.5) < 1e-9)
+
+# ── kapasite: gerçek bakiye
+ok("bol bakiye: tavan 10.000 TL, 5 yuva", EMPTY["remaining_try"] == 10000.0 and EMPTY["slots_left"] == 5, EMPTY)
+c_low = G.capacity([], RATE, 3000.0)
+ok("serbest bakiye 3.000 TL: bütçe bakiyeye göre dinamik (%2 pay düşülür)", c_low["remaining_try"] == 2940.0, c_low)
+ok("serbest bakiye 0: bütçe 0, giriş yok", G.capacity([], RATE, 0.0)["alloc_try"] == 0.0)
+c1 = G.capacity([pos("UNIUSDT", 60.0)], RATE, RICH)               # 60$ x 50 = 3000 TL kullanılmış
+ok("1 pozisyon: 4 yuva, kalan 7000 TL", c1["slots_left"] == 4 and c1["remaining_try"] == 7000.0, c1)
+c5 = G.capacity([pos(s, 20.0) for s in "ABCDE"], RATE, RICH)
+ok("5 pozisyon: kota dolu", c5["slots_left"] == 0 and c5["alloc_try"] == 0.0, c5)
+ok("kâğıt pozisyonlar gerçek bütçeyi TÜKETMEZ", G.capacity([pos("X", 500, tr_live=False, paper=True)] * 6, RATE, RICH)["count"] == 0)
+ok("kullanıcının elle aldığı/senkronlu (tr_live=False) bakiye sayılmaz", G.capacity([pos("NEAR_TRY", 800, tr_live=False)], RATE, RICH)["count"] == 0)
+ok("kapanmış pozisyon sayılmaz", G.capacity([pos("A", 60, status="CLOSED_SL")], RATE, RICH)["count"] == 0)
+ok("NASDAQ pozisyonu sayılmaz", G.capacity([pos("AAPL", 60, market="NASDAQ")], RATE, RICH)["count"] == 0)
 
 # ── karar
 ok("tüm koşullar sağlanınca izin", G.decide(**BASE)[0] is True, G.decide(**BASE))
@@ -55,13 +74,13 @@ ok("Darwin PANIC_CRASH red", G.decide(**{**BASE, "darwin_regime": "PANIC_CRASH"}
 ok("hafıza karantinası red", G.decide(**{**BASE, "mem_safe": False}) == (False, "HAFIZA_KARANTINASI"))
 ok("Darwin defansı red", G.decide(**{**BASE, "darwin_ok": False}) == (False, "DARWIN_DEFANS"))
 ok("skor baraj altında red (şeridin -2 gevşetmesi YOK)", G.decide(**{**BASE, "score": 5.0})[0] is False)
-ok("yatay rejimde baraj +0.5: 6.2 geçer, 6.0 reddedilir",
-   G.decide(**{**BASE, "regime": "SIDEWAYS", "score": 6.5})[0] is True and G.decide(**{**BASE, "regime": "SIDEWAYS", "score": 6.2})[0] is False)
-ok("net hedef %4 altı red", G.decide(**{**BASE, "tp_pct": 4.3})[0] is False)       # 4.3 - 0.4 = 3.9
-ok("net hedef tam %4 geçer", G.decide(**{**BASE, "tp_pct": 4.4})[0] is True)       # 4.4 - 0.4 = 4.0
-ok("kota dolu red", G.decide(**{**BASE, "caps": c3})[0] is False and "KOTA_DOLU" in G.decide(**{**BASE, "caps": c3})[1])
-ok("kalan 100 TL (asgari 150 altı) red", G.decide(**{**BASE, "caps": G.capacity([pos("A", 198)], RATE)})[0] is False)    # 9900 TL kullanıldı
-ok("kalan 200 TL (asgari üstü) geçer", G.decide(**{**BASE, "caps": G.capacity([pos("A", 196)], RATE)})[0] is True)        # 9800 TL kullanıldı
+ok("yatay rejimde baraj +0.5", G.decide(**{**BASE, "regime": "SIDEWAYS", "score": 6.5})[0] is True
+   and G.decide(**{**BASE, "regime": "SIDEWAYS", "score": 6.2})[0] is False)
+ok("net hedef %4 altı red / tam %4 geçer", G.decide(**{**BASE, "tp_pct": 4.3})[0] is False and G.decide(**{**BASE, "tp_pct": 4.4})[0] is True)
+ok("kota dolu red", "KOTA_DOLU" in G.decide(**{**BASE, "caps": c5})[1])
+ok("bakiye yokken red (BUTCE_YETERSIZ)", "BUTCE_YETERSIZ" in G.decide(**{**BASE, "caps": G.capacity([], RATE, 0.0)})[1])
+ok("kalan 100 TL (asgari 150 altı) red", G.decide(**{**BASE, "caps": G.capacity([pos("A", 198)], RATE, RICH)})[0] is False)   # 9900 TL kullanıldı
+ok("kalan 200 TL geçer (hepsi katılır)", G.decide(**{**BASE, "caps": G.capacity([pos("A", 196)], RATE, RICH)})[0] is True)
 
 # ── sembol / liste
 ok("taban varlık", G.base_asset("UNIUSDT") == "UNI" and G.base_asset("NEAR_TRY") == "NEAR" and G.base_asset("BINANCE:BTCUSDT") == "BTC")
@@ -79,5 +98,17 @@ ok("TR'de olmayan varlık (SNDKB)", G.is_listed_on_tr("SNDKBUSDT", b) is False)
 ok("stabil/TRY listeli sayılmaz", G.is_listed_on_tr("USDTTRY", b) is False)
 G._listed_cache.clear()
 ok("borsa hatası = False (fail-closed)", G.is_listed_on_tr("UNIUSDT", NS(client=NS(get_symbol_info=lambda s: (_ for _ in ()).throw(RuntimeError("x"))))) is False)
+
+# ── TRY bakiyesi: hata = 0 (fail-closed)
+G._bal_cache.update(bal=0.0, ts=0.0)
+import services.broker.factory as F
+orig = F.get_broker
+F.get_broker = lambda *a, **k: NS(client=NS(get_asset_balance=lambda a: {"asset": "TRY", "free": "4321.5"}))
+ok("TRY bakiyesi okunur", G.try_balance() == 4321.5)
+G._bal_cache.update(bal=0.0, ts=0.0)
+F.get_broker = lambda *a, **k: NS(client=NS(get_asset_balance=lambda a: (_ for _ in ()).throw(RuntimeError("ağ"))))
+ok("bakiye okunamazsa 0 (giriş yapılmaz)", G.try_balance() == 0.0)
+F.get_broker = orig
+G._bal_cache.update(bal=0.0, ts=0.0)
 
 print(f"\n{n} kontrol geçti.")

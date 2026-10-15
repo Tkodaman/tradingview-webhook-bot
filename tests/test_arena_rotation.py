@@ -79,9 +79,13 @@ def test_extra_wave_takes_next_not_duplicates():
     syms1 = {p["symbol"] for p in a.open_picks if p["kind"] == "ROTATION"}
     syms2 = {p["symbol"] for p in r2["picks"]}
     assert syms2 and not (syms1 & syms2), "ekstra dalga 'diğer' varlıkları almalı"
-    assert {p["symbol"] for p in r2["picks"] if p["group"] == "CRYPTO"} == {"C4USDT", "C5USDT", "C6USDT", "C7USDT"}
-    assert len(a.open_picks) == 20
-    assert all(p["rank"] <= 4 for p in a.open_picks)
+    # Elit çekirdek ("sıradaki 4/4/2") AYNEN; üstüne EK keşif slotları (explore=True, rütbe 5+) gelir
+    elite2 = [p for p in r2["picks"] if not p["explore"]]
+    assert {p["symbol"] for p in elite2 if p["group"] == "CRYPTO"} == {"C4USDT", "C5USDT", "C6USDT", "C7USDT"}
+    assert len(elite2) == 10
+    assert {p["symbol"] for p in r2["picks"] if p["group"] == "CRYPTO" and p["explore"]} == {"C8USDT", "C9USDT", "C10USDT", "C11USDT"}
+    assert len(a.open_picks) == 10 + len(r2["picks"])
+    assert all(p["rank"] <= 4 for p in a.open_picks if not p["explore"])
 
 
 def test_closed_and_stale_excluded():
@@ -224,6 +228,63 @@ def test_throttle_and_defense():
     assert a._wave_quota("ROTATION")["NASDAQ"] == 4, "rotasyon kısılmaz"
     a.regime_fn = lambda: {"regime": "PANIC_CRASH", "stance": "DEFENSE"}
     assert a._wave_quota("EXTRA")["CRYPTO"] == 2
+
+
+def test_extra_wave_explore_slots_extend_elite_core():
+    """EXTRA (30 dk) dalga: elit 4/4/2 çekirdeği AYNEN + EK keşif slotları (4/4/2). Keşif rütbeleri 5+ ve explore=True."""
+    a, _ = fresh()
+    res = a.run_cycle(universe(60, 40, 20), "EXTRA", NOW)
+    g = lambda x, **kw: [p for p in res["picks"] if p["group"] == x and all(p[k] == v for k, v in kw.items())]
+    assert (len(g("CRYPTO")), len(g("NASDAQ")), len(g("BIST"))) == (8, 8, 4), [len(g(x)) for x in ("CRYPTO", "NASDAQ", "BIST")]
+    assert len(res["picks"]) == 20 and len(res["picks"]) <= R.MAX_CONCURRENT_OPEN
+    for grp, elite_n in (("CRYPTO", 4), ("NASDAQ", 4), ("BIST", 2)):
+        elite = g(grp, explore=False)
+        expl = g(grp, explore=True)
+        assert len(elite) == elite_n and len(expl) == elite_n, (grp, len(elite), len(expl))
+        assert max(p["rank"] for p in elite) <= elite_n and min(p["rank"] for p in expl) > elite_n
+        assert min(p["score"] for p in elite) >= max(p["score"] for p in expl) - 1e-9, "elit skorları keşiften düşük olamaz"
+    top = {p["symbol"] for p in g("CRYPTO", explore=False)}
+    assert top == {"C0USDT", "C1USDT", "C2USDT", "C3USDT"}, top
+    assert len({p["symbol"] for p in res["picks"]}) == 20, "mükerrer varlık yok"
+
+
+def test_rotation_wave_has_no_explore_slots():
+    a, _ = fresh()
+    res = a.run_cycle(universe(60, 40, 20), "ROTATION", NOW)
+    assert len(res["picks"]) == 10 and not any(p["explore"] for p in res["picks"])
+
+
+def test_explore_closes_in_defense_macro_and_weak_hit_rate():
+    a, _ = fresh()
+    assert a._explore_quota("EXTRA") == {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
+    assert a._explore_quota("ROTATION") == {"CRYPTO": 0, "NASDAQ": 0, "BIST": 0}
+    a.regime_fn = lambda: {"regime": "PANIC_CRASH", "stance": "DEFENSE"}
+    assert sum(a._explore_quota("EXTRA").values()) == 0, "çöküş/savunmada keşif kapalı"
+    a.regime_fn = lambda: {"regime": "TRENDING_BULL", "stance": "ATTACK"}
+    a.macro_level_fn = lambda: 2
+    assert sum(a._explore_quota("EXTRA").values()) == 0, "makro şokta keşif kapalı"
+    a.macro_level_fn = lambda: 0
+    a.closed_picks = [dict(_fake_closed(i, 0, -1.0), group="CRYPTO") for i in range(12)]          # isabet 0
+    q = a._explore_quota("EXTRA")
+    assert q["CRYPTO"] == 0 and q["NASDAQ"] == 4, q
+    mid = []
+    for i in range(12):
+        row = dict(_fake_closed(i, 5, 1.0 if i < 5 else -1.0), group="NASDAQ")                      # isabet 5/12 ≈ 0.42 -> yarım
+        row["win"] = i < 5
+        mid.append(row)
+    a.closed_picks = mid
+    assert a._explore_quota("EXTRA")["NASDAQ"] == 2, a._explore_quota("EXTRA")
+
+
+def test_explore_dropped_before_elite_when_room_is_tight():
+    a, _ = fresh()
+    a.run_cycle(universe(60, 40, 20), "EXTRA", NOW)                                    # 20 açık
+    res = a.run_cycle(universe(60, 40, 20), "EXTRA", NOW + 1800)                       # 20 daha -> tavan 40
+    assert len(a.open_picks) <= R.MAX_CONCURRENT_OPEN
+    a.open_picks = a.open_picks[:35]                                                    # 5 yer kaldı
+    res = a.run_cycle(universe(60, 40, 20), "EXTRA", NOW + 3600)
+    assert len(res["picks"]) == 5
+    assert not any(p["explore"] for p in res["picks"]), "yer daralınca keşif slotları düşer, elit kalır"
 
 
 def test_concurrency_cap_and_persistence():

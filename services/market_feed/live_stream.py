@@ -1097,18 +1097,21 @@ class LiveTradeManager:
             bist_open = sum(1 for p in self.shadow_positions.values() if p.market == "BIST" and "SHADOW_OPEN" in p.status)
             total_shadow_open = crypto_open + nasdaq_open + bist_open
 
-            if total_shadow_open >= 10:
-                logger.info(f"🚧 [SHADOW TOPLAM KOTA DOLU] Toplam 10 elit varlık kotası doldu ({total_shadow_open}/10).")
+            # Gölge otonom arena TEST modudur: sınırlar ayarlardan (shadow_*; varsayılan toplam 40) — örnek zenginliği = öğrenme verisi.
+            _sh_total, _sh_c, _sh_n, _sh_b = (int(settings.shadow_total_max), int(settings.shadow_quota_crypto),
+                                              int(settings.shadow_quota_nasdaq), int(settings.shadow_quota_bist))
+            if total_shadow_open >= _sh_total:
+                logger.info(f"🚧 [SHADOW TOPLAM KOTA DOLU] Toplam {_sh_total} gölge varlık kotası doldu ({total_shadow_open}/{_sh_total}).")
                 return None
 
-            if market == "CRYPTO" and crypto_open >= 4:
-                logger.info(f"🚧 [SHADOW KOTA DOLU] Kripto kotası dolu ({crypto_open}/4).")
+            if market == "CRYPTO" and crypto_open >= _sh_c:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] Kripto kotası dolu ({crypto_open}/{_sh_c}).")
                 return None
-            elif market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open >= 4:
-                logger.info(f"🚧 [SHADOW KOTA DOLU] NASDAQ kotası dolu ({nasdaq_open}/4).")
+            elif market in ("NASDAQ", "US_STOCK", "STOCK") and nasdaq_open >= _sh_n:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] NASDAQ kotası dolu ({nasdaq_open}/{_sh_n}).")
                 return None
-            elif market == "BIST" and bist_open >= 2:
-                logger.info(f"🚧 [SHADOW KOTA DOLU] BIST kotası dolu ({bist_open}/2).")
+            elif market == "BIST" and bist_open >= _sh_b:
+                logger.info(f"🚧 [SHADOW KOTA DOLU] BIST kotası dolu ({bist_open}/{_sh_b}).")
                 return None
 
         # Zaten açık olan bir gölge pozisyon varsa tekrar açma (Mükerrerlik engeli - Aynıları hariç kuralı)
@@ -1214,15 +1217,16 @@ class LiveTradeManager:
             if live_tr:
                 # GERÇEK Binance TR girişi: kâğıt defterden BAĞIMSIZ kota ve TL bütçe (tr_live_gate). Kur yoksa girilmez (sabit kur uydurulmaz).
                 from services.engine import tr_live_gate as _trg
-                _rate = _trg.usdt_try_rate()
+                _caps = _trg.live_capacity(self.positions.values())     # güncel kur + GERÇEK serbest TRY bakiyesi
+                _rate = _caps["usdtry"]
                 if _rate <= 0:
                     logger.warning(f"[TR LIVE] {sym}: USDT/TRY alınamadı; gerçek giriş reddedildi.")
                     return None
-                max_pos = max(1, int(settings.tr_live_max_positions))
+                max_pos = _caps["max_positions"]
                 crypto_positions = _trg.live_positions(self.positions.values())
                 open_count = len(crypto_positions)
                 allocated = sum(p.nominal_value for p in crypto_positions)
-                available = float(settings.tr_live_budget_try) / _rate - allocated
+                available = _caps["remaining_try"] / _rate              # USD; bakiye bilinmiyorsa 0 -> giriş reddedilir
             else:
                 max_pos = settings.max_positions_for("CRYPTO")
                 crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO" and settings.in_ledger(p)]

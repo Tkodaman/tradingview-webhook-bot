@@ -42,12 +42,23 @@ class Settings(BaseSettings):
 
     # --- Binance TR GERÇEK giriş politikası (kullanıcı kararı 2026-10-15; global Binance açılana kadar) ---------------
     # Yalnız ölçülmüş 'muazzam' tetik + varlığın Binance TR'de TRY çifti VARSA + net hedef >= tr_live_min_net_tp_pct iken GERÇEK emir.
-    # Toplam bütçe tr_live_budget_try TL, eşzamanlı en çok tr_live_max_positions varlık. Diğer her kripto kâğıt defterinde kalır
+    # BÜTÇEYİ BOT YÖNETİR (kullanıcı kararı): tavan tr_live_budget_try TL; gerçek serbest TRY bakiyesi daha azsa ona göre dinamik
+    # (tr_live_reserve_pct komisyon/kayma payı bırakılır). Kaç varlığa girileceği ve bölüşüm fırsat kalitesine göre dinamik;
+    # tr_live_max_positions SERT üst sınırdır, tek varlığa en çok tr_live_max_single_pct %. Diğer her kripto kâğıt defterinde kalır
     # (crypto_paper_budget $, crypto_max_positions pozisyon). Kapatmak için TR_LIVE_ENTRIES=false.
+    # Global Binance anahtarı etkinleşince öncelik global'e geçecek, TR yedek kalacak (şimdilik yalnız TR gerçek).
     tr_live_entries: bool = True
     tr_live_budget_try: float = 10000.0
-    tr_live_max_positions: int = 3
+    tr_live_max_positions: int = 5
     tr_live_min_net_tp_pct: float = 4.0
+    tr_live_reserve_pct: float = 2.0
+    tr_live_max_single_pct: float = 50.0
+
+    # --- Gölge otonom arena (test/öğrenme modu): varlık sınırı yüksek tutulur (örnek zenginliği; kullanıcı kararı 40) ---
+    shadow_total_max: int = 40
+    shadow_quota_crypto: int = 24
+    shadow_quota_nasdaq: int = 24
+    shadow_quota_bist: int = 10
 
     # --- Yönlendirme politikası (TEK YERDEN, açık) ---------------------------------------
     # HYBRID MOD (kullanıcı kararı): Binance TR kriptoları TRADING_MODE=PAPER iken de GERÇEK

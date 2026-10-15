@@ -43,8 +43,10 @@ def speak_turkish(text):
 # Kisa cache — karar matrix'i dashboard'da stale görünmesin (6 sn optimum stabil akış)
 _matrix_cache = {"data": None, "ts": 0}
 # Gölge arena pozisyon kotaları (TEK KAYNAK: düşünce akışı/panel bu sayıları buradan okur; metne sabit sayı yazılmaz)
-SHADOW_QUOTA = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
-SHADOW_TOTAL_MAX = 10
+from core.config import settings as _shadow_cfg
+# Gölge otonom arena TEST modudur: varlık sınırı yüksek (kullanıcı kararı toplam 40; örnek zenginliği = öğrenme). Ayarlardan okunur.
+SHADOW_QUOTA = {"CRYPTO": int(_shadow_cfg.shadow_quota_crypto), "NASDAQ": int(_shadow_cfg.shadow_quota_nasdaq), "BIST": int(_shadow_cfg.shadow_quota_bist)}
+SHADOW_TOTAL_MAX = int(_shadow_cfg.shadow_total_max)
 _ext_sig_cache = {"ts": 0.0, "data": {}}
 
 

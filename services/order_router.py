@@ -853,7 +853,8 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
                 _reg = str(getattr(_dwe, "_last_known_regime", "") or "")
             except Exception:
                 _reg = ""
-            _auth = _trg.authorize(signal.symbol, tp_pct, cost_pct, live_trade_manager.positions.values(), regime=_reg)
+            _auth = _trg.authorize(signal.symbol, tp_pct, cost_pct, live_trade_manager.positions.values(), regime=_reg,
+                                   quality=float((signal.indicators or {}).get("tr_live_quality", 0.5)))
             if _auth["ok"]:
                 _alloc_usd = float(_auth["caps"]["alloc_try"]) / float(_auth["usdtry"])
                 allowed_capital = min(allowed_capital, _alloc_usd)          # varlık başına TL tavanı + kalan bütçe

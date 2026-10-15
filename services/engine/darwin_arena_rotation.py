@@ -84,6 +84,12 @@ QUOTA = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}          # grup başına dalga kot
 TOTAL_MAX = 10                                          # dalga başına toplam elit varlık
 MAX_TRACK_SECONDS = 7200                                # 2 saat
 MAX_CONCURRENT_OPEN = 40                                # sonsuz büyümeye karşı güvenlik tavanı
+# EXTRA (30 dk) dalgalarda elit 4/4/2'ye EK keşif slotları (kullanıcı kararı: gölge/test modunda varlık sınırı yüksek, örnek zenginliği).
+# Elit çekirdek DEĞİŞMEZ (rütbe 1-4/1-2 karşılaştırılabilir kalır); keşif rütbeleri (5+) pick["explore"]=True ile işaretlenir,
+# böylece "ilk 4 mü, sonraki 4 mü?" ölçülebilir. Grubun son isabeti zayıfsa keşif kapanır; savunma/çöküş/makro şokta kapanır.
+EXPLORE_SLOTS = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
+EXPLORE_MIN_HIT = 0.30                                  # grubun son 12 kapanış isabeti bunun altındaysa keşif yok
+EXPLORE_FULL_HIT = 0.45                                 # bunun üstünde (veya kanıt yokken) tam keşif; arası yarım
 REENTRY_COOLDOWN_S = 1800                               # kaybeden sembol 30 dk tekrar seçilmez
 EVOLVE_MIN_SAMPLES = 16
 EVOLVE_WINDOW = 60
@@ -546,6 +552,45 @@ class DarwinArenaRotation:
             return None
         return sum(1 for p in rows if p.get("win")) / len(rows)
 
+    def _explore_quota(self, kind: str) -> Dict[str, int]:
+        """EXTRA dalgalarda elit kotaya EK keşif slotları (grup başına). Savunma/çöküş/makro şokta 0; zayıf isabette 0 veya yarım."""
+        zero = {g: 0 for g in QUOTA}
+        if kind != "EXTRA":
+            return zero
+        rg = self._regime()
+        if rg.get("stance") in ("DEFENSE", "GUARD") or any(c in rg.get("regime", "") for c in CRASH_REGIMES):
+            return zero
+        if self._macro_level() >= 2:
+            return zero
+        out = {}
+        for g, k in EXPLORE_SLOTS.items():
+            hit = self._rolling_hit(g)
+            if hit is not None and hit < EXPLORE_MIN_HIT:
+                out[g] = 0
+            elif hit is None or hit >= EXPLORE_FULL_HIT:
+                out[g] = k                              # kanıt yok -> keşfet; isabet iyi -> tam
+            else:
+                out[g] = max(1, k // 2)
+        return out
+
+    @staticmethod
+    def _select_explore(ranked: Dict[str, List[Dict[str, Any]]], chosen: List[Dict[str, Any]], explore: Dict[str, int]) -> List[Dict[str, Any]]:
+        """Elit seçimin ARDINDAN gelen en iyi adaylar (aynı sıralama, probe hariç); explore=True ile işaretlenir."""
+        taken = {r["symbol"] for r in chosen}
+        extra: List[Dict[str, Any]] = []
+        for g in ("CRYPTO", "NASDAQ", "BIST"):
+            need = int(explore.get(g, 0))
+            got = 0
+            for r in ranked.get(g, []):
+                if got >= need:
+                    break
+                if r["symbol"] in taken or r.get("probe"):
+                    continue
+                extra.append(dict(r, explore=True))
+                taken.add(r["symbol"])
+                got += 1
+        return extra
+
     def _wave_quota(self, kind: str) -> Dict[str, int]:
         q = dict(QUOTA)
         if kind != "EXTRA":
@@ -589,8 +634,11 @@ class DarwinArenaRotation:
             cycle_id = f"ARENA-{kind[:3]}-{stamp.strftime('%Y%m%d-%H%M')}-{seq}"
 
             chosen = self._select(ranked, quota)
-            chosen.sort(key=lambda r: r["score"], reverse=True)
-            chosen = chosen[:min(TOTAL_MAX, max(0, room))]
+            explore = self._explore_quota(kind)
+            chosen += self._select_explore(ranked, chosen, explore)
+            # Elit çekirdek ÖNCE (tavan daralırsa keşif slotları düşer, elit değil); aynı sınıfta skora göre
+            chosen.sort(key=lambda r: (bool(r.get("explore")), -r["score"]))
+            chosen = chosen[:min(TOTAL_MAX + sum(explore.values()), max(0, room))]
             if not chosen:                       # veri yok / tavan dolu: SS ve seq üretme
                 self.state["cycle_seq"] = seq - 1
                 return {"cycle_id": cycle_id, "kind": kind, "picks": [], "snapshot": {}, "quota": quota}
@@ -620,7 +668,8 @@ class DarwinArenaRotation:
                     "id": f"{cycle_id}:{r['symbol']}", "cycle_id": cycle_id, "kind": kind,
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
-                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
+                    "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")),
+                    "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
                     "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
                     "tp_pct": lv["tp_pct"], "sl_pct": lv["sl_pct"], "tp0": lv["tp_pct"], "sl0": lv["sl_pct"], "atr_pct": lv["atr_pct"],
