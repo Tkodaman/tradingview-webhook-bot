@@ -567,6 +567,12 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     except Exception:
         pass  # Evolution engine import hatası -- devam et, konsey yakalar
 
+    # 🇹🇷 TR GERÇEK ADAYI (PAPER modda kripto + auto_runner tr_live bayrağı): TR'nin AYRI kotası (tr_live_max_positions) ve TL bütçesi
+    # vardır ve 6b'de gerçek bakiyeyle yeniden doğrulanır. Kâğıt defterin kotası/bütçesi dolu diye TR adayı burada elenmez; yalnız
+    # 'kâğıt dolu' işaretlenir. TR reddederse kâğıda DÜŞÜLMEZ (kâğıt kotası aşılmaz) -> PAPER_FULL ile reddedilir.
+    _tr_flag = bool(market == "CRYPTO" and settings.is_paper and (signal.indicators or {}).get("tr_live"))
+    _paper_full = ""
+
     # [DARWIN DİSİPLİNİ] PORTFÖY KOTASI — GERÇEK pozisyonlar üzerinden, piyasa BAŞINA ayrı.
     # (Eski kod `shadow_positions` sayıyordu ve yerel import gölgelemesi yüzünden hata yutulup kota hiç çalışmıyordu.)
     try:
@@ -576,7 +582,9 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
             return _strict_rejection(signal, f"PORTFOLIO_QUOTA_FULL: Toplam {len(real_all)}/{settings.quota_total} pozisyon doldu")
         market_quota = settings.max_positions_for(market)
         same_market_count = sum(1 for p in _real_positions() if str(getattr(p, "market", "")).upper() == market)
-        if same_market_count >= market_quota:
+        if same_market_count >= market_quota and _tr_flag:
+            _paper_full = f"kâğıt kota {same_market_count}/{market_quota}"
+        elif same_market_count >= market_quota:
             logger.warning(f"[PORTFÖY KOTASI] {signal.symbol} ({market}) -- {same_market_count}/{market_quota} dolu. Yeni alım reddedildi.")
             return _strict_rejection(signal, f"CORRELATION_LIMIT: {market} piyasasında max {market_quota} pozisyon doldu")
         if any(_canon(p.symbol) == _canon(signal.symbol) for p in _real_positions(ledger=False)):
@@ -822,6 +830,10 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     desired_capital = min(desired_capital, max_per_trade)
     desired_capital *= min(risk_scale, 1.0)                           # küçültme tavandan SONRA (tavan baskın olsa da etkili)
     allowed_capital = min(desired_capital, available_budget)
+    if _tr_flag and allowed_capital < 10.0:
+        # TR adayı: kâğıt dolar bütçesi TR emrini sınırlamaz (TL bütçesi 6b'de uygulanır); risk tavanlı istenen tutar korunur
+        _paper_full = _paper_full or f"kâğıt bütçe ${total_exposure:.0f}/${max_global_exposure:.0f}"
+        allowed_capital = desired_capital
 
     if allowed_capital < 10.0:
         logger.warning(f"[BUDGET REJECT] {signal.symbol} ({market}) bütçe kalmadı. (Açık: ${total_exposure:.2f} / Limit: ${max_global_exposure:.2f})")
@@ -870,6 +882,9 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
         except Exception as _tre:
             logger.error(f"[TR LIVE] {signal.symbol}: kapı hatası ({_tre}); GÜVENLİ taraf: kâğıt giriş.")
             tr_live = False
+    if _paper_full and not tr_live:
+        logger.info(f"[TR LIVE] {signal.symbol}: gerçek giriş yok ve {_paper_full} -> kâğıda düşülmez.")
+        return _strict_rejection(signal, f"PAPER_FULL_TR_REJECTED: {_paper_full}")
 
     # Gerekçe günlüğü (öğrenme verisi)
     try:

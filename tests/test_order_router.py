@@ -213,6 +213,39 @@ def test_paper_ledger_cap_is_8_and_live_positions_do_not_count():
     assert r.get("status") == "success", r
 
 
+def _tr_run_paper_full(authorize_result):
+    """Kâğıt defter 8/8 doluyken TR bayraklı aday: TR'nin kendi kotası/bütçesi geçerli olmalı."""
+    from services.engine import tr_live_gate as G
+    st = _wire_happy()
+    st.binance_is_tr, st.crypto_live_override = True, True
+    _fill_crypto(8, 0)
+    spy = MagicMock()
+    spy.return_value.place_bracket_order.return_value = {"status": "success", "order_id": "78", "executed_qty": None}
+    old_gb, old_auth = R.get_broker, G.authorize
+    R.get_broker, G.authorize = spy, (lambda *a, **k: authorize_result)
+    try:
+        r = R.process_order(sig("UNIUSDT", "BUY", quantity=1.0, price=7.0, indicators={"atr_pct": 2.0, "tr_live": True}))
+    finally:
+        R.get_broker, G.authorize = old_gb, old_auth
+        ltm.positions.clear()
+    return r, spy
+
+
+def test_tr_candidate_not_blocked_by_full_paper_ledger():
+    """Kâğıt 8/8 dolu: TR adayı kâğıt kotasında elenmez; kapı onaylarsa GERÇEK TR emri gider (TR ayrı kota/bütçe)."""
+    r, spy = _tr_run_paper_full(_AUTH_OK)
+    assert r.get("status") == "success" and r.get("mode") == "LIVE", r
+    assert spy.return_value.place_bracket_order.call_count == 1
+
+
+def test_tr_denied_with_full_paper_ledger_does_not_overflow_paper():
+    """Kâğıt dolu + TR kapısı reddetti: kâğıda DÜŞÜLMEZ (kâğıt kotası aşılmaz), borsaya yazma yok."""
+    r, spy = _tr_run_paper_full({"ok": False, "reason": "SENARYO_BEKLE", "usdtry": 50.0, "caps": {}})
+    assert r.get("status") == "rejected" and "PAPER_FULL_TR_REJECTED" in str(r), r
+    writes = {"place_market_order", "create_order", "place_order", "close_position", "update_bracket_orders", "place_bracket_order"}
+    assert not ({c[0] for c in spy.return_value.method_calls} & writes), spy.return_value.method_calls
+
+
 def test_entry_stock_happy_path_budget_cap():
     st = _wire_happy()
     r = R.process_order(sig("AAPL", "BUY", quantity=1.0, indicators={"atr_pct": 1.5}))
