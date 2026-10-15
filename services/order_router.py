@@ -842,6 +842,34 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
 
     logger.info(f"[RISK SIZING] {signal.symbol} ({market}) %{risk_pct:.2f} risk, ölçek x{risk_scale:.2f} -> qty {qty_override:.4f} (${allowed_capital:.2f})")
 
+    # 6b. BİNANCE TR GERÇEK GİRİŞ (kullanıcı politikası): auto_runner bayrak koyar; ROUTER bütçe/kota/liste/hedefi YENİDEN doğrular
+    # (bayrağa körü körüne güvenilmez). Geçmezse giriş KÂĞIT defterine düşer. Bütçe: toplam tr_live_budget_try TL, en çok tr_live_max_positions varlık.
+    tr_live = False
+    if market == "CRYPTO" and settings.is_paper and (signal.indicators or {}).get("tr_live"):
+        try:
+            from services.engine import tr_live_gate as _trg
+            try:
+                from services.engine.darwin_evolution_engine import darwin_evolution_engine as _dwe
+                _reg = str(getattr(_dwe, "_last_known_regime", "") or "")
+            except Exception:
+                _reg = ""
+            _auth = _trg.authorize(signal.symbol, tp_pct, cost_pct, live_trade_manager.positions.values(), regime=_reg)
+            if _auth["ok"]:
+                _alloc_usd = float(_auth["caps"]["alloc_try"]) / float(_auth["usdtry"])
+                allowed_capital = min(allowed_capital, _alloc_usd)          # varlık başına TL tavanı + kalan bütçe
+                if allowed_capital * float(_auth["usdtry"]) >= _trg.MIN_ORDER_TRY:
+                    qty_override = allowed_capital / signal.price
+                    tr_live = True
+                    logger.warning(f"🇹🇷 [TR LIVE GİRİŞ] {signal.symbol}: GERÇEK Binance TR emri | ${allowed_capital:.2f} (~{allowed_capital * float(_auth['usdtry']):.0f} TL) "
+                                   f"| kota {_auth['caps']['count']}/{_auth['caps']['max_positions']} | kalan bütçe {_auth['caps']['remaining_try']:.0f} TL")
+                else:
+                    logger.info(f"[TR LIVE] {signal.symbol}: tutar asgarinin altında; kâğıt girişe düşüyor.")
+            else:
+                logger.info(f"[TR LIVE] {signal.symbol}: gerçek giriş reddedildi ({_auth['reason']}); kâğıt girişe düşüyor.")
+        except Exception as _tre:
+            logger.error(f"[TR LIVE] {signal.symbol}: kapı hatası ({_tre}); GÜVENLİ taraf: kâğıt giriş.")
+            tr_live = False
+
     # Gerekçe günlüğü (öğrenme verisi)
     try:
         reasoning_dir = os.path.join("data", "reasoning_logs")
@@ -873,6 +901,7 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
         status="PENDING_BROKER" if settings.trading_mode in ["LIVE", "PAPER"] else "OPEN",
         confidence_score=round(confidence_score * 100.0, 2),
         entry_indicators=signal.indicators or {},
+        live_tr=tr_live,
     )
 
     if pos:
@@ -911,7 +940,7 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     # 🧪 PAPER KRİPTO: Binance TR'de testnet yok ve istemci paper bayrağını yok sayar (her zaman canlı borsa).
     # Bu yüzden PAPER modda kripto emri BORSAYA GÖNDERİLMEZ; pozisyon yalnız yerel kâğıt defterinde açılır
     # (is_paper=True) ve çıkışı da broker'a gitmez. Gerçek Binance pozisyonları (is_paper=False) etkilenmez.
-    if market == "CRYPTO" and settings.is_paper:
+    if market == "CRYPTO" and settings.is_paper and not tr_live:
         pos.is_paper = True
         pos.status = "OPEN"
         pos.broker_order_id = None

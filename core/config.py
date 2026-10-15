@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     binance_tr_max_positions: int = 4 # Binance TR maksimum eşzamanlı aktif pozisyon kotası
     outbound_proxy: str | None = None
 
+    # --- Binance TR GERÇEK giriş politikası (kullanıcı kararı 2026-10-15; global Binance açılana kadar) ---------------
+    # Yalnız ölçülmüş 'muazzam' tetik + varlığın Binance TR'de TRY çifti VARSA + net hedef >= tr_live_min_net_tp_pct iken GERÇEK emir.
+    # Toplam bütçe tr_live_budget_try TL, eşzamanlı en çok tr_live_max_positions varlık. Diğer her kripto kâğıt defterinde kalır
+    # (crypto_paper_budget $, crypto_max_positions pozisyon). Kapatmak için TR_LIVE_ENTRIES=false.
+    tr_live_entries: bool = True
+    tr_live_budget_try: float = 10000.0
+    tr_live_max_positions: int = 3
+    tr_live_min_net_tp_pct: float = 4.0
+
     # --- Yönlendirme politikası (TEK YERDEN, açık) ---------------------------------------
     # HYBRID MOD (kullanıcı kararı): Binance TR kriptoları TRADING_MODE=PAPER iken de GERÇEK
     # emirle işlenir (Binance TR'de testnet yok). Bu davranış artık gizli değil, bayrakla açık:
@@ -146,6 +155,10 @@ class Settings(BaseSettings):
         Eskiden: order_router 4/4/2 (ölü kod), live_stream hisse için 12, RISK_PARAMS 8/4/4, config 6/4 diyordu."""
         m = str(market).upper()
         if m == "CRYPTO":
+            if self.is_paper:
+                # PAPER modda kripto KÂĞIT defteridir (global Binance varlıkları): kullanıcı kararı eşzamanlı 6 pozisyon.
+                # Gerçek TR girişleri ayrı sayılır (tr_live_max_positions) ve bu kotayı tüketmez.
+                return max(1, int(self.crypto_max_positions))
             venue = self.binance_tr_max_positions if self.binance_is_tr else self.crypto_max_positions
             return max(1, min(int(venue), int(self.quota_crypto)))
         if m == "BIST":

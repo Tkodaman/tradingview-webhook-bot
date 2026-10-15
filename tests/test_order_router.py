@@ -124,6 +124,69 @@ def test_paper_crypto_never_reaches_broker():
         assert ltm.opened["symbol"] == "BTCUSDT"
 
 
+def _tr_live_run(authorize_result, flag=True):
+    """Binance TR gerçek giriş yolu: kapı sonucu + bayrak ile process_order; (sonuç, broker casusu) döner."""
+    from services.engine import tr_live_gate as G
+    st = _wire_happy()
+    st.binance_is_tr, st.crypto_live_override = True, True
+    spy = MagicMock()
+    spy.return_value.place_bracket_order.return_value = {"status": "success", "order_id": "77", "executed_qty": None}
+    old_gb, old_auth = R.get_broker, G.authorize
+    R.get_broker, G.authorize = spy, (lambda *a, **k: authorize_result)
+    try:
+        ind = {"atr_pct": 2.0}
+        if flag:
+            ind["tr_live"] = True
+        r = R.process_order(sig("UNIUSDT", "BUY", quantity=1.0, price=7.0, indicators=ind))
+    finally:
+        R.get_broker, G.authorize = old_gb, old_auth
+    return r, spy
+
+
+_AUTH_OK = {"ok": True, "reason": "OK", "usdtry": 50.0,
+            "caps": {"count": 0, "max_positions": 3, "alloc_try": 3333.33, "remaining_try": 10000.0}}
+
+
+def test_tr_live_flag_with_gate_ok_reaches_broker():
+    """Kapı onaylarsa PAPER modda bile GERÇEK Binance TR emri gider; pozisyon gerçek defterde (live_tr=True) açılır ve tutar TL tavanına iner."""
+    r, spy = _tr_live_run(_AUTH_OK)
+    assert r.get("status") == "success" and r.get("mode") == "LIVE", r
+    assert ltm.opened["live_tr"] is True, ltm.opened
+    assert spy.return_value.place_bracket_order.call_count == 1
+    assert ltm.opened["capital"] <= 3333.33 / 50.0 + 1e-6, ltm.opened["capital"]      # ~66.67$ (3.333 TL) tavanı
+
+
+def test_tr_live_flag_with_gate_denied_falls_back_to_paper():
+    """Router bayrağa güvenmez: kapı reddederse giriş KÂĞIT olur, borsaya yazma çağrısı yok."""
+    r, spy = _tr_live_run({"ok": False, "reason": "KOTA_DOLU(3/3)", "usdtry": 50.0, "caps": {}})
+    assert r.get("status") == "success" and r.get("mode") == "PAPER", r
+    assert ltm.opened["live_tr"] is False
+    writes = {"place_market_order", "create_order", "place_order", "close_position", "update_bracket_orders", "place_bracket_order"}
+    assert not ({c[0] for c in spy.return_value.method_calls} & writes), spy.return_value.method_calls
+
+
+def test_tr_live_without_flag_stays_paper_even_if_gate_would_allow():
+    r, spy = _tr_live_run(_AUTH_OK, flag=False)
+    assert r.get("mode") == "PAPER" and ltm.opened["live_tr"] is False, (r, ltm.opened)
+    assert spy.return_value.place_bracket_order.call_count == 0
+
+
+def test_tr_live_gate_exception_is_fail_closed():
+    """Kapı patlarsa GÜVENLİ taraf: kâğıt giriş (gerçek emir yok)."""
+    from services.engine import tr_live_gate as G
+    _wire_happy().binance_is_tr = True
+    spy = MagicMock()
+    old_gb, old_auth = R.get_broker, G.authorize
+    def boom(*a, **k): raise RuntimeError("kapı çöktü")
+    R.get_broker, G.authorize = spy, boom
+    try:
+        r = R.process_order(sig("UNIUSDT", "BUY", quantity=1.0, price=7.0, indicators={"atr_pct": 2.0, "tr_live": True}))
+    finally:
+        R.get_broker, G.authorize = old_gb, old_auth
+    assert r.get("mode") == "PAPER" and ltm.opened["live_tr"] is False, (r, ltm.opened)
+    assert spy.return_value.place_bracket_order.call_count == 0
+
+
 def test_entry_stock_happy_path_budget_cap():
     st = _wire_happy()
     r = R.process_order(sig("AAPL", "BUY", quantity=1.0, indicators={"atr_pct": 1.5}))

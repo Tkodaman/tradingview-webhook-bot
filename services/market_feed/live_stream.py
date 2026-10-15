@@ -72,6 +72,7 @@ class ActivePosition(BaseModel):
     confidence_score: Optional[float] = None
     entry_indicators: Dict[str, Any] = Field(default_factory=dict)
     source: str = "OTONOM"  # MANUEL veya OTONOM
+    tr_live: bool = False   # Botun KENDİ gerçek Binance TR girişi (tr_live_gate): ayrı bütçe/kota, kâğıt defterden bağımsız
     is_paper: bool = False  # Sanal işlem bayrağı
     sl_hit_timestamp: float = 0.0  # Wick-Shield iğne koruması zaman damgası
     broker: str = "ALPACA"
@@ -324,12 +325,18 @@ class LiveTradeManager:
                     # DÖNGÜSEL SL VE TEKRARLI KAPANMA KORUMASI (NEAR vb.):
                     # Eğer bu varlık bot tarafından zaten kapatılmışsa (CLOSED_SL, CLOSED_TP vb.),
                     # cüzdanda spot bakiye dursa dahi TEKRAR TEKRAR yeni pozisyon açıp SL döngüsüne sokma!
+                    # KÂĞIT kapanışlar sayılmaz: kâğıt defterde işlem gören bir varlığın GERÇEK bakiyesi (ör. kullanıcının elle aldığı)
+                    # sonsuza dek yönetimsiz kalmasın. Geçmiş satırında is_paper yok; pos_id ile pozisyon kaydından okunur.
+                    def _hist_paper(_t):
+                        _p = self.positions.get(_t.get("pos_id"))
+                        return bool(getattr(_p, "is_paper", False)) if _p is not None else False
                     already_closed = any(
-                        _base_of(p.symbol) == _b_asset and (str(p.status).startswith("CLOSED") or p.status == "RETRY_PENDING_CLOSE")
+                        _base_of(p.symbol) == _b_asset and not getattr(p, "is_paper", False)
+                        and (str(p.status).startswith("CLOSED") or p.status == "RETRY_PENDING_CLOSE")
                         for p in self.positions.values()
                     )
                     already_in_recent_history = any(
-                        _base_of(t.get("symbol", "")) == _b_asset and str(t.get("reason", "")).startswith("CLOSED")
+                        _base_of(t.get("symbol", "")) == _b_asset and str(t.get("reason", "")).startswith("CLOSED") and not _hist_paper(t)
                         for t in self.trade_history[:50]
                     )
                     if already_closed or already_in_recent_history:
@@ -339,10 +346,16 @@ class LiveTradeManager:
                     
                     # Taban varlıkla eşle: broker BTC_TRY, yerel BTCUSDT. Tam eşitlik her restart'ta her pozisyonu
                     # iki katına çıkarıyor (TRY fiyatlı "zombi" kopya bütçeyi/kotayı tüketiyordu).
+                    # Kâğıt (is_paper) pozisyonlar gerçek borsa bakiyesiyle EŞLEŞTİRİLMEZ: kullanıcı aynı coini elle alırsa kâğıt kaydın
+                    # miktarı/girişi gerçek bakiyeyle ezilirdi; gerçek bakiye ayrı bir kayıt olarak yönetime alınır.
                     local_pos = next((p for p in self.positions.values()
-                                      if p.market == "CRYPTO" and _base_of(p.symbol) == _b_asset
+                                      if p.market == "CRYPTO" and not getattr(p, "is_paper", False) and _base_of(p.symbol) == _b_asset
                                       and p.status in ["OPEN", "PENDING_CLOSE", "PENDING_BROKER"]), None)
                     
+                    if local_pos and getattr(local_pos, "tr_live", False):
+                        # Botun kendi gerçek TR girişi: miktar/giriş/para birimi bot kaydıdır (USDT ölçeği, bot miktarı). Borsanın TOPLAM
+                        # bakiyesiyle (kullanıcının aynı coindeki elle alınmış payı dahil) EZİLMEZ; para birimi TRY'ye çevrilmez.
+                        continue
                     if local_pos:
                         real_entry_price = float(bp.get("avg_entry_price", 0))
                         if real_entry_price > 0:
@@ -1140,7 +1153,7 @@ class LiveTradeManager:
         logger.info(f"🧬 [SHADOW DIGITAL TWIN] {symbol} elit sinyal gerçek kasa disipliniyle (100$ tahsis) gölgede açıldı. Neden: {reason}")
         return pos
 
-    def open_position(self, symbol: str, capital: Optional[float] = None, side: str = "BUY", tp_pct: float = 3.0, sl_pct: float = 1.5, entry_price_override: Optional[float] = None, atr_value: float = 0.0, use_chandelier_exit: bool = True, qty_override: Optional[float] = None, status: str = "OPEN", confidence_score: Optional[float] = None, entry_indicators: Optional[Dict[str, Any]] = None, is_manual: bool = False) -> Optional[ActivePosition]:
+    def open_position(self, symbol: str, capital: Optional[float] = None, side: str = "BUY", tp_pct: float = 3.0, sl_pct: float = 1.5, entry_price_override: Optional[float] = None, atr_value: float = 0.0, use_chandelier_exit: bool = True, qty_override: Optional[float] = None, status: str = "OPEN", confidence_score: Optional[float] = None, entry_indicators: Optional[Dict[str, Any]] = None, is_manual: bool = False, live_tr: bool = False) -> Optional[ActivePosition]:
         # MAKRO FORESIGHT KORUMASI: Serbest bakiyeyi güvende tut.
         if self.is_macro_standby and not is_manual:
             logger.warning(f"MAKRO KORUMA AKTİF: İşlem reddedildi ({symbol}). {self.macro_standby_reason}")
@@ -1198,14 +1211,27 @@ class LiveTradeManager:
         if market == "CRYPTO":
             # Binance (Kripto) Bütçesi & Binance TR Max 4 Pozisyon Kotası
             is_btr_mode = getattr(settings, "binance_is_tr", False) or "TRY" in sym or sym.endswith("TRY")
-            max_pos = settings.max_positions_for("CRYPTO")
-            crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO" and settings.in_ledger(p)]
-            open_count = len(crypto_positions)
-            allocated = sum(p.nominal_value for p in crypto_positions)
-            available = float(settings.crypto_paper_budget) - allocated
+            if live_tr:
+                # GERÇEK Binance TR girişi: kâğıt defterden BAĞIMSIZ kota ve TL bütçe (tr_live_gate). Kur yoksa girilmez (sabit kur uydurulmaz).
+                from services.engine import tr_live_gate as _trg
+                _rate = _trg.usdt_try_rate()
+                if _rate <= 0:
+                    logger.warning(f"[TR LIVE] {sym}: USDT/TRY alınamadı; gerçek giriş reddedildi.")
+                    return None
+                max_pos = max(1, int(settings.tr_live_max_positions))
+                crypto_positions = _trg.live_positions(self.positions.values())
+                open_count = len(crypto_positions)
+                allocated = sum(p.nominal_value for p in crypto_positions)
+                available = float(settings.tr_live_budget_try) / _rate - allocated
+            else:
+                max_pos = settings.max_positions_for("CRYPTO")
+                crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO" and settings.in_ledger(p)]
+                open_count = len(crypto_positions)
+                allocated = sum(p.nominal_value for p in crypto_positions)
+                available = float(settings.crypto_paper_budget) - allocated
 
-            # Binance TR Kotası Doluysa (>= 4) ve Yeni Muazzam Fırsat Varsa Sıfır Zararlı Otonom Rotasyon
-            if open_count >= max_pos and not is_manual:
+            # Kota dolu ve yeni muazzam fırsat varsa sıfır zararlı otonom rotasyon (YALNIZ kâğıt defterde; gerçek TR pozisyonu rotasyonla satılmaz)
+            if open_count >= max_pos and not is_manual and not live_tr:
                 try:
                     from services.risk_engine.rotation_engine import rotation_engine
                     rot_eval = rotation_engine.evaluate_rotation(
@@ -1338,7 +1364,10 @@ class LiveTradeManager:
             confidence_score=confidence_score,
             entry_indicators=entry_indicators or {},
             source="MANUEL" if is_manual else "OTONOM",
-            is_paper=settings.paper_for(market)
+            # is_paper TEK yerde, oluşturulurken kararlaştırılır (eskiden TR override yüzünden PAPER modda False doğup broker'a hiç
+            # gitmeyen 'gerçek' hayalet kayıtlar kalıyordu): gerçek TR girişi False; PAPER modda diğer kripto True; aksi halde ayar.
+            is_paper=False if (market == "CRYPTO" and live_tr) else (True if (market == "CRYPTO" and settings.is_paper) else settings.paper_for(market)),
+            tr_live=bool(live_tr and market == "CRYPTO")
         )
         # Dinamik çıkış yönetimi için giriş anı kaydı (plan, piyasa yönü, oynaklık); bkz. services/risk_engine/dynamic_exit.py
         try:

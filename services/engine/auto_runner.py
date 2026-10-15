@@ -1856,7 +1856,32 @@ class TradingViewAutoStrategyRunner:
                         logger.warning(f"💤 [HA STANDBY] {sym} fırsatı yakalandı (Puan: {score}/8) ancak bu Node LİDER olmadığı için işleme girilmiyor.")
                         res = {"status": "skipped", "reason": "HA_STANDBY"}
                     else:
-                        if _paper_lane:
+                        # 🇹🇷 BİNANCE TR GERÇEK GİRİŞ (kullanıcı politikası, tr_live_gate): şerit tetiği + varlık Binance TR'de listeli + NET hedef >= %4 +
+                        # TAM kapılar (hafıza karantinası, Darwin duruşu, rejim, şeridin -2 gevşetmesi OLMADAN tam skor baraji) + kota/bütçe.
+                        # Geçmezse eskisi gibi gölge defterine (kâğıt) yazılır; router bütçe/kota/listeyi ayrıca yeniden doğrular.
+                        _tr_go, _tr_why = False, ""
+                        if _paper_lane and settings.tr_live_entries:
+                            try:
+                                from services.engine import tr_live_gate as _trg
+                                _d_ok, _d_why, _ = darwin_evolution_engine.evaluate_opportunity_safeguard(
+                                    symbol=sym, score=float(score), volume_ratio=float(vol_ratio), xray_ratio=darwin_xr, change_24h=darwin_chg)
+                                _rate = _trg.usdt_try_rate()
+                                _tr_go, _tr_why = _trg.decide(
+                                    enabled=True, listed=_trg.is_listed_on_tr(sym), mem_safe=bool(mem_check.get("is_safe", True)),
+                                    darwin_ok=bool(_d_ok), regime=str(current_regime), score=float(score), required_score=float(required_score),
+                                    tp_pct=float(dyn_tp_pct), cost_pct=float(settings.crypto_round_trip_cost_pct),
+                                    caps=_trg.capacity(live_trade_manager.positions.values(), _rate), usdtry=_rate,
+                                    min_net_tp=float(settings.tr_live_min_net_tp_pct), darwin_regime=str(getattr(_dw, "_last_known_regime", "") or ""))
+                                if not _tr_go:
+                                    logger.info(f"[TR LIVE] {sym}: gerçek giriş kapısı kapalı ({_tr_why}) -> kâğıt şeridi.")
+                            except Exception as _tr_err:
+                                _tr_go, _tr_why = False, f"HATA:{_tr_err}"
+                                logger.error(f"[TR LIVE] {sym}: kapı değerlendirilemedi ({_tr_err}); GÜVENLİ taraf: kâğıt şeridi.")
+                        if _tr_go:
+                            signal.indicators["tr_live"] = True
+                            logger.warning(f"🇹🇷 [TR LIVE ADAY] {sym}: tüm gerçek-para kapıları geçti (skor {score}/{required_score}, net hedef %{float(dyn_tp_pct) - float(settings.crypto_round_trip_cost_pct):.2f}). Router'a gönderiliyor.")
+                            res = await asyncio.to_thread(process_order, signal)
+                        elif _paper_lane:
                             # Kâğıt şeridi: gerçek borsa emri YOK (broker'a hiç gitmez); yalnız gölge defterine yazılır.
                             _sh = await asyncio.to_thread(live_trade_manager.open_shadow_position, sym, "BUY", dyn_tp_pct, dyn_sl_pct, price, "PAPER_MUAZZAM_LANE", "CRYPTO")
                             res = {"status": "shadow_success", "reason": "PAPER_MUAZZAM_LANE"} if _sh else {"status": "rejected", "reason": "PAPER_LANE_SHADOW_REJECTED"}
