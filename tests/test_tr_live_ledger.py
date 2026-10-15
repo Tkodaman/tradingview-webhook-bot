@@ -44,12 +44,12 @@ ok("PAPER kripto: is_paper=True, tr_live=False", p1 is not None and p1.is_paper 
 r1 = open_("UNIUSDT", 60.0, live=True)
 ok("gerçek TR girişi: is_paper=False, tr_live=True", r1 is not None and r1.is_paper is False and r1.tr_live is True, r1)
 
-# 3) kâğıt defter 6'ya kadar dolar; gerçek giriş buna TAKILMAZ
-for s in ("BBBUSDT", "CCCUSDT", "DDDUSDT", "EEEUSDT", "FFFUSDT"):
+# 3) kâğıt defter 8'e kadar dolar; gerçek giriş buna TAKILMAZ
+for s in ("BBBUSDT", "CCCUSDT", "DDDUSDT", "EEEUSDT", "FFFUSDT", "GGGUSDT", "HHHUSDT"):
     assert open_(s, 100.0) is not None, s
 paper_n = sum(1 for p in m.positions.values() if p.is_paper)
-ok("kâğıt defterde 6 pozisyon", paper_n == 6, paper_n)
-ok("7. kâğıt pozisyon reddedilir (6 sınırı)", open_("GGGUSDT", 100.0) is None)
+ok("kâğıt defterde 8 pozisyon", paper_n == 8, paper_n)
+ok("9. kâğıt pozisyon reddedilir (8 sınırı)", open_("IIIUSDT", 100.0) is None)
 r2 = open_("NEARUSDT", 60.0, live=True)
 ok("kâğıt defter doluyken gerçek giriş açılabilir", r2 is not None and r2.tr_live, r2)
 

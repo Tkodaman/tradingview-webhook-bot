@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     active_broker: str = "ALPACA" # ALPACA, INTERACTIVE_BROKERS, MIDAS
     allowed_ips: str = "127.0.0.1,localhost,testclient,52.89.214.238,34.212.75.30,54.218.53.128,52.32.178.7,192.168.49.1"
     crypto_paper_budget: float = 2000.0
-    crypto_max_positions: int = 6
+    crypto_max_positions: int = 6              # ESKİ ayar (.env'de CRYPTO_MAX_POSITIONS=6 bunu ezer); kâğıt kotası için paper_crypto_max_positions kullanılır
+    paper_crypto_max_positions: int = 8        # KÂĞIT kripto defteri eşzamanlı pozisyon (kullanıcı kararı 2026-10-15; gerçek Binance TR ayrı: tr_live_max_positions)
     trusted_proxy_ips: str = "127.0.0.1,localhost,192.168.49.1"
     webhook_security_token: str = ""
     
@@ -45,7 +46,7 @@ class Settings(BaseSettings):
     # BÜTÇEYİ BOT YÖNETİR (kullanıcı kararı): tavan tr_live_budget_try TL; gerçek serbest TRY bakiyesi daha azsa ona göre dinamik
     # (tr_live_reserve_pct komisyon/kayma payı bırakılır). Kaç varlığa girileceği ve bölüşüm fırsat kalitesine göre dinamik;
     # tr_live_max_positions SERT üst sınırdır, tek varlığa en çok tr_live_max_single_pct %. Diğer her kripto kâğıt defterinde kalır
-    # (crypto_paper_budget $, crypto_max_positions pozisyon). Kapatmak için TR_LIVE_ENTRIES=false.
+    # (crypto_paper_budget $, paper_crypto_max_positions pozisyon). Kapatmak için TR_LIVE_ENTRIES=false.
     # Global Binance anahtarı etkinleşince öncelik global'e geçecek, TR yedek kalacak (şimdilik yalnız TR gerçek).
     tr_live_entries: bool = True
     tr_live_budget_try: float = 10000.0
@@ -81,7 +82,7 @@ class Settings(BaseSettings):
     quota_crypto: int = 4                      # Darwin disiplini: eşzamanlı gerçek pozisyon
     quota_nasdaq: int = 4
     quota_bist: int = 2
-    quota_total: int = 10
+    quota_total: int = 19                      # TÜM defterler: kâğıt kripto 8 + gerçek Binance TR 5 + NASDAQ 4 + BIST 2 (eskiden 10: 8+5'i engellerdi)
     stock_budget_usd: float = 8000.0           # Alpaca (hisse) yalıtılmış bütçesi
     webhook_max_latency_ms: int = 3000         # Giriş sinyali için azami gecikme (çıkışlarda uygulanmaz)
     
@@ -169,7 +170,7 @@ class Settings(BaseSettings):
             if self.is_paper:
                 # PAPER modda kripto KÂĞIT defteridir (global Binance varlıkları): kullanıcı kararı eşzamanlı 6 pozisyon.
                 # Gerçek TR girişleri ayrı sayılır (tr_live_max_positions) ve bu kotayı tüketmez.
-                return max(1, int(self.crypto_max_positions))
+                return max(1, int(self.paper_crypto_max_positions))
             venue = self.binance_tr_max_positions if self.binance_is_tr else self.crypto_max_positions
             return max(1, min(int(venue), int(self.quota_crypto)))
         if m == "BIST":

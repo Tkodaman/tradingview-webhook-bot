@@ -214,7 +214,7 @@ class AutonomousEngine:
                     continue
 
                 from core.config import settings
-                max_allowed_positions = int(getattr(settings, "crypto_max_positions", 6))
+                max_allowed_positions = int(settings.max_positions_for("CRYPTO"))   # tek kaynak: PAPER'da kâğıt kotası (8), LIVE'da borsa kotası
 
                 if open_pos_count >= max_allowed_positions:
                     logger.warning(f"[CRYPTO LIMIT] {symbol} reddedildi. Kripto pozisyon limiti dolu ({open_pos_count}/{max_allowed_positions}).")

@@ -1887,9 +1887,16 @@ class TradingViewAutoStrategyRunner:
                                            f"kalan bütçe {_caps['remaining_try']:.0f} TL). Router'a gönderiliyor.")
                             res = await asyncio.to_thread(process_order, signal)
                         elif _paper_lane:
-                            # Kâğıt şeridi: gerçek borsa emri YOK (broker'a hiç gitmez); yalnız gölge defterine yazılır.
-                            _sh = await asyncio.to_thread(live_trade_manager.open_shadow_position, sym, "BUY", dyn_tp_pct, dyn_sl_pct, price, "PAPER_MUAZZAM_LANE", "CRYPTO")
-                            res = {"status": "shadow_success", "reason": "PAPER_MUAZZAM_LANE"} if _sh else {"status": "rejected", "reason": "PAPER_LANE_SHADOW_REJECTED"}
+                            # Kâğıt şeridi (kullanıcı kararı: kâğıt modda TAM OTONOM al-sat): Binance TR'de gerçek girişe uymayan muazzam fırsat
+                            # (TR'de listeli değil / kapı kapalı / bütçe yok) KÂĞIT pozisyon olarak alınır ve dinamik çıkışla yönetilir.
+                            # Router PAPER'da broker'a HİÇ emir göndermez (tr_live bayrağı yok). Reddedilirse (kâğıt defter dolu vb.)
+                            # öğrenme verisi kaybolmasın diye eskisi gibi gölge deftere yazılır.
+                            res = await asyncio.to_thread(process_order, signal)
+                            if res.get("status") != "success":
+                                _why_paper = res.get("reason") or res.get("message") or res.get("status")
+                                logger.info(f"[KÂĞIT ŞERİT] {sym}: kâğıt pozisyon açılamadı ({_why_paper}) -> gölge deftere yazılıyor.")
+                                _sh = await asyncio.to_thread(live_trade_manager.open_shadow_position, sym, "BUY", dyn_tp_pct, dyn_sl_pct, price, "PAPER_MUAZZAM_LANE", "CRYPTO")
+                                res = {"status": "shadow_success", "reason": "PAPER_MUAZZAM_LANE"} if _sh else {"status": "rejected", "reason": f"PAPER_LANE_REJECTED:{_why_paper}"}
                         else:
                             res = await asyncio.to_thread(process_order, signal)
                         # BÜYÜK BUG FİXİ: Global Cooldown SADECE işlem başarıyla AÇILDIYSA tetiklenir!

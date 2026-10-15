@@ -187,6 +187,32 @@ def test_tr_live_gate_exception_is_fail_closed():
     assert spy.return_value.place_bracket_order.call_count == 0
 
 
+def _fill_crypto(n_paper, n_live):
+    ltm.positions.clear()
+    for i in range(n_paper):
+        ltm.positions[f"PP{i}"] = NS(id=f"PP{i}", symbol=f"P{i}USDT", market="CRYPTO", status="OPEN", nominal_value=100.0, is_paper=True, tr_live=False)
+    for i in range(n_live):
+        ltm.positions[f"LL{i}"] = NS(id=f"LL{i}", symbol=f"L{i}USDT", market="CRYPTO", status="OPEN", nominal_value=60.0, is_paper=False, tr_live=True)
+
+
+def test_total_quota_allows_paper_and_live_ledgers_side_by_side():
+    """Kullanıcı kararı: 8 kâğıt + 5 gerçek TR. Eski toplam kota (10) 7 kâğıt + 5 gerçek = 12'yi PORTFOLIO_QUOTA_FULL ile reddederdi."""
+    _wire_happy()
+    _fill_crypto(7, 5)
+    r = R.process_order(sig("BTCUSDT", "BUY", quantity=1.0, indicators={"atr_pct": 2.0}))
+    assert r.get("status") == "success" and r.get("mode") == "PAPER", r
+
+
+def test_paper_ledger_cap_is_8_and_live_positions_do_not_count():
+    _wire_happy()
+    _fill_crypto(8, 5)                                       # kâğıt defter dolu (8); 5 gerçek pozisyon bunu etkilemez
+    r = R.process_order(sig("BTCUSDT", "BUY", quantity=1.0, indicators={"atr_pct": 2.0}))
+    assert r.get("status") == "rejected" and "CORRELATION_LIMIT" in str(r), r
+    _fill_crypto(7, 5)
+    r = R.process_order(sig("ETHUSDT", "BUY", quantity=1.0, indicators={"atr_pct": 2.0}))
+    assert r.get("status") == "success", r
+
+
 def test_entry_stock_happy_path_budget_cap():
     st = _wire_happy()
     r = R.process_order(sig("AAPL", "BUY", quantity=1.0, indicators={"atr_pct": 1.5}))

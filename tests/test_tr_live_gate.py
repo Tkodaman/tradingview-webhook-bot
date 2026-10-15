@@ -32,7 +32,8 @@ BASE = dict(enabled=True, listed=True, mem_safe=True, darwin_ok=True, regime="BU
 ok("tavan 10.000 TL, sert üst sınır 5 varlık, tek varlık en çok %50",
    settings.tr_live_budget_try == 10000.0 and settings.tr_live_max_positions == 5 and settings.tr_live_max_single_pct == 50.0)
 ok("net hedef tabanı %4, komisyon payı %2", settings.tr_live_min_net_tp_pct == 4.0 and settings.tr_live_reserve_pct == 2.0)
-ok("PAPER modda kripto kâğıt kotası 6", settings.is_paper and settings.max_positions_for("CRYPTO") == 6)
+ok("PAPER modda kripto kâğıt kotası 8 (kullanıcı kararı)", settings.is_paper and settings.max_positions_for("CRYPTO") == 8, settings.max_positions_for("CRYPTO"))
+ok("toplam portföy kotası 8 kâğıt + 5 gerçek TR + NASDAQ 4 + BIST 2 = 19", settings.quota_total == 19 and settings.max_positions_for("CRYPTO") + settings.tr_live_max_positions + 4 + 2 == settings.quota_total)
 ok("gölge arena sınırı 40", settings.shadow_total_max == 40)
 
 # ── bölüşüm planı (saf): bot karar verir
