@@ -33,6 +33,13 @@ def _base_of(symbol: str) -> str:
     return x
 
 
+
+def _sim_crypto(pos) -> bool:
+    """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde
+    gerçek bir Binance bakiyesi varsa onu satmak/güncellemek olur."""
+    return getattr(pos, "market", "") == "CRYPTO" and bool(getattr(pos, "is_paper", False))
+
+
 class ActivePosition(BaseModel):
     id: str
     symbol: str
@@ -699,7 +706,7 @@ class LiveTradeManager:
             
             allocated_crypto = sum(
                 p.nominal_value for p in self.positions.values() 
-                if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO"
+                if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO" and settings.in_ledger(p)
             )
             available = active_budget_limit - allocated_crypto
         else:
@@ -1188,7 +1195,7 @@ class LiveTradeManager:
             # Binance (Kripto) Bütçesi & Binance TR Max 4 Pozisyon Kotası
             is_btr_mode = getattr(settings, "binance_is_tr", False) or "TRY" in sym or sym.endswith("TRY")
             max_pos = settings.max_positions_for("CRYPTO")
-            crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO"]
+            crypto_positions = [p for p in self.positions.values() if p.status in ["OPEN", "PENDING_BROKER", "PENDING_CLOSE"] and p.market == "CRYPTO" and settings.in_ledger(p)]
             open_count = len(crypto_positions)
             allocated = sum(p.nominal_value for p in crypto_positions)
             available = float(settings.crypto_paper_budget) - allocated
@@ -1501,7 +1508,8 @@ class LiveTradeManager:
                 from services.broker.factory import get_broker
                 b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                 broker = get_broker(b_name)
-                broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+                if not _sim_crypto(pos):
+                    broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
             except Exception as e:
                 logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
@@ -1606,7 +1614,7 @@ class LiveTradeManager:
         # 🚨 BROKER-SIDE LIQUIDATION 🚨
         # CLOSED_OFFLINE_SYNC: pozisyon broker'da ZATEN yok (hayalet temizliği) -> broker'a kapatma GİTMEZ;
         # aksi halde aynı sembolde sonradan açılmış yeni bir pozisyonu satabilirdi.
-        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW") and reason != "CLOSED_OFFLINE_SYNC":
+        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW") and reason != "CLOSED_OFFLINE_SYNC" and not _sim_crypto(pos):
             try:
                 from services.broker.factory import get_broker
                 # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
@@ -1918,7 +1926,8 @@ class LiveTradeManager:
         try:
             from services.broker.factory import get_broker
             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
-            get_broker(b_name).update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+            if not _sim_crypto(pos):
+                get_broker(b_name).update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
         except Exception as _be:
             logger.debug(f"[DYNAMIC EXIT BRACKET] {_be}")
 
@@ -2115,7 +2124,8 @@ class LiveTradeManager:
                             from services.broker.factory import get_broker
                             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                             broker = get_broker(b_name)
-                            broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=new_sl)
+                            if not _sim_crypto(pos):
+                                broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=new_sl)
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
@@ -2145,7 +2155,8 @@ class LiveTradeManager:
                             from services.broker.factory import get_broker
                             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                             broker = get_broker(b_name)
-                            broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+                            if not _sim_crypto(pos):
+                                broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
@@ -2290,7 +2301,8 @@ class LiveTradeManager:
                         from services.broker.factory import get_broker
                         b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                         broker = get_broker(b_name)
-                        broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=new_sl)
+                        if not _sim_crypto(pos):
+                            broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=new_sl)
                     except Exception as e:
                         logger.error(f"[BRACKET UPDATE ERROR] {e}")
 
@@ -2315,7 +2327,8 @@ class LiveTradeManager:
                             from services.broker.factory import get_broker
                             b_name = "BINANCE" if pos.market == "CRYPTO" else "ALPACA"
                             broker = get_broker(b_name)
-                            broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
+                            if not _sim_crypto(pos):
+                                broker.update_bracket_orders(pos.symbol, take_profit_price=pos.target_profit_price, stop_loss_price=pos.stop_loss_price)
                         except Exception as e:
                             logger.error(f"[BRACKET UPDATE ERROR] {e}")
 

@@ -136,13 +136,16 @@ def _strict_rejection(signal: WebhookSignal, reason: str) -> Dict[str, Any]:
     }
 
 
-def _real_positions(market: Optional[str] = None) -> List[Any]:
-    """Gerçek (gölge olmayan) açık/bekleyen pozisyonlar."""
+def _real_positions(market: Optional[str] = None, ledger: bool = True) -> List[Any]:
+    """Gerçek (gölge olmayan) açık/bekleyen pozisyonlar. ledger=True: yalnız geçerli defter (PAPER'da kâğıt kripto)
+    -> kota/bütçe için. ledger=False: tüm defterler -> tekrar (duplicate) kontrolü için (aynı sembolü iki kez açma)."""
     out = []
     for p in getattr(live_trade_manager, "positions", {}).values():
         if p.status not in ("OPEN", "PENDING_BROKER", "PENDING_CLOSE"):
             continue
         if market is not None and str(getattr(p, "market", "")).upper() != market.upper():
+            continue
+        if ledger and not settings.in_ledger(p):
             continue
         out.append(p)
     return out
@@ -567,15 +570,16 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     # [DARWIN DİSİPLİNİ] PORTFÖY KOTASI — GERÇEK pozisyonlar üzerinden, piyasa BAŞINA ayrı.
     # (Eski kod `shadow_positions` sayıyordu ve yerel import gölgelemesi yüzünden hata yutulup kota hiç çalışmıyordu.)
     try:
-        real_all = _real_positions()
+        # Toplam portföy kotası TÜM defterleri sayar (gerçek hesap riski dahil); piyasa kotası yalnız geçerli defteri sayar.
+        real_all = _real_positions(ledger=False)
         if len(real_all) >= settings.quota_total:
             return _strict_rejection(signal, f"PORTFOLIO_QUOTA_FULL: Toplam {len(real_all)}/{settings.quota_total} pozisyon doldu")
         market_quota = settings.max_positions_for(market)
-        same_market_count = sum(1 for p in real_all if str(getattr(p, "market", "")).upper() == market)
+        same_market_count = sum(1 for p in _real_positions() if str(getattr(p, "market", "")).upper() == market)
         if same_market_count >= market_quota:
             logger.warning(f"[PORTFÖY KOTASI] {signal.symbol} ({market}) -- {same_market_count}/{market_quota} dolu. Yeni alım reddedildi.")
             return _strict_rejection(signal, f"CORRELATION_LIMIT: {market} piyasasında max {market_quota} pozisyon doldu")
-        if any(_canon(p.symbol) == _canon(signal.symbol) for p in real_all):
+        if any(_canon(p.symbol) == _canon(signal.symbol) for p in _real_positions(ledger=False)):
             return _strict_rejection(signal, "DUPLICATE_POSITION: Bu sembolde zaten açık pozisyon var")
     except Exception as quota_err:
         logger.error(f"[PORTFÖY KOTASI HATA] {quota_err}")
@@ -903,6 +907,18 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     if not pos:
         logger.warning(f"[BROKER ROTATION] {signal.symbol} yerel pozisyon açılamadı. Broker emri iptal edildi.")
         return {"status": "rejected", "reason": "LOCAL_POSITION_FAILED", "decision": decision}
+
+    # 🧪 PAPER KRİPTO: Binance TR'de testnet yok ve istemci paper bayrağını yok sayar (her zaman canlı borsa).
+    # Bu yüzden PAPER modda kripto emri BORSAYA GÖNDERİLMEZ; pozisyon yalnız yerel kâğıt defterinde açılır
+    # (is_paper=True) ve çıkışı da broker'a gitmez. Gerçek Binance pozisyonları (is_paper=False) etkilenmez.
+    if market == "CRYPTO" and settings.is_paper:
+        pos.is_paper = True
+        pos.status = "OPEN"
+        pos.broker_order_id = None
+        live_trade_manager.save_state()
+        logger.info(f"🧪 [PAPER KRİPTO] {signal.symbol} kâğıt pozisyon açıldı (borsaya emir gönderilmedi).")
+        return {"status": "success", "mode": "PAPER", "market": market,
+                "message": f"[PAPER KRİPTO] {exec_message}", "decision": decision}
 
     target_broker_name = "BINANCE" if market == "CRYPTO" else "ALPACA"
     broker_paper = settings.paper_for(market)

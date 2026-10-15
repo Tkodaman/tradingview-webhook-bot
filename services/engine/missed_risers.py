@@ -113,6 +113,8 @@ class MissedRisers:
                 "pct_day": r.get("change_pct"), "status": st, "phase": r.get("momentum_phase"), "tier": r.get("tier"),
                 "badge": r.get("badge"), "reasons": rs, "breakout_try": bool(r.get("breakout_try")),
                 "rsi": r.get("rsi"), "vol": r.get("volume_ratio"),
+                "band": ({k: (r.get("band") or {}).get(k) for k in ("vol_d", "k_vol", "scale", "tape", "btc_adj", "src")}
+                         if r.get("band") else None),
             })
         resolved_now = []
         with self._lock:

@@ -11,6 +11,20 @@ from core.logger import logger
 from services.data_ingestion.asset_universe_manager import asset_universe_manager
 
 # [R12] Zaman dilimine özel ham veriler (ORTALAMA ALINMAZ): mikro 5m/15m, ara 1h, makro 4h/günlük. Mevcut sütunların SONUNA eklenir.
+VOL_D_IDX = 16   # columns_mtf içinde 'Volatility.M' (NASDAQ listesi columns_mtf ile başlar -> aynı indeks).
+# Eskiden 'Volatility.D|15' idi: TradingView bu ek için HER ZAMAN null döndürür. 'Volatility.D' ise BUGÜNÜN aralığıdır (pompa kendi
+# sınırını genişletirdi: STRK günlük %37.5 / aylık %19.5). Aylık ortalama günlük oynaklık = varlığın TİPİK davranışı.
+
+
+def _vol_d(vals):
+    """Varlığın tipik günlük oynaklığı (% , aylık ortalama). Eksik / sıfır / NaN -> None (uydurma yok; dinamik bant ölçeği 1.0'a düşer)."""
+    try:
+        v = float(vals[VOL_D_IDX])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return round(v, 4) if v == v and 0.0 < v < 400.0 else None
+
+
 MTF_EXTRA_COLUMNS = [
     "RSI|5", "ChaikinMoneyFlow|5", "relative_volume_intraday|5",                                   # mikro (5m): RSI, CMF, zaman-düzeltmeli göreli hacim
     "RSI|240", "ChaikinMoneyFlow|240", "EMA200|240", "ADX|240",                                    # makro (4h)
@@ -306,7 +320,7 @@ class TradingViewLiveClient:
         # MTF Ortalama (15m + 1h + 2h). Elite Sentinel Proxy verileri eklendi (BB, CCI, Pivot)
         columns_mtf = [
             "name", "close", "change", 
-            "high|15", "low|15", "volume", "RSI|15", "MACD.macd|15", "MACD.signal|15", "EMA20|15", "EMA50|15", "EMA200|15", "ATR|15", "VWAP|15", "Stoch.K|15", "ADX|15", "Volatility.D|15", "average_volume_10d_calc", "ChaikinMoneyFlow|15", "open|15", "BB.upper|15", "BB.lower|15", "CCI20|15", "Pivot.M.Classic.S1|15",
+            "high|15", "low|15", "volume", "RSI|15", "MACD.macd|15", "MACD.signal|15", "EMA20|15", "EMA50|15", "EMA200|15", "ATR|15", "VWAP|15", "Stoch.K|15", "ADX|15", "Volatility.M", "average_volume_10d_calc", "ChaikinMoneyFlow|15", "open|15", "BB.upper|15", "BB.lower|15", "CCI20|15", "Pivot.M.Classic.S1|15",
             "high|60", "low|60", "volume|60", "RSI|60", "MACD.macd|60", "MACD.signal|60", "EMA20|60", "EMA50|60", "EMA200|60", "ATR|60", "VWAP|60", "Stoch.K|60", "ADX|60", "Volatility.D|60", "average_volume_10d_calc|60", "ChaikinMoneyFlow|60", "open|60", "BB.upper|60", "BB.lower|60", "CCI20|60", "Pivot.M.Classic.S1|60",
             "high|120", "low|120", "volume|120", "RSI|120", "MACD.macd|120", "MACD.signal|120", "EMA20|120", "EMA50|120", "EMA200|120", "ATR|120", "VWAP|120", "Stoch.K|120", "ADX|120", "Volatility.D|120", "average_volume_10d_calc|120", "ChaikinMoneyFlow|120", "open|120", "BB.upper|120", "BB.lower|120", "CCI20|120", "Pivot.M.Classic.S1|120",
             "high", "low", "open"
@@ -531,6 +545,7 @@ class TradingViewLiveClient:
                                 "adx": adx,
                                 "volume_ratio": vol_ratio,
                                 "atr_pct": round((atr / price) * 100.0, 2) if price > 0 else 1.5,
+                                "vol_d": _vol_d(vals),                       # TradingView Volatility.M: tipik günlük oynaklık % (dinamik bant birimi)
                                 "cmf": cmf,
                                 "rs_score": round(chg - benchmark_change, 2),
                                 "supertrend_bullish": supertrend_bullish,
@@ -706,6 +721,7 @@ class TradingViewLiveClient:
                                 "adx": adx,
                                 "volume_ratio": vol_ratio,
                                 "atr_pct": round((atr / price) * 100.0, 2) if price > 0 else 1.5,
+                                "vol_d": _vol_d(vals),                       # TradingView Volatility.M: tipik günlük oynaklık % (dinamik bant birimi)
                                 "cmf": cmf,
                                 "rs_score": round(chg - benchmark_change, 2),
                                 "supertrend_bullish": supertrend_bullish,
@@ -926,6 +942,7 @@ class TradingViewLiveClient:
                                 "xray_imbalance": (xray_meta or {}).get("imbalance"),
                                 "xray_source": (xray_meta or {}).get("source"),
                                 "atr_pct": round((atr / price) * 100.0, 2) if price > 0 else 1.5,
+                                "vol_d": _vol_d(vals),                       # TradingView Volatility.M: tipik günlük oynaklık % (dinamik bant birimi)
                                 "cmf": cmf,
                                 "rs_score": round(chg - benchmark_change, 2),
                                 "supertrend_bullish": supertrend_bullish,

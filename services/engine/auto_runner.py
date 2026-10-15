@@ -15,6 +15,7 @@ from services.ai_agent.system_prompt import RISK_PARAMS
 from schemas.webhook import WebhookSignal
 from services.order_router import process_order
 from services.engine.ha_manager import ha_manager
+from services.engine.mtf_evidence import paper_lane_active
 from services.risk_engine.market_hours import market_hours_validator
 from core.config import settings
 from core.logger import logger
@@ -503,8 +504,13 @@ class TradingViewAutoStrategyRunner:
 
             # MEMORY SHIELD: 24 Saatlik Toksik Karantina ve Ardışık Zarar Kilidi
             indicators_map = {"rsi": rsi, "volume_ratio": vol_ratio, "atr_pct": atr_pct}
+            # 🧪 MUAZZAM KÂĞIT ŞERİDİ (yalnız PAPER + kripto + ölçülmüş & uygulanabilir tetik, rejim çöküş değilse).
+            # Darwin duruşu, rejim kapısı ve hafıza karantinası bu şeritte atlanır; giriş GERÇEK BORSAYA değil gölge defterine yazılır.
+            from services.engine.darwin_evolution_engine import darwin_evolution_engine as _dw
+            _paper_lane = paper_lane_active(settings.trading_mode, market_hours_validator.get_market_type(sym),
+                                            data.get("mtf") or {}, getattr(_dw, "_last_known_regime", ""))
             mem_check = experience_memory_engine.evaluate_signal_against_memory(sym, "BUY", indicators_map, dynamic_regime)
-            if not mem_check.get("is_safe", True):
+            if not _paper_lane and not mem_check.get("is_safe", True):
                 mem_reason = mem_check.get("reason", "Hafıza Karantinası")
                 logger.warning(f"🛡️ [TOKSİK KARANTİNA - MEMORY ENGINE] {sym} alım engellendi: {mem_reason}")
                 continue
@@ -1277,6 +1283,10 @@ class TradingViewAutoStrategyRunner:
             _max_rsi_thr = 74.0 if has_impulse else 68.0
             _ml_bypass_safe = (rsi < _max_rsi_thr) and (chg_pct < _pump_thr_check)  # RSI ve pump güvencesi
             is_buy_signal = (score >= required_score) or (ml_prob >= 0.70 and _ml_bypass_safe) or alpha_bypass or (has_impulse and score >= (required_score - 2.0))
+            # 🧪 KÂĞIT ŞERİDİ: ölçülmüş muazzam tetik yeşil ışık yaktıysa ve skor tabanı (baraj-2) aşıldıysa alım say.
+            # Güvenlik blokları (gece kilidi, sahte duvar, kırmızı bayrak, hafta sonu) aşağıda yine uygulanır.
+            if _paper_lane and score >= required_score - 2.0:
+                is_buy_signal = True
             
             if is_buy_signal:
                 # EKLENTİ 1: CUMA SENDROMU (Weekend Macro-Liquidation) Muhafızı
@@ -1522,7 +1532,7 @@ class TradingViewAutoStrategyRunner:
             # Bu yüzden 12 NASDAQ pozisyonu açıkken CRYPTO sinyalleri de "12/10 dolu" diye reddediliyordu.
             # Şimdi her pazar kendi limitiyle karşılaştırılıyor.
             if _mtype_local == "CRYPTO":
-                market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == "CRYPTO")
+                market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == "CRYPTO" and settings.in_ledger(p))
                 current_max = settings.max_positions_for("CRYPTO")
             else:
                 market_open_pos = sum(1 for p in live_trade_manager.positions.values() if p.status == "OPEN" and p.market == _mtype_local)
@@ -1551,7 +1561,7 @@ class TradingViewAutoStrategyRunner:
             if is_crypto:
                 total_invested = sum(
                     p.nominal_value for p in live_trade_manager.positions.values()
-                    if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market == "CRYPTO"
+                    if (p.status == "OPEN" or (p.status == "PENDING_BROKER" and p.broker_order_id)) and p.market == "CRYPTO" and settings.in_ledger(p)
                 )
                 active_budget_limit = float(settings.crypto_paper_budget)
             else:
@@ -1603,7 +1613,7 @@ class TradingViewAutoStrategyRunner:
             # MARKET REGIME NO-TRADE KALKANI (Tier-1 Skill)
             # ==========================================
             current_regime = regime_engine.current_regimes.get(_mtype_local, "SIDEWAYS")
-            if _mtype_local == "CRYPTO" and current_regime in ["SIDEWAYS", "BEAR", "CRASH"]:
+            if _mtype_local == "CRYPTO" and current_regime in ["SIDEWAYS", "BEAR", "CRASH"] and not _paper_lane:
                 if score < (required_score + 0.5):
                     msg = f"🛡️ [REGIME GUARD] Kripto {current_regime} rejiminde. Skor ({score}) yetersiz olduğu için ALIM REDDEDİLDİ."
                     logger.info(msg)
@@ -1708,6 +1718,9 @@ class TradingViewAutoStrategyRunner:
                     base_tp = min(base_tp, 1.5)
                     base_sl = min(base_sl, 0.8)
                 
+                if _paper_lane:
+                    strategy_tag = "PAPER_MUAZZAM"
+
                 # Yapay Zeka (LLM) Bonusuna Gore TP Esnetme (max %50 orijinal TP uzatmasi)
                 if llm_sentiment_bonus > 0:
                     stretch = min(base_tp * 0.5, 1.5)  # Mevcut TP'nin %50si veya en fazla %1.5
@@ -1726,6 +1739,8 @@ class TradingViewAutoStrategyRunner:
                 dyn_cap = dyn_cap * _regime_cap_mult * audacious_mult * kelly_mult
                 # 🏛️ KONSEY DİNAMİK LOT ÇARPANI — Spike/CMF/Gece/Temiz Setup
                 dyn_cap = dyn_cap * _council_lot_mult
+                if _paper_lane:
+                    dyn_cap = round(dyn_cap * 0.5, 2)  # kâğıt şeridi: deneysel boyut yarıya
                 if _council_lot_mult != 1.0:
                     logger.info(f"🏛️ [KONSEY-CAP] {sym} dyn_cap x{_council_lot_mult:.2f} → {dyn_cap:.1f} USDT ({_council_note})")
 
@@ -1744,13 +1759,16 @@ class TradingViewAutoStrategyRunner:
                 from services.engine.darwin_evolution_engine import darwin_evolution_engine
                 darwin_xr = float(data.get("xray_ratio", 1.0) or data.get("xray", 1.0) or 1.0)
                 darwin_chg = float(data.get("change_pct", 0.0) or data.get("change_24h", 0.0) or 0.0)
-                darwin_ok, darwin_reason, darwin_adj = darwin_evolution_engine.evaluate_opportunity_safeguard(
-                    symbol=sym,
-                    score=float(score),
-                    volume_ratio=float(vol_ratio),
-                    xray_ratio=darwin_xr,
-                    change_24h=darwin_chg
-                )
+                if _paper_lane:
+                    darwin_ok, darwin_reason, darwin_adj = True, "PAPER_MUAZZAM şeridi: Darwin duruşu atlandı (gölge kayıt)", {}
+                else:
+                    darwin_ok, darwin_reason, darwin_adj = darwin_evolution_engine.evaluate_opportunity_safeguard(
+                        symbol=sym,
+                        score=float(score),
+                        volume_ratio=float(vol_ratio),
+                        xray_ratio=darwin_xr,
+                        change_24h=darwin_chg
+                    )
                 if not darwin_ok:
                     bot_thought_stream.add_throttled("🧬 DARWIN DEFANS", sym, f"[{sym}] {darwin_reason}", level="WARNING", cooldown_sec=120)
                     logger.warning(f"[DARWIN STANCE BLOCKED] {sym} -> {darwin_reason}")
@@ -1767,6 +1785,12 @@ class TradingViewAutoStrategyRunner:
                 logger.info(f"⚡ [EXECUTION] {sym} Final Bütçe: ${dyn_cap:.2f} (Rejim x{_regime_cap_mult}, Cüretkar x{audacious_mult}, Astra/Gemini x{llm_lot_mult})")
 
                 # Mutlak Fiyat Hedefleri (Absolute Prices) - Dinamik ATR & Volatilite Bazlı
+                # 📐 Dinamik bant: varlığın günlük oynaklığı (vol_d) + router'ın ölçtüğü piyasa yönü -> varlığa özel TP/SL
+                try:
+                    from services.engine.rank_bridge import get_row as _gr_band
+                    _band_tape = ((_gr_band(sym, max_age=300.0) or {}).get("band") or {}).get("tape")
+                except Exception:
+                    _band_tape = None
                 dyn_tp_pct, dyn_sl_pct = calculate_atr_based_tp_sl(
                     entry_price=price,
                     atr_value=atr_absolute,
@@ -1775,6 +1799,9 @@ class TradingViewAutoStrategyRunner:
                     is_crypto=is_crypto,
                     risk_mode=settings.current_risk_mode,
                     regime=_regime_profile.get("regime", "SIDEWAYS"),
+                    symbol=sym,
+                    vol_d=data.get("vol_d"),
+                    tape=_band_tape,
                 )
                 target_tp_price = round(price * (1 + (dyn_tp_pct / 100.0)), 4)
                 target_sl_price = round(price * (1 - (dyn_sl_pct / 100.0)), 4)
@@ -1829,7 +1856,12 @@ class TradingViewAutoStrategyRunner:
                         logger.warning(f"💤 [HA STANDBY] {sym} fırsatı yakalandı (Puan: {score}/8) ancak bu Node LİDER olmadığı için işleme girilmiyor.")
                         res = {"status": "skipped", "reason": "HA_STANDBY"}
                     else:
-                        res = await asyncio.to_thread(process_order, signal)
+                        if _paper_lane:
+                            # Kâğıt şeridi: gerçek borsa emri YOK (broker'a hiç gitmez); yalnız gölge defterine yazılır.
+                            _sh = await asyncio.to_thread(live_trade_manager.open_shadow_position, sym, "BUY", dyn_tp_pct, dyn_sl_pct, price, "PAPER_MUAZZAM_LANE", "CRYPTO")
+                            res = {"status": "shadow_success", "reason": "PAPER_MUAZZAM_LANE"} if _sh else {"status": "rejected", "reason": "PAPER_LANE_SHADOW_REJECTED"}
+                        else:
+                            res = await asyncio.to_thread(process_order, signal)
                         # BÜYÜK BUG FİXİ: Global Cooldown SADECE işlem başarıyla AÇILDIYSA tetiklenir!
                         if res.get("status") in ["success", "paper_success", "shadow_success", "ok", "executed"]:
                             self._last_trade_time = current_time

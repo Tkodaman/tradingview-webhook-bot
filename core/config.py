@@ -155,6 +155,14 @@ class Settings(BaseSettings):
     def paper_for(self, market: str) -> bool:
         return self.binance_paper if str(market).upper() == "CRYPTO" else self.alpaca_paper
 
+    def in_ledger(self, p) -> bool:
+        """Pozisyon GEÇERLİ kripto defterinde mi? PAPER modda kota ve bütçe yalnız kâğıt (is_paper=True) pozisyonları sayar;
+        gerçek Binance bakiyesi (is_paper=False) kendi hesabında kalır ve kâğıt işlemlerin bütçesini tüketmez.
+        Diğer piyasalar her zaman sayılır."""
+        if str(getattr(p, "market", "")).upper() != "CRYPTO":
+            return True
+        return bool(getattr(p, "is_paper", False)) == bool(self.is_paper)
+
     def _persist_risk_mode(self):
         # Sunucu yeniden baslasa (reload=True) veya sayfa yenilense bile secili
         # Risk & Frekans Modu kaybolmasin diye diske yazilir.

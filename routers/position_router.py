@@ -315,6 +315,8 @@ def get_active_positions():
                             session_badge = "KAPALI"
                             
                     pos_id_to_send = local_pos.id if local_pos else (p.get("id") or f"POS-{sym}")
+                    # Kâğıt (simülasyon) pozisyonu mu? Gerçek Binance pozisyonu ile karıştırılmasın: rozet ve borsa buna göre.
+                    is_paper_pos = bool(local_pos and getattr(local_pos, "is_paper", False))
                     
                     # BinanceTR ve Para Birimi Tespiti
                     clean_sym_upper = sym.upper()
@@ -336,6 +338,9 @@ def get_active_positions():
                     broker_badge = "🇹🇷 BinanceTR" if is_binance_tr else ("🪙 Binance" if market_class == "CRYPTO" else "🦙 Alpaca")
                     currency_code = "TRY" if is_binance_tr else "USD"
                     currency_symbol = "₺" if is_binance_tr else "$"
+                    if is_paper_pos:
+                        broker_name, broker_badge, is_binance_tr = "PAPER", "🧪 Kâğıt (simülasyon)", False
+                        currency_code, currency_symbol = "USD", "$"
 
                     active_list.append({
                         "id": pos_id_to_send,
@@ -344,6 +349,7 @@ def get_active_positions():
                         "broker": broker_name,
                         "broker_badge": broker_badge,
                         "is_binance_tr": is_binance_tr,
+                        "is_paper": is_paper_pos,
                         "currency": currency_code,
                         "currency_symbol": currency_symbol,
                         "side": side,

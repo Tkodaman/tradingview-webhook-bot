@@ -202,4 +202,13 @@ vals_n[OFF["NASDAQ"] + 3] = 55.0
 ok("NASDAQ ofseti (gerçek: pre/post sütunları sonrası) kullanılır", cli._mtf(vals_n, 100.0, "NASDAQ")["rsi_4h"] == 55.0 and cli._mtf(vals_n, 100.0, "CRYPTO")["rsi_4h"] is None)
 ok("eksik değer None (uydurma yok)", cli._mtf([None] * 120, 100.0, "CRYPTO")["rsi_1d"] is None and cli._mtf([None] * 120, 100.0, "CRYPTO")["macd_1h"] is None)
 ok("ek sütun listesi 14 sütun, sonda", len(MTF_EXTRA_COLUMNS) == 14 and MTF_EXTRA_COLUMNS[0] == "RSI|5")
+# ── muazzam kâğıt şeridi kapısı (gerçek borsa emri üretmez; yalnız PAPER + kripto + ölçülmüş/uygulanabilir tetik)
+_trg = {"trigger": {"muazzam": True, "measured": True, "actionable": True}}
+ok("kâğıt şeridi: PAPER + kripto + ölçülmüş/uygulanabilir tetik -> açık", ev.paper_lane_active("PAPER", "CRYPTO", _trg, "SIDEWAYS_TESTERE"))
+ok("kâğıt şeridi: LIVE / SIMULATION modda kapalı", not ev.paper_lane_active("LIVE", "CRYPTO", _trg) and not ev.paper_lane_active("SIMULATION", "CRYPTO", _trg))
+ok("kâğıt şeridi: hisse (NASDAQ/BIST) kapalı", not ev.paper_lane_active("PAPER", "NASDAQ", _trg) and not ev.paper_lane_active("PAPER", "BIST", _trg))
+ok("kâğıt şeridi: PANIC/CRASH rejiminde kapalı", not ev.paper_lane_active("PAPER", "CRYPTO", _trg, "PANIC_CRASH"))
+ok("kâğıt şeridi: uygulanabilir değilse (rütbe) kapalı", not ev.paper_lane_active("PAPER", "CRYPTO", {"trigger": {"muazzam": True, "measured": True, "actionable": False}}))
+ok("kâğıt şeridi: ölçülmemiş tetik kapalı", not ev.paper_lane_active("PAPER", "CRYPTO", {"trigger": {"muazzam": True, "measured": False, "actionable": True}}))
+
 print(f"\nTAMAM: {n} kontrol geçti")

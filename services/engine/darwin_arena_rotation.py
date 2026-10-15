@@ -420,7 +420,13 @@ class DarwinArenaRotation:
             # DEVAM adayı (router: 'yükselmiş ama bitmemiş'): ivme kapısını router zaten ÖĞRENİLMİŞ genişlikte (cont_limits) uyguladı.
             # Arena burada daha dar (1.0x) limitle tekrar elerse iki karar mercii çelişir (podyumdaki aday arenada hiç seçilmez).
             _cont = bool(brow and brow.get("momentum_phase") == "CONTINUATION" and brow.get("podium_eligible"))
-            flags = [] if _cont else _fr.accel_reasons(ctx["chg_1h"], ctx["chg_4h"], ctx["chg_24h"], g)
+            # Dinamik bant (router ile AYNI ölçek): ivme limitleri varlığın oynaklığı / piyasa yönüyle; kripto alt'ta 4s ivme BTC paritesiyle.
+            _bd = (brow or {}).get("band") or {}
+            _c4 = ctx["chg_4h"]
+            if _bd:
+                from services.engine import dynamic_bands as _db
+                _c4 = _db.btc_relative_4h(ctx["chg_4h"], sym, g, _bd)
+            flags = [] if _cont else _fr.accel_reasons(ctx["chg_1h"], _c4, ctx["chg_24h"], g, scale=float(_bd.get("scale") or 1.0))
             if flags:
                 ab = self.state.setdefault("accel_blocked", {})
                 ab[g] = int(ab.get(g, 0)) + 1

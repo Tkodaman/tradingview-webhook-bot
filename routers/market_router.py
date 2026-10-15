@@ -757,6 +757,7 @@ async def get_live_buy_sell_wait_matrix():
             "adx": adx_value if data.get("adx") is not None else None,
             "cmf": cmf_value if data.get("cmf") is not None else None,                    # ← Kurumsal para akışı
             "atr_pct": atr_pct_value if data.get("atr_pct") is not None else None,             # ← Dinamik TP için ATR
+            "vol_d": data.get("vol_d"),                                                         # ← günlük oynaklık % (dinamik bant birimi)
             "stoch_k": stoch_k_value,             # ← YENİ: Stochastic K
             "supertrend_bullish": supertrend_bullish_value,  # ← YENİ: Trend onayı
             "indicator_coverage": indicator_coverage,
@@ -810,6 +811,12 @@ async def get_live_buy_sell_wait_matrix():
     except Exception as _ee:
         logger.warning(f"[ERKEN SİNYAL] kanıtlar hesaplanamadı, eski mantık: {_ee}")
         _es, _tape, _bb_by_mkt = None, {}, {}
+
+    # DİNAMİK BANT: her piyasanın 'tipik' günlük oynaklığı (ölçülmüş varlıkların medyanı). Az veri -> o piyasada ölçek 1.0.
+    # Aylık oynaklık seansa bağlı değildir: piyasa kapalıyken de referans kurulur (açılışta bant hazır olur).
+    from services.engine import dynamic_bands as _db
+    _vol_refs = _db.group_refs(r_ for r_ in matrix_results
+                               if not r_.get("is_reversal") and r_.get("decision_gate") != "DATA_BLOCKED")
 
     for m in matrix_results:
         sym = m["symbol"].upper()
@@ -1112,7 +1119,12 @@ async def get_live_buy_sell_wait_matrix():
         pos_in_candle = ((price - low) / (high - low)) if (high > low and price > 0) else 0.5
         # [F7] İVME: son 1s/4s'te zaten fırlamış varlık, günlük değişimi küçük görünse bile 'erken' değildir (günlük % tek başına yanıltır).
         _raw = m.get("mtf_raw") or {}
-        accel_list = _fr.accel_reasons(_raw.get("chg_1h"), _raw.get("chg_4h"), None, m.get("market") or "CRYPTO")
+        # [BANT] eşikler varlığın oynaklığına / piyasa yönüne göre ölçeklenir; kripto alt'larda BTC yükselişteyken 4s ivme ALT/BTC paritesiyle ölçülür.
+        _band = _db.band(m.get("vol_d"), m.get("market"), _vol_refs, (_tape or {}).get(m.get("market")))
+        _c4_rel = _db.btc_relative_4h(_raw.get("chg_4h"), sym, m.get("market"), _band)
+        _band["btc_adj"] = _c4_rel is not None and _raw.get("chg_4h") is not None and abs(_c4_rel - float(_raw.get("chg_4h"))) > 1e-6
+        m["band"] = _band
+        accel_list = _fr.accel_reasons(_raw.get("chg_1h"), _c4_rel, None, m.get("market") or "CRYPTO", scale=_band["scale"])
         is_accelerated = bool(accel_list)
         m["accel"] = accel_list
         _tp_ = _rs_ = _sq_ = _cat_ = None
@@ -1190,7 +1202,7 @@ async def get_live_buy_sell_wait_matrix():
         )
 
         # DEVAM adayı: geç-kalma kapısına takılan ama ölçülü akışla sürenler (VCP/FÜZE/BİRİKİM zaten ayrı dallarda)
-        _cl = _fr.cont_limits()
+        _cl = _db.scaled_cont_limits(_fr.cont_limits(), _band)
         # Mikro (5 dk) akış kanıtı + yön: dakikalık mumun rengi gürültüdür (+%7 yükselen 'kırmızı mum' sayılıp eleniyordu) -> yön 1 saatlik değişimden.
         _flow_micro = _fr.micro_flow(_raw.get("volr_5"), _raw.get("cmf_5"))
         _c1h = _raw.get("chg_1h")
@@ -1198,8 +1210,8 @@ async def get_live_buy_sell_wait_matrix():
         # Duvarın hemen altında hacimli+para girişli yükselen = kırılım adayı: duvar tek başına eleme sebebi değil (ATR payının %60'ı yol).
         _room_eff, _breakout_try = _fr.breakout_runway(_rr, _flow_micro, _cl["min_runway"])
         m["breakout_try"] = bool(_breakout_try)
-        _accel_wide = bool(_fr.accel_reasons(_raw.get("chg_1h"), _raw.get("chg_4h"), None,
-                                             m.get("market") or "CRYPTO", scale=_cl["accel_scale"]))
+        _accel_wide = bool(_fr.accel_reasons(_raw.get("chg_1h"), _c4_rel, None,
+                                             m.get("market") or "CRYPTO", scale=_cl["accel_scale"] * _band["scale"]))
         _cont_args = dict(
             chg_pct=chg_pct, rsi=rsi, peak_drawdown_pct=peak_drawdown_pct, pos_in_candle=pos_in_candle,
             runway_pct=_room_eff, vol_ratio=vol_ratio, cmf=cmf, xray_ratio=xray_ratio,
@@ -1436,7 +1448,7 @@ async def get_live_buy_sell_wait_matrix():
             smoothed_score *= 0.85
 
         # Aşırı Prim / FOMO Koruması (RSR Kalkanı: Tepeden alımı engelle)
-        smoothed_score = _fr.apply_fomo_caps(smoothed_score, chg_pct)
+        smoothed_score = _fr.apply_fomo_caps(smoothed_score, chg_pct / float((m.get("band") or {}).get("scale") or 1.0))
 
         # Sahte Kırılım riski varsa hafif törpü
         if risk_block_reason and ("Sahte" in risk_block_reason or "Fake" in risk_block_reason):

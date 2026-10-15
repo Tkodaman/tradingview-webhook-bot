@@ -73,7 +73,9 @@ def calculate_atr_based_tp_sl(
     volume_spike: float = 1.0,
     is_breakout: bool = False,
     depth_ratio: float = 1.0,
-    spread_pct: float = 0.05
+    spread_pct: float = 0.05,
+    vol_d: float = None,
+    tape: str = None,
 ) -> tuple:
     """
     Dinamik ATR, Tahta Derinliği, Rejim ve DARWIN EVRİM ÖĞRENİMİ Bazlı Kâr Al (TP) ve Zarar Kes (SL) Hesaplayıcı.
@@ -143,6 +145,21 @@ def calculate_atr_based_tp_sl(
                     darwin_wick_multiplier = genetics[symbol].get("wick_multiplier", 1.0)
     except Exception:
         pass
+
+    # 📐 DİNAMİK BANT: varlığın günlük oynaklığı (vol_d) biliniyorsa SL/TP ona göre (services/engine/dynamic_bands.py).
+    # 15 dk ATR + sabit %1.8-2.4 bandı her kriptoya aynı makası veriyordu (sakin varlıkta geniş, oynakta gürültü stopu).
+    if vol_d:
+        from services.engine.dynamic_bands import vol_tp_sl, MIN_RR, SL_BOUNDS
+        vb = vol_tp_sl(vol_d, "CRYPTO" if is_crypto else "STOCK", tape)
+        if vb:
+            # öğrenilmiş çarpanlar bandın üst sınırını delemez (zarar tavanı korunur)
+            sl_v = min(vb["sl"] * dyn_sl_modifier * darwin_wick_multiplier, SL_BOUNDS["CRYPTO" if is_crypto else "STOCK"][1])
+            tp_v = max(vb["tp"] * dyn_tp_modifier, sl_v * MIN_RR["CRYPTO" if is_crypto else "STOCK"])
+            if regime in ["BEAR", "CRASH"]:
+                tp_v = max(sl_v * MIN_RR["CRYPTO" if is_crypto else "STOCK"], tp_v * 0.85)
+            logger.info(f"📐 [BANT TP/SL] {symbol} günlük oynaklık %{float(vol_d):.2f} | yön {tape or '?'} -> "
+                        f"TP=%{tp_v:.2f} | SL=%{sl_v:.2f} | R:R={tp_v / sl_v:.2f}")
+            return round(tp_v, 2), round(sl_v, 2)
 
     sl_pct = min(sl_pct * dyn_sl_modifier * darwin_wick_multiplier, 2.50 if is_crypto else 4.5)
 

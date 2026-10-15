@@ -182,6 +182,16 @@ def boost_active(e: Dict[str, Any]) -> bool:
     return bool(t.get("muazzam") and t.get("measured") and t.get("actionable"))
 
 
+PANIC_REGIMES = ("PANIC_CRASH", "CRASH", "CAPITULATION")
+
+
+def paper_lane_active(mode: str, market: str, mtf: Dict[str, Any], regime: str = "") -> bool:
+    """MUAZZAM KÂĞIT ŞERİDİ kapısı: yalnız PAPER modda, yalnız kriptoda, tetik ölçülmüş + uygulanabilir iken ve
+    piyasa çöküş rejiminde DEĞİLken. Gerçek borsa emri üretmez; çağıran taraf girişi gölge deftere yazar (auto_runner)."""
+    return (str(mode or "").upper() == "PAPER" and str(market or "").upper() == "CRYPTO"
+            and boost_active(mtf or {}) and str(regime or "").upper() not in PANIC_REGIMES)
+
+
 def htf_context(ev: Dict[str, Any]) -> str:
     """Yüksek zaman dilimi durumu (bilgi): makro katman yüzdeliğine göre."""
     m = (ev.get("layers") or {}).get("macro")

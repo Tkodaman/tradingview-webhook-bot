@@ -128,7 +128,7 @@ def is_continuation(*, chg_pct, rsi, peak_drawdown_pct, pos_in_candle, runway_pc
     return bool(
         0.0 <= chg_pct <= lim["max_chg"]
         and rsi <= lim["max_rsi"]
-        and peak_drawdown_pct <= 1.2
+        and peak_drawdown_pct <= lim.get("max_wick", 1.2)
         and pos_in_candle <= CONT_MAX_POS_IN_CANDLE
         and runway_pct >= lim["min_runway"]
         and vol_ratio >= 1.3
@@ -156,8 +156,8 @@ def continuation_diagnosis(*, chg_pct, rsi, peak_drawdown_pct, pos_in_candle, ru
         bad("CHG", f"Değişim %{chg_pct:+.1f} (sınır %0-{lim['max_chg']:.1f})")
     if rsi > lim["max_rsi"]:
         bad("RSI", f"RSI {rsi:.1f} > {lim['max_rsi']:.0f}")
-    if peak_drawdown_pct > 1.2:
-        bad("WICK", f"İğne %{peak_drawdown_pct:.1f} > 1.2")
+    if peak_drawdown_pct > lim.get("max_wick", 1.2):
+        bad("WICK", f"İğne %{peak_drawdown_pct:.1f} > {lim.get('max_wick', 1.2):.1f}")
     if pos_in_candle > CONT_MAX_POS_IN_CANDLE:
         bad("POS", "Aralığın en tepesinde")
     if runway_pct < lim["min_runway"]:

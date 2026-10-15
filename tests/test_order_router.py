@@ -38,6 +38,8 @@ fake("services.market_feed.live_stream", live_trade_manager=ltm)
 fake("services.analyzer.agent", analyzer_agent=MagicMock())
 fake("services.broker.factory", get_broker=lambda *a, **k: MagicMock())
 fake("services.agent_consensus.council", council_engine=MagicMock())
+# Gerçek Darwin motoru yerel data/darwin_evolution_state.json'daki (eski PANIC_CRASH) rejimi okur -> testler ortama bağlanır. Rejimi sabitle.
+fake("services.engine.darwin_evolution_engine", darwin_evolution_engine=MagicMock(_last_known_regime="SIDEWAYS_TESTERE"))
 
 from schemas.webhook import WebhookSignal
 import services.order_router as R
@@ -99,6 +101,27 @@ def test_entry_crypto_happy_path():
     else:
         assert ltm.opened["capital"] <= 250.0 + 1e-6           # majör kripto tavanı
         assert ltm.opened["sl_pct"] > 0 and ltm.opened["tp_pct"] > ltm.opened["sl_pct"] * 1.0
+
+
+def test_paper_crypto_never_reaches_broker():
+    """PAPER modda kripto girişi Binance'e GİDMEZ (TR'de paper bayrağı yok sayılır); pozisyon kâğıt defterinde açılır."""
+    from core.config import settings
+    st = _wire_happy()
+    st.binance_is_tr, st.crypto_live_override = True, True          # gerçek kurulum: TR gerçek borsa
+    spy = MagicMock()
+    old_gb = R.get_broker
+    R.get_broker = spy
+    try:
+        r = R.process_order(sig("BTCUSDT", "BUY", quantity=1.0, indicators={"atr_pct": 2.0}))
+    finally:
+        R.get_broker = old_gb
+    if r.get("status") == "success":
+        assert r.get("mode") == "PAPER", r
+        # Okuma (bakiye/mikro-senkron) serbest; YAZMA (emir, kapatma, bracket) yasak
+        writes = {"place_market_order", "create_order", "place_order", "close_position", "update_bracket_orders"}
+        called = {c[0] for c in spy.return_value.method_calls}
+        assert not (called & writes), spy.return_value.method_calls
+        assert ltm.opened["symbol"] == "BTCUSDT"
 
 
 def test_entry_stock_happy_path_budget_cap():

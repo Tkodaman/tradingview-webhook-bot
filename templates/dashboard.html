@@ -1379,17 +1379,6 @@
                                 <span id="capitalValue" style="color: #60a5fa; font-weight: 700; font-size: 15px; min-width: 45px;">%{{ '{:.0f}'.format(settings.dynamic_capital_allocation_pct) }} (${{ '{:.0f}'.format(settings.base_portfolio_size * settings.dynamic_capital_allocation_pct / 100) }})</span>
                             </div>
                         </div>
-
-                        <!-- YENİ: YAPAY ZEKA MODEL SEÇİMİ -->
-                        <div style="flex: 1; padding-top: 14px; border-top: 1px dashed rgba(255, 255, 255, 0.1);">
-                            <div class="risk-modes-label" style="margin-bottom: 8px;">
-                                <span style="color: #f472b6;">🧠</span> Aktif Zeka Motoru:
-                            </div>
-                            <select id="aiModelSelect" onchange="setAiModel(this)" style="width: 100%; padding: 8px; background: #0f121a; border: 1px solid #334155; color: #fff; border-radius: 6px; outline: none; font-family: 'JetBrains Mono'; font-size: 13px;">
-                                <option value="openai|gpt-6-astra" {% if llm_provider == 'openai' %}selected{% endif %}>OpenAI / gpt-6-astra (Primary)</option>
-                                <option value="gemini|gemini-2.5-pro" {% if llm_provider == 'gemini' %}selected{% endif %}>Google Gemini 2.5 Pro (Fallback / Advanced)</option>
-                            </select>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -2802,30 +2791,6 @@
             }
         }
         
-        async function setAiModel(selectObj) {
-            const val = selectObj.value; // "openai|gpt-6-astra" veya "gemini|gemini-2.5-pro"
-            const parts = val.split("|");
-            const provider = parts[0];
-            const model_name = parts[1];
-            
-            try {
-                const response = await fetch('/api/engine/ai-model', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ provider: provider, model_name: model_name })
-                });
-                const data = await response.json();
-                if(data.status === 'success') {
-                    showToast('🤖 ' + data.message, 'success');
-                } else {
-                    showToast('❌ Hata: ' + data.message, 'error');
-                }
-            } catch (err) {
-                console.error(err);
-                showToast('❌ Bağlantı hatası.', 'error');
-            }
-        }
-
         // 2. GLOBAL WALLET & POSITION COUNT UPDATER (Alpaca 0/12 & Binance 0/6 Dinamik Göstergesi)
         function updateWalletBoxes(positionsList, summaryData) {
             if (!positionsList && summaryData && summaryData.active_positions) {
@@ -3088,7 +3053,7 @@
                             <div id="posMode-${p.symbol}" style="margin-top:6px;">
                                 ${isVirtual ? '<span style="font-size:9px; background:rgba(139,92,246,0.2); color:#a78bfa; padding:2px 4px; border-radius:3px;">GÖLGE</span>' : 
                                  (isBtr ? '<span style="font-size:9px; font-weight:bold; background:rgba(245,158,11,0.2); color:#f59e0b; border:1px solid rgba(245,158,11,0.4); padding:2px 5px; border-radius:3px;">🇹🇷 CANLI TR</span>' : 
-                                 (data.trading_mode === 'PAPER' ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">GERÇEK PAPER</span>' : 
+                                 (p.is_paper ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">🧪 KÂĞIT</span>' : 
                                  '<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:3px;">CANLI</span>'))}
                             </div>
                         </td>
@@ -3150,7 +3115,7 @@
                         if (modeEl) {
                             modeEl.innerHTML = isVirtual ? '<span style="font-size:9px; background:rgba(139,92,246,0.2); color:#a78bfa; padding:2px 4px; border-radius:3px;">GÖLGE</span>' : 
                                  (isBtr ? '<span style="font-size:9px; font-weight:bold; background:rgba(245,158,11,0.2); color:#f59e0b; border:1px solid rgba(245,158,11,0.4); padding:2px 5px; border-radius:3px;">🇹🇷 CANLI TR</span>' : 
-                                 (data.trading_mode === 'PAPER' ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">GERÇEK PAPER</span>' : 
+                                 (p.is_paper ? '<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:3px;">🧪 KÂĞIT</span>' : 
                                  '<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:3px;">CANLI</span>'));
                         }
 
@@ -3286,6 +3251,19 @@
             if (win && win.style.display !== 'flex' && typeof toggleCopilot === 'function') toggleCopilot();
             if (typeof sendQuickPrompt === 'function') sendQuickPrompt(q);
         }
+        // 📐 Dinamik bant çipi: eşikler varlığın günlük oynaklığına / piyasa yönüne göre ölçeklendi (services/engine/dynamic_bands.py)
+        function _mrBand(b) {
+            if (!b || b.src !== 'VOL_D') return '';
+            const n = (v) => (typeof v === 'number' && isFinite(v)) ? v : null;
+            const sc = n(b.scale), kv = n(b.k_vol), vd = n(b.vol_d);
+            if (sc === null) return '';
+            const tape = ({RISK_ON: 'güçlü', NEUTRAL: 'nötr', RISK_OFF: 'zayıf'})[b.tape] || 'bilinmiyor';
+            const tip = `Günlük oynaklık %${vd ?? '--'} (grubun tipik varlığının ${kv ?? '--'} katı), piyasa ${tape}` +
+                        `${b.btc_adj ? ', 4s ivme BTC paritesine göre' : ''}. Değişim/ivme sınırları x${sc}, yol ve iğne x${kv ?? '--'} ölçeklendi.`;
+            const col = sc > 1.05 ? '#38bdf8' : (sc < 0.95 ? '#fbbf24' : '#94a3b8');
+            return ` • <span title="${tip}" style="color:${col};cursor:help;">📐 bant x${sc}</span>`;
+        }
+
         function renderMissedRisers(mr) {
             const strip = document.getElementById('missedRisersStrip');
             if (!strip) return;
@@ -3308,7 +3286,7 @@
                         <b style="color:#fff;">${_escHtml(it.symbol)} <span style="color:#64748b;font-weight:400;font-size:9px;">${_escHtml(it.market)}</span></b>
                         <span style="color:#4ade80;font-weight:800;">▲ %${it.pct_2h} <span style="color:#64748b;font-weight:400;font-size:9px;">2sa</span></span>
                     </div>
-                    <div style="color:#94a3b8;font-size:10px;">$${_mrPx(it.price)} • gün %${it.pct_day} • RSI ${it.rsi ?? '--'} • hacim ${it.vol ?? '--'}x</div>
+                    <div style="color:#94a3b8;font-size:10px;">$${_mrPx(it.price)} • gün %${it.pct_day} • RSI ${it.rsi ?? '--'} • hacim ${it.vol ?? '--'}x${_mrBand(it.band)}</div>
                     <div style="margin:3px 0;"><span style="font-weight:800;color:${ok ? '#4ade80' : '#f87171'};">${ok ? '🟢 PODYUM ADAYI' : '🔴 ELENDİ'}</span></div>
                     <div>${chips}${brk}</div>
                     <div style="margin-top:4px;font-size:10px;">${vd}</div>
@@ -3407,8 +3385,6 @@
                 const topBist = getTopNForMarket(data.grouped.BIST, 2);
                 const topNasdaq = getTopNForMarket(data.grouped.NASDAQ, 3);
                 
-                // Asenkron Gölge Zeka entegrasyonu için global fonksiyona devrediyoruz
-                updateVergeTicker(topCrypto, topBist, topNasdaq);
 
                 // DYNAMIC REORDERING OF MARKET WINDOWS
                 const wCrypto = document.getElementById('windowCrypto');
@@ -3673,67 +3649,6 @@
                 && cmfOk
                 && confidence >= 60
                 && trendConfirmed;
-        }
-
-        let lastVergeSymbols = "";
-
-        async function updateVergeTicker(topCrypto, topBist, topNasdaq) {
-            const vergeTicker = document.getElementById('vergeOfBuyTicker');
-            const vergeContent = document.getElementById('vergeOfBuyContent');
-            if (!vergeTicker || !vergeContent) return;
-            
-            let segments = [];
-            
-            try {
-                const res = await fetch('/api/engine/shadow-cache');
-                const data = await res.json();
-                const shadowCache = data.shadow_cache || {};
-                
-                for (const [symbol, cacheData] of Object.entries(shadowCache)) {
-                    const score = cacheData.skills_audit ? cacheData.skills_audit.overall_skill_score : 0;
-                    if (score > 0) {
-                        segments.push(`[SHADOW AI] 🎯 <strong>${symbol}</strong>: Hedef Skor %${score.toFixed(1)} | Yön: ${cacheData.signal ? cacheData.signal.action : 'BUY'}`);
-                    }
-                }
-            } catch(e) {
-                console.error("Shadow Cache fetch error:", e);
-            }
-            
-            // Fallback: If shadow cache is empty, use the legacy system
-            if (segments.length === 0) {
-                function buildSegment(item, label) {
-                    if (!item) return "";
-                    const confScore = item.confidence_score ? parseFloat(item.confidence_score).toFixed(1) : (item.score || 0);
-                    const rsi = (item.rsi !== null && item.rsi !== undefined) ? Number(item.rsi) : null;
-                    const vol = parseFloat(item.volume_ratio || 1.0);
-                    const missileReady = isMissileOpportunity(item);
-                    const changeLabel = formatTickerChange(item);
-                    const analysisText = getTickerAnalysisText(item);
-                    
-                    let statusLabel = "👀 İZLEMEDE";
-                    if (missileReady) {
-                        statusLabel = "🚀 FÜZE HAZIR";
-                    } else if (vol >= 1.25) {
-                        if (rsi >= 60) statusLabel = "🚀 UÇUŞTA (Momentum)";
-                        else statusLabel = "🦅 PUSUDA (Kırılım Yakın)";
-                    } else if (rsi >= 70) {
-                        statusLabel = "⚠️ AŞIRI ALIM (Tepe Riski)";
-                    }
-                    
-                    return `[${label}] ${statusLabel} <strong>${item.symbol}</strong> ($${formatDyn(item.price)})${changeLabel ? ` | Değişim: ${changeLabel}` : ''}${analysisText ? ` | ${analysisText}` : ''} | YZ Güven: %${confScore}`;
-                }
-                
-                if (topNasdaq && Array.isArray(topNasdaq)) topNasdaq.forEach(item => segments.push(buildSegment(item, "🇺🇸 NASDAQ")));
-                if (topBist && Array.isArray(topBist)) topBist.forEach(item => segments.push(buildSegment(item, "🇹🇷 BIST")));
-                if (topCrypto && Array.isArray(topCrypto)) topCrypto.forEach(item => segments.push(buildSegment(item, "🪙 KRİPTO")));
-            }
-            
-            if (segments.length > 0) {
-                vergeTicker.style.display = 'block';
-                vergeContent.innerHTML = " 🔥 RAMAK KALA RADARI: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; " + segments.join(" &nbsp;&nbsp;&nbsp;🌟&nbsp;&nbsp;&nbsp; ");
-            } else {
-                vergeTicker.style.display = 'none';
-            }
         }
 
         function renderHeatmapBoxes(containerId, items, marketInfo, tickerId) {
@@ -6635,47 +6550,6 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     fetchThoughtStream();
     setInterval(fetchThoughtStream, 15000); // Performans optimizasyonu: 15 saniyeye cikarildi
-
-    // ASTRA AI OTONOM SENTEZLEYİCİLERİ
-    async function fetchAiSynthesis() {
-        // AI Opportunity Fetch
-        const oppBox = document.getElementById('aiOpportunityText');
-        if (oppBox) {
-            try {
-                const res = await fetch('/api/analytics/ai-opportunities');
-                const d = await res.json();
-                if (d.ai_analysis) {
-                    oppBox.innerText = d.ai_analysis;
-                }
-            } catch(e) { console.error("fetchAiOpportunity error:", e); }
-        }
-
-        // AI Psychology Fetch
-        const psyBox = document.getElementById('aiPsychologyText');
-        if (psyBox) {
-            try {
-                const res = await fetch('/api/analytics/ai-psychology');
-                const d = await res.json();
-                if (d.ai_analysis) {
-                    psyBox.innerText = d.ai_analysis;
-                }
-            } catch(e) { console.error("fetchAiPsychology error:", e); }
-        }
-
-        // AI Correlation Fetch
-        const corBox = document.getElementById('aiCorrelationText');
-        if (corBox) {
-            try {
-                const res = await fetch('/api/analytics/ai-correlation');
-                const d = await res.json();
-                if (d.ai_analysis) {
-                    corBox.innerText = d.ai_analysis;
-                }
-            } catch(e) { console.error("fetchAiCorrelation error:", e); }
-        }
-    }
-    fetchAiSynthesis();
-    setInterval(fetchAiSynthesis, 60000); // 1 dakikada bir güncelle (AI thread'i arka planda cache tutuyor)
 
     // GÖLGE ARENA SEYİR DEFTERİ GÜNCELLEYİCİ (Yeni Eklenen Tablo İçin)
     async function fetchShadowSummary() {
