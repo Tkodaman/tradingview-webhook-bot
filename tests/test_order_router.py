@@ -43,6 +43,19 @@ fake("services.engine.darwin_evolution_engine", darwin_evolution_engine=MagicMoc
 
 from schemas.webhook import WebhookSignal
 import services.order_router as R
+from datetime import datetime as _real_dt, timezone as _tz
+
+
+class _ClockDT(_real_dt):
+    """Router saatini sabitler: gece kilidi (TSİ 02-05) testleri gece çalıştırınca düşürüyordu ('9 koşuda 1' aralıklı hata)."""
+    fixed = _real_dt(2026, 10, 15, 9, 0, tzinfo=_tz.utc)          # TSİ 12:00 — kilit dışı
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fixed if tz is not None else cls.fixed.replace(tzinfo=None)
+
+
+R.datetime = _ClockDT
 
 
 def sig(symbol, action, **kw):
@@ -244,6 +257,22 @@ def test_tr_denied_with_full_paper_ledger_does_not_overflow_paper():
     assert r.get("status") == "rejected" and "PAPER_FULL_TR_REJECTED" in str(r), r
     writes = {"place_market_order", "create_order", "place_order", "close_position", "update_bracket_orders", "place_bracket_order"}
     assert not ({c[0] for c in spy.return_value.method_calls} & writes), spy.return_value.method_calls
+
+
+def test_night_lock_blocks_altcoin_only_in_trt_02_05():
+    """Gece kilidi saate bağlı davranışı açıkça test edilir (saat sabitlenir)."""
+    _wire_happy()
+    old = _ClockDT.fixed
+    try:
+        _ClockDT.fixed = _real_dt(2026, 10, 15, 0, 30, tzinfo=_tz.utc)        # TSİ 03:30
+        r = R.process_order(sig("UNIUSDT", "BUY", quantity=1.0, price=7.0, indicators={"atr_pct": 2.0}))
+        assert r.get("status") == "rejected" and "NOCTURNAL" in str(r.get("reason")), r
+        _ClockDT.fixed = _real_dt(2026, 10, 15, 9, 0, tzinfo=_tz.utc)         # TSİ 12:00
+        r = R.process_order(sig("UNIUSDT", "BUY", quantity=1.0, price=7.0, indicators={"atr_pct": 2.0}))
+        assert "NOCTURNAL" not in str(r.get("reason")), r
+    finally:
+        _ClockDT.fixed = old
+        ltm.positions.clear()
 
 
 def test_entry_stock_happy_path_budget_cap():

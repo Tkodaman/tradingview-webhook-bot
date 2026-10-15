@@ -1012,8 +1012,17 @@ class TradingViewAutoStrategyRunner:
 
             # 💎 SIKIŞMA PATLAMASI (YAY GERİLDİ - EN YÜKSEK ÖNCELİKLİ DİP CEVHERİ)
             # KULLANICI DİREKTİFİ: Yükselmiş olanlar değil, yükselmeye en yakın sıkışmış adaylar yarışmalı!
+            # bb_width artık gerçek değer taşıyor (eskiden kripto/hisse satırlarında hep 0'dı ve bu kural hiç tetiklenmedi).
+            # Mutlak %4 eşiği oynak altcoinde 'geniş', durgun majörde 'dar' demektir: +25 bonus YALNIZ varlığın KENDİ geçmişinde
+            # ölçülmüş sıkışma varsa verilir (router'ın [F9] kanıtıyla aynı kaynak; geçmiş birikmeden bonus yok, uydurma yok).
+            try:
+                from services.engine.early_signal import squeeze_tracker as _sqt
+                _sq_own_ok = (_sqt.evidence(sym, bb_w) or {}).get("ok") is True
+            except Exception:
+                _sq_own_ok = False
             is_coiled_spring_candidate = (
                 -0.8 <= chg_pct <= 1.8
+                and _sq_own_ok
                 and 0.001 < bb_w <= 0.040
                 and (cmf_val > 0.01 or xray_check_val >= 1.05)
                 and 40.0 <= rsi <= 58.0

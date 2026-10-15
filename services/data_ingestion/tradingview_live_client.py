@@ -295,6 +295,25 @@ class TradingViewLiveClient:
         row["missing_fields"] = sorted(set(row.get("missing_fields") or []) | set(absent))
 
     @staticmethod
+    def _bb_width_of(vals: List[Any], price: float) -> Optional[float]:
+        """Bollinger bant genişliği / fiyat (15m %40 + 60m %60; _parse_mtf_row ile AYNI formül; kolonlar 20/21 ve 41/42).
+        Satır içi kripto/NASDAQ/BIST yolları bu alanı hiç yazmıyordu -> canlıda 166/166 satırda bb_width=0 ve sıkışma (VCP) geçmişi
+        hiç birikmedi. Kolon yoksa None ('ölçülemedi'); 0 yazılmaz (0 'tam sıkışma' gibi okunur)."""
+        def one(iu: int, il: int) -> Optional[float]:
+            try:
+                u, l_ = vals[iu], vals[il]
+                if u is None or l_ is None or price <= 0 or float(u) <= float(l_):
+                    return None
+                return (float(u) - float(l_)) / price
+            except (TypeError, ValueError, IndexError):
+                return None
+        b15, b60 = one(20, 21), one(41, 42)
+        if b15 is not None and b60 is not None:
+            return round(b15 * 0.4 + b60 * 0.6, 4)
+        v = b60 if b60 is not None else b15
+        return None if v is None else round(v, 4)
+
+    @staticmethod
     def _missing_indicator_fields(values: List[Any]) -> List[str]:
         field_indexes = {
             "rsi": 6,
@@ -555,6 +574,7 @@ class TradingViewLiveClient:
                                 "candle_low":  low,
                                 "prev_high_1": prev_high,
                                 "bid_ask_ratio": bid_ask_proxy,
+                                "bb_width": self._bb_width_of(vals, price),
                                 "source": "TRADINGVIEW_LIVE_SCANNER",
                                 "last_update": time.strftime("%H:%M:%S"),
                                 "last_updated_ts": now,
@@ -731,6 +751,7 @@ class TradingViewLiveClient:
                                 "candle_low":  low,
                                 "prev_high_1": prev_high,
                                 "bid_ask_ratio": bid_ask_proxy,
+                                "bb_width": self._bb_width_of(vals, price),
                                 "source": "TRADINGVIEW_LIVE_SCANNER",
                                 "last_update": time.strftime("%H:%M:%S"),
                                 "last_updated_ts": now,
@@ -952,6 +973,7 @@ class TradingViewLiveClient:
                                 "candle_low":  low,
                                 "prev_high_1": prev_high,
                                 "bid_ask_ratio": bid_ask_proxy,
+                                "bb_width": self._bb_width_of(vals, price),
                                 "source": "TRADINGVIEW_LIVE_SCANNER",
                                 "last_update": time.strftime("%H:%M:%S"),
                                 "last_updated_ts": now,

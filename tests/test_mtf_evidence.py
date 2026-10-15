@@ -146,7 +146,14 @@ ok("IC'ler 4 saatte bir (örtüşmesiz) örneklenir: n <= WINDOW/STRIDE", all(le
 bad_dir = tempfile.mkdtemp()
 import json as _j
 for body in ('{"snaps":[{"foo":1}]}', '{"snaps":"x"}', '{"snaps":[null, 5]}', '[1,2]'):
-    open(os.path.join(bad_dir, "feature_panel.json"), "w", encoding="utf-8").write(body)
+    for _try in range(20):              # Windows: önceki turun os.replace'i dosyayı kısa süre kilitli tutabiliyor (aralıklı PermissionError)
+        try:
+            with open(os.path.join(bad_dir, "feature_panel.json"), "w", encoding="utf-8") as _fh:
+                _fh.write(body)
+            break
+        except PermissionError:
+            import time as _t
+            _t.sleep(0.1)
     try:
         bl = FeatureLab(bad_dir)
         ok_ = bl.snaps == [] and bl.weights("CRYPTO", now0) is None and bl.record({s: {"market": "CRYPTO", "price": 1.0, "mtf": {"cmf_15": 0.1}} for s in syms}, now0)

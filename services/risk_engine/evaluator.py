@@ -107,7 +107,13 @@ class RiskEvaluator:
                 confidence_score -= 10.0
             
             # 2. Alpha Thrust (Squeeze / Yay Gerilmesi)
-            if 0 < bb_width < 0.03:
+            # Mutlak eşik (bb<%3) varlığın oynaklığını bilmez; bonus yalnız KENDİ geçmişinde ölçülmüş sıkışmada (early_signal) verilir.
+            try:
+                from services.engine.early_signal import squeeze_tracker as _sqt
+                _sq_own = (_sqt.evidence(signal.symbol, bb_width) or {}).get("ok") is True
+            except Exception:
+                _sq_own = False
+            if 0 < bb_width < 0.03 and _sq_own:
                 confidence_score += 15.0
                 logger.debug(f"[SCORE BOOST] {signal.symbol} Alpha Thrust (Squeeze Sıkışması). Güven skoru +15 arttı.")
                 
