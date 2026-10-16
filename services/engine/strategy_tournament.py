@@ -71,10 +71,52 @@ def verdict(labels: Iterable[Dict[str, Any]], now: Optional[float] = None, windo
     return {"stance": stance, "why": why, "window_h": window_h, "families": per, "mode": "GÖLGE (girişleri kapatmaz)"}
 
 
+def backfill_families(labels: List[Dict[str, Any]], snaps: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """'fam' alanı olmayan (aile etiketlemesinden ÖNCE yazılmış) etiketlere ailenin anlık görüntüden hesaplanması (saf).
+    Eşleşme (ts, sembol) ile; eşleşmeyen etiket ailesiz kalır (uydurulmaz)."""
+    need = {(round(float(L.get("ts") or 0), 1), L.get("sym")) for L in labels if "fam" not in L}
+    if not need:
+        return labels
+    fams = {}
+    for r in snaps:
+        k = (round(float(r.get("ts") or 0), 1), r.get("symbol"))
+        if k in need:
+            fams[k] = family_of(r)
+    out = []
+    for L in labels:
+        if "fam" not in L:
+            k = (round(float(L.get("ts") or 0), 1), L.get("sym"))
+            if k in fams:
+                L = dict(L, fam=fams[k])
+        out.append(L)
+    return out
+
+
+def _recent_snaps(path: str, since: float) -> List[Dict[str, Any]]:
+    import json
+    import os
+    rows = []
+    for p in (path + ".1", path):
+        if not os.path.exists(p):
+            continue
+        with open(p, "r", encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if float(r.get("ts") or 0) >= since:
+                    rows.append(r)
+    return rows
+
+
 def current() -> Dict[str, Any]:
-    """Canlı: board_learner etiketlerinden karar (hata yutulur)."""
+    """Canlı: board_learner etiketlerinden karar (hata yutulur). Ailesiz eski etiketler anlık görüntüden tamamlanır."""
     try:
         from services.engine.board_learner import board_learner
-        return verdict(board_learner.read_labels())
+        labels = board_learner.read_labels()
+        if any("fam" not in L for L in labels):
+            labels = backfill_families(labels, _recent_snaps(board_learner.snap_path, time.time() - (WINDOW_H + 6) * 3600.0))
+        return verdict(labels)
     except Exception as e:
         return {"stance": "KANIT_YOK", "why": f"etiketler okunamadı: {e}", "families": {}, "mode": "GÖLGE (girişleri kapatmaz)"}

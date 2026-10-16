@@ -48,4 +48,12 @@ ok("ailesiz etiketler karara girmez", v["stance"] == "KANIT_YOK")
 ok("gölge mod: girişleri kapatmadığı açıkça yazılı", "GÖLGE" in v["mode"])
 ok("isabet oranı hesaplanır", T.verdict([lab("MOM", 1.0, out="TP")] * 6 + [lab("MOM", -1.0, out="SL")] * 6, now=NOW)["families"]["MOM"]["isabet_%"] == 50.0)
 
+labs = [{"ts": 100.0, "sym": "AUSDT", "net": 3.0, "out": "TP"}, {"ts": 200.0, "sym": "BUSDT", "net": 1.0, "out": "TO", "fam": "MOM"},
+        {"ts": 300.0, "sym": "CUSDT", "net": 1.0, "out": "TO"}]
+snaps = [{"ts": 100.0, "symbol": "AUSDT", "chg": -3.5, "rsi": 34}, {"ts": 200.0, "symbol": "BUSDT", "chg": -3.5, "rsi": 34}]
+bf = T.backfill_families(labs, snaps)
+ok("ailesiz eski etiket anlık görüntüden tamamlanır", bf[0]["fam"] == "DIP")
+ok("mevcut aile ezilmez", bf[1]["fam"] == "MOM")
+ok("eşleşmeyen etiket ailesiz kalır (uydurma yok)", "fam" not in bf[2])
+
 print(f"\n{n} test geçti")
