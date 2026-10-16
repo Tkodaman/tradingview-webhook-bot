@@ -265,6 +265,8 @@ async def start_shadow_scanner():
 
 
 app = FastAPI(title="TradingView AI Webhook Gateway, Risk Engine & 10-Skill Financial AI Analyst")
+from core.access_guard import AccessGuard   # DASHBOARD_PASSWORD tanımlıysa tüm panel/API istekleri şifre ister (aksi halde etkisiz)
+app.add_middleware(AccessGuard)
 
 from fastapi.exceptions import RequestValidationError
 @app.exception_handler(RequestValidationError)

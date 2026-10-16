@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     binance_is_tr: bool = True
     binance_tr_base_url: str = "https://www.binance.tr"
     binance_tr_max_positions: int = 4 # Binance TR maksimum eşzamanlı aktif pozisyon kotası
+    # Panel/API erişim koruması (core/access_guard.py): şifre tanımlıysa tüm istekler HTTP Basic ister (localhost ve /webhook muaf).
+    # Boşsa koruma KAPALI. Dinamik IP kullanıldığı için IP beyaz listesi yerine kimlikle korunur.
+    dashboard_user: str = "admin"
+    dashboard_password: str = ""
     # --- GLOBAL Binance (aşama 1, 2026-10-16): ayrı anahtar, ayrı broker örneği (get_broker("BINANCE_GLOBAL")). Varsayılan KAPALI.
     # Anahtar yalnız VPS .env'ine yazılır (BINANCE_GLOBAL_API_KEY / BINANCE_GLOBAL_SECRET_KEY): yalnız spot, ÇEKİM KAPALI, IP kısıtlı.
     # Aşama 1'de hiçbir emir global'e YÖNLENDİRİLMEZ; yalnız salt okunur sağlık kontrolü (services/broker/global_health.py).

@@ -51,7 +51,8 @@ def _f(v: Any, d: float = 0.0) -> float:
 
 
 def pos_key(p: Dict[str, Any]) -> str:
-    return f"{p.get('symbol')}|{p.get('opened_at')}|{'K' if p.get('is_paper') else 'G'}"
+    # giriş fiyatı da anahtarda: API aynı sembolün ikinci pozisyonuna ilkinin opened_at'ini yazabiliyor (çakışma -> pozisyon kaybolurdu)
+    return f"{p.get('symbol')}|{p.get('opened_at')}|{round(_f(p.get('entry_price')), 6)}|{'K' if p.get('is_paper') else 'G'}"
 
 
 def money(p: Dict[str, Any], v: float) -> str:

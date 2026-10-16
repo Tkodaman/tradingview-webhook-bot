@@ -480,6 +480,20 @@ async def open_live_position(req: OpenPositionRequest):
         if req_sym.endswith("USD") and req_sym != "USD":
             req_sym += "T"
 
+        # TEKRAR GİRİŞ KORUMASI (otomatik yoldaki DUPLICATE_POSITION ile aynı kural): bu uç eskiden hiç denetlemiyordu,
+        # aynı sembolde üst üste 3 kâğıt pozisyon (BCHUSDT 12:16/13:00/13:11 UTC) açılabildi. Kripto'da BCHUSDT/BCH_TRY aynı varlıktır.
+        try:
+            from services.order_router import _canon
+            _want = _canon(req_sym)
+            _dup = next((p for p in live_trade_manager.positions.values()
+                         if p.status in ("OPEN", "PENDING_BROKER", "PENDING_CLOSE") and _canon(p.symbol) == _want), None)
+            if _dup is not None:
+                return {"status": "error", "message": f"{req.symbol} için zaten açık pozisyon var ({_dup.symbol}, giriş {_dup.entry_price}). "
+                                                      f"Önce onu kapatın; aynı varlığa üst üste giriş engellendi."}
+        except Exception as _de:
+            import logging
+            logging.warning(f"[MANUEL AÇILIŞ] tekrar kontrolü yapılamadı: {_de}")
+
         curr_price = live_trade_manager.market_prices.get(req_sym, {}).get("price", 0)
         if curr_price == 0:
             # Blocking API çağrısını thread'e taşı - event loop bloklanmasın
