@@ -86,6 +86,11 @@ def start_scheduler():
     scheduler.add_job(live_trade_manager.sync_with_broker, 'interval', minutes=15, id='auto_purge_job')
     # YEDEK BORSA STOPU (Binance TR): her dakika kur/taşı/doldu mu kontrol et (bot düşerse gerçek pozisyon borsada korunur)
     scheduler.add_job(live_trade_manager.sync_backup_stops, 'interval', minutes=1, id='tr_backup_stop_job', max_instances=1, coalesce=True)
+    # SIRALAMA VARYANTI TURNUVASI (gölge): Darwin 2 saatte bir kendi sıralama varyantlarını gerçek sonuçla yarıştırır
+    from services.engine.rank_variant_tournament import scheduled_run as _rvt_run
+    from datetime import timedelta as _td
+    scheduler.add_job(_rvt_run, 'interval', hours=2, id='rank_variant_tournament_job', max_instances=1, coalesce=True,
+                      next_run_time=datetime.now(timezone.utc) + _td(minutes=3))
 
     # TRT (UTC+3) -> BIST 09:50 TRT = 06:50 UTC
     scheduler.add_job(bist_pre_market_routine, 'cron', day_of_week='mon-fri', hour=6, minute=50, id='bist_routine')

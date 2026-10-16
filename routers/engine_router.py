@@ -461,6 +461,11 @@ def system_truth():
         out["strategy_tournament"] = _st.current()
     except Exception:
         out["strategy_tournament"] = None
+    try:
+        from services.engine.rank_variant_tournament import rank_variant_tournament as _rvt
+        out["rank_variant_tournament"] = _rvt.report()
+    except Exception:
+        out["rank_variant_tournament"] = None
     out["final_check"] = "3 kural (RSI>75, hacim<0.8x, RSI<30+zayıf skor) — kural tabanlı, LLM değil"
     return out
 

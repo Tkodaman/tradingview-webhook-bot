@@ -7567,6 +7567,15 @@ function toggleTradingMode() {
                     `${k} ${_escHtml(f.durum)}${f.n ? ' (n=' + f.n + ', ort. net %' + f['ort_net_%'] + ')' : ''}`).join(', ');
                 pools.council.push(`> 🏁 <span style='color:#34d399; font-weight:700;'>[Strateji Turnuvası]</span> Duruş: <b>${_escHtml(tt.stance)}</b> — ${_escHtml(tt.why || '')}. ${fam}. ${_escHtml(tt.mode || '')}.`);
             }
+            if (st.rank_variant_tournament && st.rank_variant_tournament.ileri) {
+                // Sıralama varyantı turnuvası (gölge): her 30 dk kovasında varyant podyumları gerçek sonuçla yarışır; terfi kullanıcı kararı
+                const rv = st.rank_variant_tournament;
+                const pick = Object.keys(rv.ileri).some(k => rv.ileri[k].n) ? rv.ileri : (rv.geriye_dahil || {});
+                const txt = Object.entries(pick).map(([k, s]) =>
+                    `${k} ${s.n ? 'n=' + s.n + ' isabet %' + s['isabet_%'] + ' net %' + s['ort_net_%'] : 'veri yok'}${s.terfi && s.terfi !== 'taban' ? ' (' + _escHtml(s.terfi) + ')' : ''}`).join(' | ');
+                const scope = (pick === rv.ileri) ? 'ileri kovalar' : 'geriye dönük (örneklem içi, karar için sayılmaz)';
+                pools.council.push(`> 🏎️ <span style='color:#fb923c; font-weight:700;'>[Sıralama Turnuvası]</span> ${scope}: ${txt}. ${_escHtml(rv.mode || '')}.`);
+            }
             if (st.tape) {
                 pools.council.push(`> 🌊 <span style='color:#93c5fd; font-weight:700;'>[Piyasa Yönü]</span> ${Object.entries(st.tape).map(([k, v]) => k + ': ' + _escHtml(v)).join(' | ')}.`);
             }

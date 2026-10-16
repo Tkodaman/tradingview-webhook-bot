@@ -1,0 +1,84 @@
+"""Sıralama varyantı turnuvası: seçim, ileriye bakmama, bütçe, terfi kuralı (python tests/test_rank_variant_tournament.py)"""
+import os, sys, tempfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT); os.chdir(ROOT)
+os.environ["USE_POSTGRES"] = "false"
+
+from services.engine import rank_variant_tournament as R
+
+n = 0
+
+
+def ok(name, cond, extra=""):
+    global n
+    assert cond, f"FAIL: {name} {extra}"
+    n += 1
+    print("  ✓", name)
+
+
+def row(sym, rank, ts, **kw):
+    d = dict(symbol=sym, rank=rank, ts=ts, price=1.0, podium=False, late=False, atr_pct=0.8, vol=1.2, chg=1.0, rsi=55.0, cmf=0.0)
+    d.update(kw)
+    return d
+
+
+T0 = R.CREATED_TS + 3600.0
+board = [row("A", 1, T0, podium=True, atr_pct=0.3), row("B", 2, T0, podium=True, late=True), row("C", 3, T0, vol=0.5),
+         row("D", 4, T0), row("E", 5, T0, chg=-2.0, rsi=40.0, cmf=-0.1), row("F", 6, T0, chg=-1.0), row("G", 7, T0)]
+ok("TABAN: yalnız podyum-uygun, sırayla", [r["symbol"] for r in R.pick_taban(board)] == ["A", "B"])
+ok("SIRA_İLK4: bayraktan bağımsız ilk 4", [r["symbol"] for r in R.pick_sira(board)] == ["A", "B", "C", "D"])
+ok("ULAŞILIR: yavaş/sessiz/geç elenir", [r["symbol"] for r in R.pick_ulasilir(board)] == ["D", "E", "F", "G"])
+ok("DİP_EĞİMİ: düşen gün + düşük RSI + negatif CMF önde", [r["symbol"] for r in R.pick_dip(board)][:2] == ["E", "F"])
+ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
+ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))
+
+# ileriye bakma yok: t'den sonra kesinleşen etiket duruşa giremez
+labels = [{"ts": T0 - 3600 * 4, "fam": "DIP", "net": 4.0, "out": "TP"} for _ in range(12)]
+future = [{"ts": T0 - 600, "fam": "MOM", "net": 4.0, "out": "TP"} for _ in range(40)]
+ok("kesinleşmiş DİP etiketleriyle duruş DIP", R.stance_at(labels, T0 + R.SETTLE_S) == "DIP")
+ok("sonucu henüz belli olmayan (gelecek) MOM etiketleri duruşu çevirmez", R.stance_at(labels + future, T0) == "DIP")
+
+# run_once: sahte mum, bütçe, yarım kova yazılmaz
+tmp = tempfile.mkdtemp()
+calls = []
+
+
+def fetch(sym, ts, nb):
+    calls.append(sym)
+    up = sym in ("E", "F")             # dip adayları hedefe gider, diğerleri stopa
+    p = 1.05 if up else 0.97
+    return [(int(ts * 1000) + 300000 * (i + 1), 1.0, max(1.0, p), min(1.0, p), p) for i in range(nb)]
+
+
+t = R.RankVariantTournament(state_path=os.path.join(tmp, "s.json"))
+snaps = [dict(r) for r in board]
+now = T0 + R.BUCKET_S + R.SETTLE_S + 10
+R.MAX_FETCH_PER_RUN = 3
+res = t.run_once(now=now, fetch=fetch, snaps=snaps, labels=labels)
+ok("bütçe yetmezse kova YAZILMAZ (yarım sonuç yok)", res["new_buckets"] == 0 and not t.state["picks"], res)
+R.MAX_FETCH_PER_RUN = 220
+res = t.run_once(now=now, fetch=fetch, snaps=snaps, labels=labels)
+ok("kova işlendi", res["new_buckets"] == 1)
+ok("aynı satır iki kez mum çekmez (önbellek)", len(calls) == len(set(calls)), calls)
+before = len(calls)
+t.run_once(now=now, fetch=fetch, snaps=snaps, labels=labels)
+ok("işlenmiş kova tekrar işlenmez", len(calls) == before)
+rep = t.report()["ileri"]
+ok("DİP_EĞİMİ bu kovada tabandan iyi", rep["DİP_EĞİMİ"]["ort_net_%"] > rep["TABAN"]["ort_net_%"], rep)
+ok("AİLE_ANAHTARI DIP duruşunda dip seçti", rep["AİLE_ANAHTARI"]["n"] == 4 and "DIP" in rep["AİLE_ANAHTARI"]["rejim"], rep["AİLE_ANAHTARI"])
+ok("tek rejim, az örnek: terfi yok", "kanıt birikiyor" in rep["DİP_EĞİMİ"]["terfi"])
+t2 = R.RankVariantTournament(state_path=os.path.join(tmp, "s.json"))
+ok("durum diskten geri yüklenir (restart)", len(t2.state["picks"]) == len(t.state["picks"]) and t2.state["done"])
+
+# terfi kuralı: iki rejimde n>=30 ile tabanı yenmek
+picks = []
+for reg in ("DIP", "MOM"):
+    picks += [{"b": 1, "v": "TABAN", "out": "SL", "net": -2.2, "reg": reg, "fwd": True} for _ in range(30)]
+    picks += [{"b": 1, "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": reg, "fwd": True} for _ in range(30)]
+picks += [{"b": 1, "v": "DİP_EĞİMİ", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": True} for _ in range(30)]
+s = R.summarize(picks)
+ok("iki rejimde tabanı yenen: TERFİ ADAYI", s["ULAŞILIR"]["terfi"].startswith("TERFİ ADAYI"), s["ULAŞILIR"]["terfi"])
+ok("tek rejimde yenen: aday değil", "1/2" in s["DİP_EĞİMİ"]["terfi"], s["DİP_EĞİMİ"]["terfi"])
+geri = [{"b": 1, "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": False}]
+ok("geriye dönük kovalar ileri karara girmez", R.summarize(geri)["ULAŞILIR"]["n"] == 0)
+print(f"\n{n} kontrol geçti.")

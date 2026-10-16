@@ -1,0 +1,265 @@
+"""
+SIRALAMA VARYANTI TURNUVASI — Darwin 2 saatte bir kendi sıralamasıyla yarışır (GÖLGE: girişleri DEĞİŞTİRMEZ)
+=============================================================================================================
+Neden (ölçüm 2026-10-16, 500 etiketli tahta örneği, +%4 / -%2 / 180 dk):
+  * Router sırası ters: ilk 4 isabet %6.3, 11-20 %12.6. Bileşenler: günlük değişim ρ -0.31, RSI ρ -0.21, rütbe ρ -0.21.
+  * Ceza kuralları (tools/penalty_rule_study.py): 'yavaş varlık' (atr_pct<0.5: %2.1 vs %14.8), düşük hacim, geç-kalma HAKLI;
+    düşen gün / CMF<-0.08 / RSI>=68 cezaları bu rejimde KAZANANI bastırıyor. Kenar rejimle yer değiştiriyor (DİP <-> MOM),
+    bu yüzden sabit kural değiştirilmez: varyantlar CANLI ve İLERİYE DÖNÜK yarıştırılır, kanıt birikir.
+Her 30 dk'lık tahta kovasında her varyant podyumunu (ilk 4) seçer; seçilenler Binance 5 dk mumlarıyla board_learner ile AYNI
+kuralla etiketlenir (önbellekli). AİLE_ANAHTARI varyantı o anda yalnız SONUCU KESİNLEŞMİŞ etiketlerle strateji turnuvası duruşunu
+hesaplar (ileriye bakma yok) ve duruşa göre DİP / MOM seçer, NAKİT'te seçim yapmaz.
+TERFİ ADAYI: bir varyant en az İKİ farklı rejimde (duruş) n>=30 ile TABAN'dan yüksek ortalama net verirse. Bu modül hiçbir şeyi
+otomatik uygulamaz; terfi kullanıcı kararıdır. Kuruluştan önceki kovalar 'geriye' işaretlenir (varyantlar o veriyi görerek
+tasarlandı: örneklem içi); karar yalnız 'ileri' kovalarla verilir.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from services.engine import outcome_label as OL
+
+STATE_PATH = os.path.join("data", "rank_variant_tournament.json")
+BUCKET_S = 1800.0
+HOLD_MIN, TARGET, SL, COST = 180.0, 4.0, 2.0, 0.2
+SETTLE_S = HOLD_MIN * 60 + 600.0
+BACKFILL_H = 48.0
+KEEP_S = 14 * 86400.0
+MAX_FETCH_PER_RUN = 220
+PODIUM_N = 4
+PROMOTE_MIN_N = 30
+CREATED_TS = 1792154400.0     # 2026-10-16 12:40 UTC: bu andan önceki kovalar 'geriye' (örneklem içi)
+
+
+def _f(v: Any, d: Optional[float] = None) -> Optional[float]:
+    try:
+        x = float(v)
+        return x if x == x else d
+    except (TypeError, ValueError):
+        return d
+
+
+def _rank(r: Dict[str, Any]) -> float:
+    return _f(r.get("rank"), 9999.0)
+
+
+def _reachable(r: Dict[str, Any]) -> bool:
+    """+%4'e 3 saatte ulaşabilir mi: yavaş (atr_pct<0.5) ve sessiz (vol<0.8) varlık değil."""
+    return (_f(r.get("atr_pct"), 0.0) or 0.0) >= 0.5 and (_f(r.get("vol"), 0.0) or 0.0) >= 0.8
+
+
+def _dip_key(r: Dict[str, Any]) -> float:
+    return (2.0 if (_f(r.get("chg"), 0.0) or 0.0) < 0 else 0.0) + (1.0 if (_f(r.get("rsi"), 50.0) or 50.0) < 49 else 0.0) \
+        + (0.5 if (_f(r.get("cmf"), 0.0) or 0.0) < -0.05 else 0.0)
+
+
+def _top(rows: List[Dict[str, Any]], key: Callable[[Dict[str, Any]], Any]) -> List[Dict[str, Any]]:
+    return sorted(rows, key=key)[:PODIUM_N]
+
+
+def pick_taban(rows):        # canlı podyum yaklaşığı: podyum-uygun satırlar, router sırasıyla
+    return _top([r for r in rows if r.get("podium")], _rank)
+
+
+def pick_sira(rows):         # podyum bayrağından bağımsız ilk 4
+    return _top(rows, _rank)
+
+
+def pick_ulasilir(rows):     # haklı çıkan cezalar sert filtre: yavaş/sessiz/geç kalınmış dışarıda
+    return _top([r for r in rows if _reachable(r) and not r.get("late")], _rank)
+
+
+def pick_dip(rows):          # dip eğimi: ulaşılabilir varlıklarda düşen gün / düşük RSI / negatif CMF öne
+    return _top([r for r in rows if _reachable(r)], lambda r: (-_dip_key(r), _rank(r)))
+
+
+VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
+    "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
+}
+
+
+def stance_at(labels: List[Dict[str, Any]], t: float) -> str:
+    """t anında strateji turnuvası duruşu, yalnız t'den önce KESİNLEŞMİŞ etiketlerle (ileriye bakma yok)."""
+    from services.engine.strategy_tournament import verdict
+    known = [L for L in labels if (_f(L.get("ts"), 0.0) or 0.0) + SETTLE_S <= t]
+    return verdict(known, now=t)["stance"]
+
+
+def pick_aile(rows, stance: str):
+    if stance == "DIP":
+        return pick_dip(rows)
+    if stance == "MOM":
+        return pick_ulasilir(rows)
+    return []                                     # NAKİT / KANIT_YOK: seçim yok (nakitte kal)
+
+
+def buckets(snaps: List[Dict[str, Any]]) -> Dict[float, List[Dict[str, Any]]]:
+    """30 dk kovası başına İLK anlık görüntünün satırları (aynı ts'li satırlar = bir tahta)."""
+    first: Dict[float, float] = {}
+    for r in snaps:
+        b = math.floor(float(r["ts"]) / BUCKET_S) * BUCKET_S
+        if b not in first or float(r["ts"]) < first[b]:
+            first[b] = float(r["ts"])
+    out: Dict[float, List[Dict[str, Any]]] = {}
+    for r in snaps:
+        b = math.floor(float(r["ts"]) / BUCKET_S) * BUCKET_S
+        if float(r["ts"]) == first[b]:
+            out.setdefault(b, []).append(r)
+    return out
+
+
+def wilson_lo(k: int, n: int, z: float = 1.96) -> Optional[float]:
+    if n == 0:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d
+
+
+def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[str, Any]:
+    """SAF: varyant başına (toplam ve rejim/duruş başına) n, isabet, Wilson alt, ort. net; TABAN'a göre terfi adaylığı."""
+    rows = [p for p in picks if p.get("out") and (not forward_only or p.get("fwd"))]
+    per: Dict[str, Dict[str, Any]] = {}
+    names = list(VARIANTS) + ["AİLE_ANAHTARI"]
+    for v in names:
+        mine = [p for p in rows if p["v"] == v]
+        n = len(mine)
+        tp = sum(1 for p in mine if p["out"] == "TP")
+        lo = wilson_lo(tp, n)
+        by_reg: Dict[str, Dict[str, Any]] = {}
+        for reg in sorted({p.get("reg", "?") for p in mine}):
+            rr = [p for p in mine if p.get("reg", "?") == reg]
+            by_reg[reg] = {"n": len(rr), "ort_net_%": round(sum(p["net"] for p in rr) / len(rr), 3)}
+        per[v] = {"n": n, "isabet_%": round(100 * tp / n, 1) if n else None, "alt_%": round(100 * lo, 1) if lo is not None else None,
+                  "ort_net_%": round(sum(p["net"] for p in mine) / n, 3) if n else None, "rejim": by_reg,
+                  "nakit_kova": sum(1 for p in picks if p["v"] == v and p.get("cash") and (not forward_only or p.get("fwd")))}
+    base = per.get("TABAN", {}).get("rejim", {})
+    for v, s in per.items():
+        if v == "TABAN":
+            s["terfi"] = "taban"
+            continue
+        wins = [reg for reg, st in s["rejim"].items()
+                if st["n"] >= PROMOTE_MIN_N and reg in base and base[reg]["n"] >= PROMOTE_MIN_N and st["ort_net_%"] > base[reg]["ort_net_%"]]
+        s["terfi"] = "TERFİ ADAYI (iki rejimde tabanı yendi)" if len(wins) >= 2 else f"kanıt birikiyor ({len(wins)}/2 rejim)"
+    return per
+
+
+class RankVariantTournament:
+    def __init__(self, state_path: str = STATE_PATH):
+        self.state_path = state_path
+        self._lock = threading.Lock()
+        self.state: Dict[str, Any] = {"done": [], "picks": [], "cache": {}, "last_run": 0.0, "last_note": ""}
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if isinstance(d, dict) and isinstance(d.get("picks"), list):
+                self.state.update(d)
+        except Exception:
+            pass
+
+    def _save(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.state, fh, ensure_ascii=False)
+            os.replace(tmp, self.state_path)
+        except Exception:
+            pass
+
+    def _label(self, r: Dict[str, Any], fetch: Callable, budget: List[int]) -> Optional[List[Any]]:
+        key = f"{r['symbol']}|{r['ts']}"
+        hit = self.state["cache"].get(key)
+        if hit is not None:
+            return hit
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
+        try:
+            c = fetch(r["symbol"], float(r["ts"]), int(HOLD_MIN / 5) + 1)
+            lab = OL.label_path(float(r["price"]), c, TARGET, SL, COST, HOLD_MIN)
+        except Exception:
+            return None
+        val = [lab["outcome"], float(lab["net_pct"])] if lab else ["?", 0.0]
+        self.state["cache"][key] = val
+        return val
+
+    def run_once(self, now: Optional[float] = None, fetch: Optional[Callable] = None,
+                 snaps: Optional[List[Dict[str, Any]]] = None, labels: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Kesinleşmiş kovaları işle (ağ). Bütçe biterse kalan kovalar sonraki tura kalır (yarım kova yazılmaz)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            from services.engine.board_learner import board_learner, _binance_candles
+            fetch = fetch or _binance_candles
+            if snaps is None:
+                from services.engine.strategy_tournament import _recent_snaps
+                snaps = [r for r in _recent_snaps(board_learner.snap_path, now - BACKFILL_H * 3600.0)
+                         if (_f(r.get("price"), 0.0) or 0.0) > 0]
+            if labels is None:
+                labels = board_learner.read_labels()
+            done = set(self.state["done"])
+            budget = [MAX_FETCH_PER_RUN]
+            new_b = 0
+            for b, rows in sorted(buckets(snaps).items()):
+                if b in done or b + BUCKET_S + SETTLE_S > now:
+                    continue
+                stance = stance_at(labels, b + BUCKET_S)
+                sel = {v: fn(rows) for v, fn in VARIANTS.items()}
+                sel["AİLE_ANAHTARI"] = pick_aile(rows, stance)
+                need = {r["symbol"] + "|" + str(r["ts"]): r for lst in sel.values() for r in lst}
+                labs = {k: self._label(r, fetch, budget) for k, r in need.items()}
+                if any(v is None for v in labs.values()):
+                    break                                            # bütçe bitti: kova sonraki turda bütünüyle işlenir
+                fwd = b >= CREATED_TS
+                for v, lst in sel.items():
+                    if not lst:
+                        self.state["picks"].append({"b": b, "v": v, "cash": True, "reg": stance, "fwd": fwd})
+                    for r in lst:
+                        out, net = labs[r["symbol"] + "|" + str(r["ts"])]
+                        if out == "?":
+                            continue
+                        self.state["picks"].append({"b": b, "v": v, "sym": r["symbol"], "out": out, "net": net, "reg": stance, "fwd": fwd})
+                done.add(b)
+                new_b += 1
+            cut = now - KEEP_S
+            self.state["done"] = sorted(x for x in done if x >= cut)
+            self.state["picks"] = [p for p in self.state["picks"] if p["b"] >= cut]
+            # yalnız zamana göre buda: yarım kalan kovanın etiketleri sonraki turda yeniden mum çekmesin
+            self.state["cache"] = {k: v for k, v in self.state["cache"].items() if float(k.rsplit("|", 1)[1]) >= cut}
+            self.state["last_run"] = now
+            self.state["last_note"] = f"{new_b} yeni kova, {MAX_FETCH_PER_RUN - budget[0]} mum isteği"
+            self._save()
+            return {"new_buckets": new_b, "fetches": MAX_FETCH_PER_RUN - budget[0]}
+
+    def report(self) -> Dict[str, Any]:
+        picks = self.state.get("picks", [])
+        return {"mode": "GÖLGE (girişleri değiştirmez; terfi kullanıcı kararı)", "son_tur": self.state.get("last_note"),
+                "ileri": summarize(picks, forward_only=True), "geriye_dahil": summarize(picks, forward_only=False),
+                "kural": f"terfi: iki farklı rejimde n>={PROMOTE_MIN_N} ile TABAN'dan yüksek ort. net (yalnız ileri kovalar)"}
+
+
+rank_variant_tournament = RankVariantTournament()
+
+
+def scheduled_run() -> None:
+    """Zamanlayıcı (2 saatte bir, thread): hata yutulur, ticaret hattını etkilemez."""
+    try:
+        from core.logger import logger
+        res = rank_variant_tournament.run_once()
+        rep = rank_variant_tournament.report()["ileri"]
+        line = " | ".join(f"{v}: n={s['n']} net={s['ort_net_%']}" for v, s in rep.items())
+        logger.info(f"🏁 [SIRALAMA TURNUVASI] {res['new_buckets']} kova, {res['fetches']} mum | ileri: {line}")
+    except Exception as e:
+        try:
+            from core.logger import logger
+            logger.warning(f"[SIRALAMA TURNUVASI] tur hatası: {e}")
+        except Exception:
+            pass
