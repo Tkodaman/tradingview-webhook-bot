@@ -7,6 +7,7 @@ _alpaca_paper_instance = None
 _alpaca_live_instance = None
 _binance_paper_instance = None
 _binance_live_instance = None
+_binance_global_instance = None
 
 def get_broker(broker_name: str = "ALPACA", paper: Optional[bool] = None) -> BaseBroker:
     """
@@ -37,6 +38,14 @@ def get_broker(broker_name: str = "ALPACA", paper: Optional[bool] = None) -> Bas
                 logger.info("[BROKER FACTORY] AlpacaBroker LIVE instance oluşturuldu.")
                 _alpaca_live_instance = AlpacaBroker(paper=False)
             return _alpaca_live_instance
+    elif broker_name == "BINANCE_GLOBAL":
+        # Global Binance: TR'den BAĞIMSIZ örnek (kendi anahtarı); yalnız gerçek hesap (kâğıt kripto iç defterdedir)
+        global _binance_global_instance
+        if _binance_global_instance is None:
+            from services.broker.binance_bridge import BinanceBroker
+            logger.info("[BROKER FACTORY] BinanceBroker GLOBAL instance oluşturuldu.")
+            _binance_global_instance = BinanceBroker(paper=False, venue="GLOBAL")
+        return _binance_global_instance
     elif broker_name == "BINANCE":
         from services.broker.binance_bridge import BinanceBroker
         # Binance TR'de testnet yok: crypto_live_override=True (varsayılan, kullanıcının HYBRID kararı) iken

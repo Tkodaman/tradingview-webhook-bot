@@ -223,11 +223,18 @@ class BinanceTRClient:
 
 
 class BinanceBroker(BaseBroker):
-    def __init__(self, paper: bool = False):
+    def __init__(self, paper: bool = False, venue: str = None):
+        """venue: None = eski davranış (settings.binance_is_tr), "TR" = Binance TR, "GLOBAL" = global Binance (ayrı anahtar).
+        TR ve global AYNI ANDA ayrı örnekler olarak yaşar; borsa kararı örnek alanıdır (self.is_tr), genel ayara bakılmaz."""
         super().__init__()
-        self.api_key = settings.binance_api_key
-        self.secret_key = settings.binance_secret_key
-        self.is_tr = getattr(settings, "binance_is_tr", False)
+        self.venue = (venue or ("TR" if getattr(settings, "binance_is_tr", False) else "GLOBAL")).upper()
+        self.is_tr = self.venue == "TR"
+        if venue and self.venue == "GLOBAL":
+            self.api_key = getattr(settings, "binance_global_api_key", "") or ""
+            self.secret_key = getattr(settings, "binance_global_secret_key", "") or ""
+        else:
+            self.api_key = settings.binance_api_key
+            self.secret_key = settings.binance_secret_key
         
         if getattr(self, "is_tr", False):
             if self.api_key and self.secret_key:
@@ -250,15 +257,18 @@ class BinanceBroker(BaseBroker):
 
             if self.api_key and self.secret_key:
                 try:
-                    req_params = {"verify": False}
-                    import urllib3
-                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    # TLS DOĞRULAMASI AÇIK: eskiden sertifika doğrulaması kapalıydı (API anahtarı imzalı istekler sertifika denetimsiz gidiyordu:
+                    # araya giren biri anahtarı/emri görebilirdi). Sertifika sorunu varsa bağlantı HATA verir, sessizce düşmez.
+                    req_params = {"timeout": 15}
                     if getattr(settings, "outbound_proxy", None):
                         proxy_url = settings.outbound_proxy
                         req_params["proxies"] = {"http": proxy_url, "https": proxy_url}
                         logger.info(f"[BINANCE] Proxy kullaniliyor: {proxy_url}")
-                    self.client = Client(self.api_key, self.secret_key, testnet=paper, requests_params=req_params)
-                    self.public_client = Client(testnet=paper, requests_params=req_params, tld='me')
+                    # Açık "GLOBAL" örneği yalnız GERÇEK hesapla çalışır (kâğıt kripto iç defterdedir, testnet anahtarı yok)
+                    use_testnet = bool(paper) and not venue
+                    self.client = Client(self.api_key, self.secret_key, testnet=use_testnet, requests_params=req_params)
+                    # Genel fiyat istemcisi standart uç nokta (eskiden .me alan adına gidiyordu: resmî olmayan uç nokta)
+                    self.public_client = Client(testnet=use_testnet, requests_params=req_params)
                     logger.info(f"[BINANCE] Baglanti saglandi. Mod: {'PAPER (Testnet)' if paper else 'LIVE'}")
                 except Exception as e:
                     logger.error(f"[BINANCE] Baglanti hatasi: {e}")
@@ -272,7 +282,7 @@ class BinanceBroker(BaseBroker):
     def _format_symbol(self, symbol: str) -> str:
         sym = symbol.split(":")[-1]
         sym = sym.replace("/", "").replace("-", "").upper()
-        if getattr(settings, "binance_is_tr", False):
+        if self.is_tr:
             if "_" in sym:
                 return sym
             if sym.endswith("TRY"):
@@ -302,7 +312,7 @@ class BinanceBroker(BaseBroker):
                     try_cash = float(bal.get('free', 0.0))
                 elif asset in ['USDT', 'USDC']:
                     usdt_cash += float(bal.get('free', 0.0))
-            if getattr(settings, "binance_is_tr", False):
+            if self.is_tr:
                 return try_cash if try_cash > 0 else usdt_cash
             return usdt_cash
         except Exception as e:
@@ -317,7 +327,7 @@ class BinanceBroker(BaseBroker):
             return []
         try:
             acc = self.client.get_account()
-            is_tr = getattr(settings, "binance_is_tr", False)
+            is_tr = self.is_tr
             
             # Tüm sembollerin fiyatlarını tek seferde çek (Notional Dust Filter için)
             prices = {}

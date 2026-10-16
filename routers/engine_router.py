@@ -466,6 +466,11 @@ def system_truth():
         out["rank_variant_tournament"] = _rvt.report()
     except Exception:
         out["rank_variant_tournament"] = None
+    try:
+        from services.broker import global_health as _gh
+        out["global_binance"] = _gh.check()
+    except Exception:
+        out["global_binance"] = None
     out["final_check"] = "3 kural (RSI>75, hacim<0.8x, RSI<30+zayıf skor) — kural tabanlı, LLM değil"
     return out
 
