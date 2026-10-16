@@ -62,4 +62,31 @@ ok("gerçek işlem genel duraklamada", b2.is_trading_paused("XYZ")[0])
 ok("ignore_global=True genel duraklamayı yok sayar", not b2.is_trading_paused("XYZ", ignore_global=True)[0])
 ok("ignore_global=False (varsayılan) genel duraklamayı uygular", b2.is_trading_paused("XYZ", ignore_global=False)[0])
 
+# 6) Baş-başa (komisyon bandı) çıkışlar: 8 küçük çıkış duraklatmaz; gerçek zarar eskisi gibi sayılır
+BAND = 0.60  # kripto: maliyet %0.40 + %0.20
+b3 = clb.ConsecutiveLossBreaker()
+b3.daily_losses = 0; b3.consecutive_losses = 0; b3.pause_until = 0.0; b3.symbol_losses = {}; b3.symbol_blocks = {}
+for i in range(8):
+    b3.record_trade_result(f"SC{i}USDT", -0.5, pnl_pct=-0.5, scratch_band_pct=BAND)
+ok("8 baş-başa çıkış genel duraklama başlatmaz", b3.pause_until == 0 and not b3.is_trading_paused()[0], b3.pause_reason)
+ok("baş-başa ardışık sayacı artırmaz", b3.consecutive_losses == 0, b3.consecutive_losses)
+ok("baş-başa günlük bütçeye 0.25 yazar (8 x 0.25 = 2.0)", b3.daily_losses == 2.0, b3.daily_losses)
+
+b3.record_trade_result("REALA", -1.7, pnl_pct=-1.7, scratch_band_pct=BAND)
+ok("bandı aşan zarar tam sayılır (ardışık 1, günlük 3.0)", b3.consecutive_losses == 1 and b3.daily_losses == 3.0, (b3.consecutive_losses, b3.daily_losses))
+
+b3.record_trade_result("SCX", -0.3, pnl_pct=-0.3, scratch_band_pct=BAND)
+ok("baş-başa ardışık sayacı SIFIRLAMAZ", b3.consecutive_losses == 1, b3.consecutive_losses)
+
+for i in range(8):  # 20 baş-başa = 5 puan: bütçe yine de dolar (komisyon kanaması sonsuza dek serbest değil)
+    b3.record_trade_result(f"SD{i}USDT", -0.3, pnl_pct=-0.3, scratch_band_pct=BAND)
+b3.record_trade_result("SE", -0.3, pnl_pct=-0.3, scratch_band_pct=BAND)
+ok("yeterince baş-başa birikirse günlük bütçe yine dolar ve duraklatır", b3.is_trading_paused()[0], b3.daily_losses)
+
+# pnl_pct verilmezse eski davranış (geriye uyum)
+b4 = clb.ConsecutiveLossBreaker()
+b4.daily_losses = 0; b4.consecutive_losses = 0; b4.pause_until = 0.0; b4.symbol_losses = {}; b4.symbol_blocks = {}
+b4.record_trade_result("OLD", -0.3)
+ok("pnl_pct yoksa eski davranış (tam zarar)", b4.consecutive_losses == 1 and b4.daily_losses == 1)
+
 print(f"\n{n} kontrol geçti")

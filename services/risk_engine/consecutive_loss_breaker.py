@@ -15,6 +15,7 @@ from core.config import settings
 
 
 BREAKER_STATE_FILE = "consecutive_loss_state.json"
+SCRATCH_WEIGHT = 0.25   # komisyon bandındaki ('baş-başa') çıkışın günlük zarar bütçesine yazdığı puan (4 baş-başa = 1 gerçek zarar)
 
 
 class ConsecutiveLossBreaker:
@@ -104,23 +105,32 @@ class ConsecutiveLossBreaker:
 
         return False, ""
 
-    def record_trade_result(self, symbol: str, pnl: float, shadow: bool = False):
+    def record_trade_result(self, symbol: str, pnl: float, shadow: bool = False,
+                            pnl_pct: Optional[float] = None, scratch_band_pct: float = 0.0):
         """Her kapanan pozisyonu kaydet ve gerekirse duraklat.
 
         shadow=True (gölge arena, kâğıt): yalnız sembol karantinası beslenir; genel ardışık/günlük
         zarar sayaçları ve genel duraklama gerçek para sonuçlarına ayrılmıştır (arena 650+ işlemle
         günlük 5 zarar bütçesini dolduruyor, gerçek alımları ve arenanın kendisini kilitliyordu).
+
+        'Baş-başa' (scratch): kayıp yüzdesi komisyon bandının içindeyse (pnl_pct ve scratch_band_pct verilmişse) yön yanlışlığı değil
+        maliyettir. Günlük bütçeye yalnız SCRATCH_WEIGHT puan yazar, ardışık sayacı ne artırır ne sıfırlar. (16 Ekim: piyasa genelinde
+        geri çekilmede 8 komisyon büyüklüğünde çıkış, toplam ~$5 kayıpla 2 saatlik duraklama + SNIPER'i tetikledi.)
         """
         self._midnight_reset_check()
         now = time.time()
 
         if pnl < 0:
+            scratch = (not shadow) and pnl_pct is not None and scratch_band_pct > 0 and abs(pnl_pct) <= scratch_band_pct
             if not shadow:
-                self.consecutive_losses += 1
-                self.daily_losses += 1
+                if scratch:
+                    self.daily_losses = round(self.daily_losses + SCRATCH_WEIGHT, 2)
+                else:
+                    self.consecutive_losses += 1
+                    self.daily_losses += 1
             self.symbol_losses[symbol] = self.symbol_losses.get(symbol, 0) + 1
 
-            logger.warning(f"[LOSS BREAKER] {symbol} zarar kapandi{' (gölge)' if shadow else ''}. Arka arkaya zarar: {self.consecutive_losses}, Gunluk toplam: {self.daily_losses}")
+            logger.warning(f"[LOSS BREAKER] {symbol} zarar kapandi{' (gölge)' if shadow else ''}{' (baş-başa/komisyon bandı)' if scratch else ''}. Arka arkaya zarar: {self.consecutive_losses}, Gunluk toplam: {self.daily_losses}")
 
             # KONSEY P2 DÜZELTMESİ: Eşikler DB analizine göre kalibre edildi
             # Gerçek oturum boyutu: 6-8 işlem → günlük 5 zarar = %75 kayıp oturumu
@@ -136,7 +146,7 @@ class ConsecutiveLossBreaker:
                 except Exception:
                     logger.warning(f"[LOSS BREAKER] Günlük 5 zarara ulaşıldı! 2 saat duraklama.")
 
-            elif self.consecutive_losses >= 3:
+            elif not scratch and self.consecutive_losses >= 3:
                 duration_seconds = 15 * 60  # 15 dakika
                 self.pause_until = now + duration_seconds
                 self.pause_reason = f"3 ARKA ARKAYA ZARAR — 15 DK HIZLI DURAKLAMA"

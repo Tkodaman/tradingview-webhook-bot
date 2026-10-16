@@ -15,6 +15,8 @@ rsi_history = {}
 _macro_voice_state = {"CRYPTO": {"last_spoken": 0}, "NASDAQ": {"last_spoken": 0}, "BIST": {"last_spoken": 0}}
 
 def speak_turkish(text):
+    # Türkçe sesli bildirimler kapatıldı (kullanıcı kararı 2026-10-16); başarı/zarar bip melodileri (live_stream _play_alarm) sürer.
+    return
     import platform
     if platform.system() != "Windows":
         return

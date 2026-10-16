@@ -320,6 +320,7 @@ async def post_init(application: Application):
         BotCommand("panic", "🚨 ACİL DURUM: Tüm Pozisyonları Kapat!"),
         BotCommand("lock_profits", "🔐 Kârı Kilitle (Açık İşlemleri Koru)"),
         BotCommand("close", "❌ Belirli Bir Pozisyonu Kapat [SEMBOL]"),
+        BotCommand("offfeed", "🔬 Akış-dışı çift karnesi (ayrı ölçüm)"),
     ]
     await application.bot.set_my_commands(commands)
     logger.info("Telegram komut menüsü başarıyla sabitlendi!")
@@ -610,27 +611,108 @@ async def cmd_health(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         f"💾 **Bot RAM Tüketimi:** {bot_ram_mb:.1f} MB (Toplam Sistem RAM: %{ram})\n"
         f"📜 **PM2 Log Geçmişi:** {log_size_mb:.1f} MB / 20.0 MB Eşik {'🟢' if log_size_mb < 20 else '⚠️'}\n"
         f"🧠 **Zihin Çekirdeği:** {'🟢 BAĞLI (Flash API)' if HAS_GEMINI else '🔴 KOPUK'}\n"
-        f"🛡️ **Kalkanlar:** {'🟢 ATEŞ SERBEST' if is_armed() else '🔴 SİLAHLAR BIRAKILDI'}\n"
+        f"🛡️ **Kalkanlar:** {_armed_label()}\n"
         "🧹 **Otonom Kalkan:** 20 MB Geçmiş Bekçisi Aktif (Otomatik Sıfırlama Devrede)\n"
     )
     await update.message.reply_text(health_report, parse_mode="Markdown")
 
+# --- GERÇEK VERİ YARDIMCILARI (komutlar sabit/uydurma metin yerine panel API'sinden okur) ---
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
+
+
+async def _api_json(path: str, timeout: int = 8):
+    """Panel API'sinden gerçek veri (olay döngüsünü bloklamaz). Ulaşılamazsa None."""
+    def _get():
+        r = requests.get(f"{API_URL}{path}", timeout=timeout)
+        return r.json() if r.status_code == 200 else None
+    try:
+        return await asyncio.to_thread(_get)
+    except Exception:
+        return None
+
+
+def _armed_label() -> str:
+    try:
+        st = is_armed()
+    except Exception:
+        return "BİLİNMİYOR"
+    if st == "SHADOW":
+        return "GÖLGE (borsaya emir yok)"
+    return "ATEŞ SERBEST" if st else "SİLAHLAR BIRAKILDI"
+
+
+def _history_digest(h, n: int = 15):
+    """Gerçek kapanış geçmişinden (panel özeti) kısa döküm; veri yoksa None."""
+    rows = (h or {}).get("recent_trades") or []
+    if not rows:
+        return None
+    out = []
+    for t in rows[:n]:
+        cs = t.get("currency_symbol") or "$"
+        out.append(f"{t.get('symbol')} {t.get('reason')} {cs}{float(t.get('net_pnl') or 0):+.2f}")
+    return "; ".join(out)
+
+
+def _fmt(v, suffix: str = "") -> str:
+    return "—" if v is None else f"{v}{suffix}"
+
+
+async def cmd_offfeed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
+    d = await _api_json("/api/analytics/offfeed-scorecard")
+    if d is None:
+        await update.message.reply_text("⚠️ Panel API'sine ulaşılamadı; akış-dışı karne okunamadı.")
+        return
+    o, i = d["offfeed"], d["infeed"]
+    lines = [
+        "🔬 AKIŞ-DIŞI ÇİFT KARNESİ (yalnız ölçüm, ana sisteme yazmaz)\n",
+        f"Akış-dışı : n={o['n']} | başarı {_fmt(o['win_rate_pct'], '%')} (kararlı {_fmt(o['win_rate_decided_pct'], '%')}) | ort {_fmt(o['avg_pnl_pct'], '%')} | ${o['total_pnl_usd']}",
+        f"Akışta    : n={i['n']} | başarı {_fmt(i['win_rate_pct'], '%')} (kararlı {_fmt(i['win_rate_decided_pct'], '%')}) | ort {_fmt(i['avg_pnl_pct'], '%')} | ${i['total_pnl_usd']}",
+        f"\nHüküm: {d['verdict']}",
+    ]
+    if d.get("by_symbol"):
+        lines.append("\nEn çok işlem (akış-dışı): " + ", ".join(f"{x['symbol']} n={x['n']} ${x['pnl_usd']}" for x in d["by_symbol"][:6]))
+    await update.message.reply_text("\n".join(lines))
+
+
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    await update.message.reply_text("🟢 *SITREP (Sistem Durumu)*\n\nYüce Divan Otonom Motoru aktif olarak çalışıyor. VPS sensörleri stabil, kalkanlar devrede.", parse_mode="Markdown")
+    d = await _api_json("/api/positions/active")
+    if d is None:
+        await update.message.reply_text("🔴 SITREP: Panel API'sine ulaşılamıyor (tv-bot yanıt vermiyor). Sistem durumu doğrulanamadı.")
+        return
+    sh = await _api_json("/api/analytics/shadow-active")
+    act = d.get("active_positions", [])
+    health = d.get("api_health", {}) or {}
+    n_shadow = len(sh.get("active_shadows", [])) if sh else "?"
+    await update.message.reply_text(
+        "📡 SITREP (canlı veri)\n\n"
+        f"Mod: {d.get('trading_mode')} | Otonom: {_armed_label()}\n"
+        f"Açık gerçek/paper pozisyon: {len(act)}\n"
+        f"Gölge arena açık pozisyon: {n_shadow}\n"
+        f"Borsa API: Binance {'🟢' if health.get('binance') else '🔴'} | Alpaca {'🟢' if health.get('alpaca') else '🔴'}"
+    )
 
 # --- YENİ DEVOPS VE VPS KOMUTLARI ---
 async def cmd_vps_logs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
-    log_file = "vps_pm2_logs.txt"
-    if os.path.exists(log_file):
-        with open(log_file, "r", encoding="utf-8") as f:
-            lines = f.readlines()[-20:]
-            log_content = "".join(lines)
-        await update.message.reply_text(f"🖥️ *VPS CANLI LOG AKIŞI (Son 20 Satır)*\n\n```text\n{log_content}\n```", parse_mode="Markdown")
-    else:
-        await update.message.reply_text("🚨 Sistem log dosyası bulunamadı.", parse_mode="Markdown")
+    # Eski kaynak 'vps_pm2_logs.txt' VPS'te 0 bayttı (komut hep boş dönüyordu): gerçek PM2 çıktı günlüğünün sonu, HTTP erişim satırları ayıklanır.
+    log_file = "/home/ASUS/.pm2/logs/tv-bot-out.log"
+    if not os.path.exists(log_file):
+        await update.message.reply_text("🚨 Sistem log dosyası bulunamadı.")
+        return
+    try:
+        with open(log_file, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 200_000))
+            raw = f.read().decode("utf-8", errors="replace").splitlines()
+        lines = [l for l in raw if "HTTP/1.1" not in l][-20:]
+        log_content = "\n".join(l[:220] for l in lines)[-3500:]
+    except Exception as e:
+        await update.message.reply_text(f"🚨 Log okunamadı: {e}")
+        return
+    await update.message.reply_text(f"🖥️ VPS CANLI LOG (tv-bot, son {len(lines)} satır, erişim satırları hariç)\n\n{log_content}")
 
 async def cmd_vps_ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
@@ -651,36 +733,72 @@ async def cmd_vps_restart(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 # --- YENİ TRADE MANTIĞI KOMUTLARI ---
 async def cmd_open_pos(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    try:
-        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
-        import os
-        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
-        res = requests.get(f"{api_url}/api/v1/positions", timeout=5)
-        if res.status_code == 200:
-            data = res.json()
-            active = data.get("active_positions", [])
-            if not active:
-                await update.message.reply_text("⚔️ *SICAK ÇATIŞMA (AÇIK POZİSYONLAR)*\n\nŞu an cephede aktif bir işlem bulunmuyor (Nakit: Korumada). Radar taramaya devam ediyor.", parse_mode="Markdown")
-            else:
-                msg = "⚔️ *AKTİF HAREKATLAR (Sıcak Çatışma)*\n\n"
-                for pos in active:
-                    msg += f"🎯 **{pos.get('symbol')}** | Yön: {pos.get('action')} | Net PnL: %{pos.get('unrealized_pnl', 0)}\n"
-                
-                ai_prompt = f"Şu anki aktif savaş pozisyonlarım şunlar: {msg}. Yüce Divan komutanına bu durumun askeri bir raporunu ve ne yapması gerektiğine dair tavsiyesini ver."
-                ai_response = await ask_gemini(ai_prompt)
-                await update.message.reply_text(f"{msg}\n🧠 *KONSEY DEĞERLENDİRMESİ:*\n{ai_response}", parse_mode="Markdown")
-        else:
-            await update.message.reply_text("Sistemden aktif pozisyon bilgisi alınamadı.")
-    except Exception as e:
-        await update.message.reply_text(f"Hata: {e}")
+    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
+    d = await _api_json("/api/positions/active")
+    if d is None:
+        await update.message.reply_text("⚠️ Panel API'sine ulaşılamadı; açık pozisyonlar doğrulanamadı.")
+        return
+    act = d.get("active_positions", [])
+    if not act:
+        await update.message.reply_text(f"⚔️ AÇIK POZİSYON YOK (Mod: {d.get('trading_mode')}). Nakit korumada, radar taramada.")
+        return
+    lines = [f"⚔️ AÇIK POZİSYONLAR ({len(act)}) | Mod: {d.get('trading_mode')}\n"]
+    for p in act:
+        cs = p.get("currency_symbol") or "$"
+        lines.append(
+            f"🎯 {p.get('symbol')} {p.get('side')} | giriş {p.get('entry_price')} → {p.get('current_price')} | "
+            f"PnL {float(p.get('unrealized_pnl_pct') or 0):+.2f}% ({cs}{float(p.get('unrealized_pnl') or 0):+.2f}) | "
+            f"SL {p.get('stop_loss_price')} / TP {p.get('target_profit_price')} | {p.get('status')}"
+        )
+    await update.message.reply_text("\n".join(lines)[:4000])
 
 async def cmd_win_rate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    await update.message.reply_text("🏆 *SAVAŞ SİCİLİ (WIN-RATE)*\n\nBugüne kadar yapılan son 10 simüle işlem:\n✅ Başarılı: 7\n❌ Başarısız: 3\n\n**Başarı Oranı:** %70\n**Kelly Criterion:** Stabil.", parse_mode="Markdown")
+    h = await _api_json("/api/positions/history/summary")
+    sh = await _api_json("/api/analytics/shadow-summary")
+    if h is None and sh is None:
+        await update.message.reply_text("⚠️ Panel API'sine ulaşılamadı; başarı oranı doğrulanamadı.")
+        return
+    parts = ["🏆 SAVAŞ SİCİLİ (gerçek kayıtlar)\n"]
+    if h:
+        parts.append(
+            f"Gerçek-paper geçmişi (Manuel / Otonom)\n  İşlem: {h.get('total_trades')}\n  Başarı: {h.get('win_rate')}\n"
+            f"  Net PnL: ${h.get('pnl_real')} / ${h.get('pnl_virtual')}  (TRY ayrı: ₺{h.get('pnl_try')})\n"
+        )
+    if sh and sh.get("stats"):
+        st_ = sh["stats"]
+        parts.append(
+            f"Gölge arena + deneyim hafızası\n  İşlem: {st_.get('total_trades')} | Başarı: %{st_.get('win_rate')}\n"
+            f"  Net PnL: ${st_.get('total_pnl')} | Profit Factor: {st_.get('profit_factor')}\n"
+        )
+    await update.message.reply_text("\n".join(parts))
 
 async def cmd_exposure(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    await update.message.reply_text("🛡️ *RİSK ISI HARİTASI (EXPOSURE)*\n\nKasa: %100 Nakit (USDT)\nRisk Altındaki Sermaye: %0\n\nKomutanım, cephanemiz kuru ve güvenli bölgedeyiz.", parse_mode="Markdown")
+    d = await _api_json("/api/positions/active")
+    if d is None:
+        await update.message.reply_text("⚠️ Panel API'sine ulaşılamadı; risk durumu doğrulanamadı.")
+        return
+    act = d.get("active_positions", [])
+    tot = {}
+    for p in act:
+        cur = (p.get("currency") or "USD").upper()
+        t = tot.setdefault(cur, {"n": 0, "nominal": 0.0, "pnl": 0.0})
+        t["n"] += 1
+        t["nominal"] += float(p.get("nominal_value") or 0)
+        t["pnl"] += float(p.get("unrealized_pnl") or 0)
+    lines = ["🛡️ RİSK ISI HARİTASI (canlı)\n"]
+    if not act:
+        lines.append("Açık pozisyon yok: risk altındaki sermaye 0.")
+    for cur, t in tot.items():
+        sym = "₺" if cur == "TRY" else "$"
+        lines.append(f"{cur}: {t['n']} pozisyon | nominal {sym}{t['nominal']:.2f} | gerçekleşmemiş PnL {sym}{t['pnl']:+.2f}")
+    usd_crypto = sum(float(p.get("nominal_value") or 0) for p in act if (p.get("currency") or "USD").upper() != "TRY" and str(p.get("market")).upper() == "CRYPTO")
+    lim = float(d.get("binance_budget_limit") or 0)
+    if lim > 0:
+        lines.append(f"\nKripto (USD) bütçe kullanımı: ${usd_crypto:.2f} / ${lim:.2f} (%{100*usd_crypto/lim:.0f})")
+    lines.append(f"Alpaca bakiye: ${float(d.get('account_balance') or 0):,.2f} | Serbest nakit: ${float(d.get('available_cash') or 0):,.2f}")
+    await update.message.reply_text("\n".join(lines))
 
 
 async def cmd_approve(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -784,9 +902,26 @@ async def cmd_retreat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def cmd_macro(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
-    prompt = "Komutan Macro Ekonomi ve Global İstihbarat raporu istedi. İnternetten son FED kararlarını ve enflasyon durumunu askeri bir dille özetle."
+
+    def _snap():
+        out = []
+        for sym in ("BTCUSDT", "ETHUSDT"):
+            r = requests.get(f"https://api.binance.com/api/v3/ticker/24hr?symbol={sym}", timeout=6)
+            if r.status_code == 200:
+                j = r.json()
+                out.append(f"{sym}: {j['lastPrice']} ({float(j['priceChangePercent']):+.2f}% / 24s)")
+        return out
+    try:
+        snap = await asyncio.to_thread(_snap)
+    except Exception:
+        snap = []
+    if not snap:
+        await update.message.reply_text("⚠️ Piyasa verisi alınamadı; makro özet üretilmedi (veri uydurmam).")
+        return
+    prompt = ("Komutan makro/piyasa özeti istedi. YALNIZCA şu gerçek veriyi yorumla: " + " | ".join(snap) +
+              ". İnternet erişimin yok: FED kararı, enflasyon gibi bu veride olmayan hiçbir bilgiyi uydurma, 'bu veride yok' de. Askeri, kısa bir dille yorumla.")
     response = await ask_gemini(prompt)
-    await update.message.reply_text(f"📰 *GLOBAL İSTİHBARAT (MACRO)*\n\n{response}", parse_mode="Markdown")
+    await update.message.reply_text(f"📰 GLOBAL İSTİHBARAT (gerçek veri: {' | '.join(snap)})\n\n{response}")
 
 async def cmd_pnl(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
@@ -794,30 +929,48 @@ async def cmd_pnl(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         import matplotlib
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
-        import numpy as np
     except ImportError:
         await update.message.reply_text("🚨 Matplotlib kütüphanesi eksik.")
         return
-        
+    h = await _api_json("/api/positions/history/summary")
+    rows = (h or {}).get("recent_trades") or []
+    if not rows:
+        await update.message.reply_text("📈 Kapanmış işlem kaydı bulunamadı (veya panel API'sine ulaşılamadı); eğri çizilemedi. Grafik uydurmam.")
+        return
+    rate = float((h or {}).get("usdtry_rate_used") or 0)
+    seq, skipped = [], 0
+    for t in reversed(rows):  # panel en yeni önce döner; eğri kronolojik çizilir
+        v = float(t.get("net_pnl") or 0)
+        if t.get("currency_symbol") == "₺":
+            if rate > 0:
+                v = v / rate
+            else:
+                skipped += 1
+                continue
+        seq.append(v)
+    if not seq:
+        await update.message.reply_text("📈 USD'ye çevrilebilir kapanış yok (USDT/TRY kuru alınamadı); eğri çizilemedi.")
+        return
+    cum, run = [], 0.0
+    for v in seq:
+        run += v
+        cum.append(run)
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='upload_photo')
-    days = list(range(1, 31))
-    pnl = np.cumsum(np.random.normal(10, 50, 30)) + 1000
-    
-    plt.figure(figsize=(10, 5))
-    plt.plot(days, pnl, color='lime' if pnl[-1] >= pnl[0] else 'red', linewidth=2, marker='o')
-    plt.title("Yüce Divan - Son 30 Günlük Savaş (PnL) Eğrisi")
-    plt.xlabel("Günler")
-    plt.ylabel("Kasa Bakiyesi (USDT)")
-    plt.grid(True, linestyle='--', alpha=0.6)
     plt.style.use('dark_background')
-    
+    plt.figure(figsize=(10, 5))
+    plt.plot(range(1, len(cum) + 1), cum, color='lime' if cum[-1] >= 0 else 'red', linewidth=2, marker='o')
+    plt.axhline(0, color='gray', linewidth=1, linestyle=':')
+    plt.title(f"Gerçek-paper kapanışlar: son {len(cum)} işlem, kümülatif net PnL (USD)")
+    plt.xlabel("İşlem sırası (eskiden yeniye)")
+    plt.ylabel("Kümülatif net PnL ($)")
+    plt.grid(True, linestyle='--', alpha=0.6)
     buf = io.BytesIO()
     plt.savefig(buf, format='png', bbox_inches='tight')
     buf.seek(0)
     plt.close('all')
     gc.collect()
-    
-    await update.message.reply_photo(photo=buf, caption="📈 *SAVAŞ EĞRİSİ (KAR/ZARAR)*\n\nKomutanım, simüle edilmiş PNL grafiği ektedir.", parse_mode="Markdown")
+    cap = f"📈 SAVAŞ EĞRİSİ (gerçek kayıt)\nToplam: ${cum[-1]:+.2f} | {len(cum)} işlem" + (f" | kur yok, {skipped} TRY işlem dışarıda" if skipped else "")
+    await update.message.reply_photo(photo=buf, caption=cap)
 
 async def cmd_council(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
@@ -833,9 +986,14 @@ async def cmd_council(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def cmd_journal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
-    prompt = "Komutan Trade Günlüğü raporu istedi. Son 24 saatteki işlemleri baz alarak sistemdeki zafiyeti bul ve askeri bir özeleştiri yap. Eğer loglarda işlem yoksa, kasanın güvenliğini öv."
+    digest = _history_digest(await _api_json("/api/positions/history/summary"), 20)
+    if digest is None:
+        await update.message.reply_text("📓 Kapanmış işlem kaydı yok veya panel API'sine ulaşılamadı; günlük özeleştirisi üretilmedi (veri uydurmam).")
+        return
+    prompt = ("Komutan Trade Günlüğü raporu istedi. YALNIZCA şu gerçek kapanış kayıtlarını kullan (sembol, kapanış nedeni, net PnL; en yeniden eskiye): "
+              + digest + ". Bu kayıtlardaki örüntüleri (hangi kapanış nedeni zarar yazıyor, tekrar eden semboller) bul ve askeri, kısa bir özeleştiri yap. Kayıtta olmayan hiçbir şeyi uydurma.")
     response = await ask_gemini(prompt)
-    await update.message.reply_text(f"📓 *OTONOM ÖZELEŞTİRİ (JOURNAL)*\n\n{response}", parse_mode="Markdown")
+    await update.message.reply_text(f"📓 OTONOM ÖZELEŞTİRİ (gerçek kayıtlar)\n\n{response}")
 
 async def cmd_wargame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
@@ -860,32 +1018,31 @@ async def cmd_audit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_psychology(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
-    prompt = "Komutanın sürekli 'override' (baskın) kararları verdiğini farz et. Ona 'İntikam İşlemi / FOMO' uyarısı yap."
+    digest = _history_digest(await _api_json("/api/positions/history/summary"), 12)
+    if digest is None:
+        await update.message.reply_text("🎭 Kapanmış işlem kaydı yok veya panel API'sine ulaşılamadı; psikolojik analiz üretilmedi (veri uydurmam).")
+        return
+    prompt = ("Komutanın son kapanışları (sembol, neden, net PnL; en yeniden eskiye): " + digest +
+              ". Yalnızca bu veriye bakarak FOMO / intikam işlemi / aşırı işlem belirtisi var mı değerlendir; yoksa 'belirti yok' de. Kısa ve dürüst ol, veri dışına çıkma.")
     response = await ask_gemini(prompt)
-    await update.message.reply_text(f"🎭 *FOMO RADARI*\n\n{response}", parse_mode="Markdown")
+    await update.message.reply_text(f"🎭 FOMO RADARI (gerçek kayıtlar)\n\n{response}")
 
 async def cmd_portfolio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action='typing')
-    
-    try:
-        import requests, os
-        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
-        res = requests.get(f"{api_url}/api/v1/system/auto_trade_state", timeout=5)
-        if res.status_code == 200:
-            data = res.json()
-            balance = data.get("account_balance", 0)
-            cash = data.get("available_cash", 0)
-            pnl = data.get("total_unrealized_pnl", 0)
-            
-            prompt = f"Sen Karargah Portföy Yöneticisisin. KOMUTANIN GERÇEK VERİSİ ŞU: Toplam Bakiye: ${balance}, Kullanılabilir Nakit: ${cash}, Açık İşlemler PnL: ${pnl}. Bu verilere dayanarak kısa, askeri bir portföy durum raporu ver. Sadece bu verileri kullan, sahte veri uydurma."
-        else:
-            prompt = "Sistem verisine ulaşılamıyor. Komutana, API bağlantısında geçici bir körlük yaşandığını rapor et."
-    except Exception as e:
-        prompt = f"Sistem hatası: {e}. Komutana radarın arızalandığını bildir."
-        
+    d = await _api_json("/api/positions/active")
+    if d is None:
+        await update.message.reply_text("⚠️ Panel API'sine ulaşılamadı; portföy raporu üretilmedi (veri uydurmam).")
+        return
+    act = d.get("active_positions", [])
+    usd_pnl = sum(float(p.get("unrealized_pnl") or 0) for p in act if (p.get("currency") or "USD").upper() != "TRY")
+    try_pnl = sum(float(p.get("unrealized_pnl") or 0) for p in act if (p.get("currency") or "USD").upper() == "TRY")
+    pos_txt = "; ".join(f"{p.get('symbol')} {float(p.get('unrealized_pnl_pct') or 0):+.2f}%" for p in act) or "açık pozisyon yok"
+    prompt = (f"Sen Karargah Portföy Yöneticisisin. KOMUTANIN GERÇEK VERİSİ: Mod: {d.get('trading_mode')}, Alpaca bakiye: ${d.get('account_balance')}, "
+              f"Serbest nakit: ${d.get('available_cash')}, Kripto USD bütçe limiti: ${d.get('binance_budget_limit')}, Açık pozisyonlar: {pos_txt}, "
+              f"Gerçekleşmemiş PnL: ${usd_pnl:+.2f} (+ ₺{try_pnl:+.2f}). Sadece bu verileri kullan, kısa askeri bir portföy durum raporu ver, sahte veri uydurma.")
     response = await ask_gemini(prompt)
-    await update.message.reply_text(f"📊 *PORTFÖY RİSK ANALİZİ*\n\n{response}", parse_mode="Markdown")
+    await update.message.reply_text(f"📊 PORTFÖY RİSK ANALİZİ (gerçek veri)\n\n{response}")
 
 async def cmd_bull(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if str(update.effective_user.id) != ALLOWED_CHAT_ID: return
@@ -1323,6 +1480,7 @@ def main() -> None:
     application.add_handler(CommandHandler("open_pos", cmd_open_pos))
     application.add_handler(CommandHandler("win_rate", cmd_win_rate))
     application.add_handler(CommandHandler("exposure", cmd_exposure))
+    application.add_handler(CommandHandler("offfeed", cmd_offfeed))
     
     # Text ve Voice Handler'lar
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_chat))

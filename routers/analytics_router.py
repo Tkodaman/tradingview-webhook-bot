@@ -233,6 +233,24 @@ def get_shadow_summary():
             return ""
     trades.sort(key=_parse_time)
 
+    # TRY kotalı kayıtlar (NEAR_TRY, OP_TRY...) TL cinsinden: eskiden dolar olarak toplanıyordu (tek NEAR_TRY -1939 TL kaydı
+    # özeti -$1873'e çekti; gerçek karşılığı ~-$39). Güncel USDT/TRY (<1 saat) ile çevrilir; yoksa USD'ye 0 yazılır, TL ayrı kalır.
+    try:
+        import time as _t
+        from services.market_feed.live_stream import live_trade_manager as _ltm
+        _rate = _ltm.usdtry_rate if (_ltm.usdtry_rate > 0 and _t.time() - _ltm.usdtry_ts <= 3600) else 0.0
+    except Exception:
+        _rate = 0.0
+    for _i, _t_item in enumerate(trades):
+        _sym = str(_t_item.get("symbol", "")).upper()
+        if _sym.endswith("TRY"):
+            _c = dict(_t_item)
+            _orig = float(_c.get("pnl_amount", 0) or 0)
+            _c["pnl_amount_try"] = _orig
+            _c["pnl_amount"] = round(_orig / _rate, 2) if _rate > 0 else 0.0
+            _c["currency"] = "TRY->USD" if _rate > 0 else "TRY (kur yok, USD'ye eklenmedi)"
+            trades[_i] = _c
+
     # İstatistikleri hesapla
     total_count = len(trades)
     win_count = len([t for t in trades if t.get("is_win") or float(t.get("pnl_amount", 0) or 0) > 0])
@@ -283,6 +301,13 @@ def get_shadow_active():
             active_shadows.append(pos.model_dump())
     return {"active_shadows": active_shadows}
 
+
+
+@router.get("/offfeed-scorecard")
+def get_offfeed_scorecard():
+    """Akış-dışı çiftlerin (tokenleştirilmiş hisseler vb.) akıştakilerden AYRI kâr/zarar karnesi. Yalnız ölçüm; n>=30 olmadan hüküm yok."""
+    from services.engine.offfeed_scorecard import offfeed_scorecard
+    return offfeed_scorecard.summary()
 
 
 @router.post("/shadow-flush-stale")

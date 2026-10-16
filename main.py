@@ -516,6 +516,17 @@ async def get_active_reports():
     from services.intelligence.active_trade_reporter import active_trade_reporter
     return {"status": "success", "reports": active_trade_reporter.get_latest_reports()}
 
+def _panel_session_token() -> str:
+    """Panel oturum çerezi: webhook passphrase'inden TÜRETİLMİŞ jeton (çerezin içinde sır düz yazılmaz; çerez sızsa passphrase açığa çıkmaz)."""
+    import hashlib, hmac
+    return hmac.new(settings.passphrase.encode("utf-8"), b"panel-session-v1", hashlib.sha256).hexdigest()
+
+
+def _panel_session_ok(token) -> bool:
+    import hmac
+    return bool(token) and hmac.compare_digest(str(token).encode("utf-8"), _panel_session_token().encode("utf-8"))
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_get(request: Request):
     return templates.TemplateResponse(
@@ -529,9 +540,15 @@ async def login_post(request: Request, username: str = Form(...), password: str 
     import asyncio
     await asyncio.sleep(0.5) # +2 Kalkanı: Anti-Bruteforce yavaşlatması
     
+    # Panel girişi: PANEL_USER / PANEL_PASSWORD (.env). PANEL_PASSWORD tanımlıysa webhook passphrase'i ile panele GİRİLEMEZ
+    # (passphrase TradingView uyarılarında dolaşır); tanımlı değilse eski davranış (kodaman + passphrase). Sabit zamanlı karşılaştırma.
+    import hmac
+    _panel_user = os.getenv("PANEL_USER", "kodaman")
+    _panel_pw = os.getenv("PANEL_PASSWORD") or settings.passphrase
     valid_token = None
-    if username == "kodaman" and password == settings.passphrase:
-        valid_token = settings.passphrase
+    if hmac.compare_digest(username.encode("utf-8"), _panel_user.encode("utf-8")) and \
+            hmac.compare_digest(password.encode("utf-8"), _panel_pw.encode("utf-8")):
+        valid_token = _panel_session_token()
 
     if valid_token:
         response = RedirectResponse(url="/", status_code=303)
@@ -561,7 +578,7 @@ async def get_dashboard(request: Request):
     Gerçek zamanlı web kokpiti, risk analiz göstergesi ve 10-Skill AI Analist Hub.
     """
     token = request.cookies.get("auth_token")
-    if not token or token != settings.passphrase:
+    if not _panel_session_ok(token):
         return RedirectResponse(url="/login", status_code=303)
 
     return templates.TemplateResponse(
@@ -584,7 +601,7 @@ async def get_shadow_dashboard(request: Request):
     Tier-1 Gölge Arena ve ML İç Ses (Monologue) Dashboard
     """
     token = request.cookies.get("auth_token")
-    if not token or token != settings.passphrase:
+    if not _panel_session_ok(token):
         return RedirectResponse(url="/login", status_code=303)
 
     return templates.TemplateResponse(

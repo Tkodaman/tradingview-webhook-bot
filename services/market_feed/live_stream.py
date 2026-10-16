@@ -1070,6 +1070,19 @@ class LiveTradeManager:
                     except Exception as e:
                         logger.error(f"[SHADOW EVAL ERROR] {e}")
 
+                    # Akış-dışı çift karnesi (YALNIZ ÖLÇÜM, ana sisteme yazmaz): fiyatı TradingView tarayıcısından gelmeyen çiftler ayrı izlenir.
+                    try:
+                        from services.engine.offfeed_scorecard import offfeed_scorecard
+                        _src = (self.market_prices.get(pos.symbol) or {}).get("source", "")
+                        _mfe = ((float(getattr(pos, "highest_price_seen", 0.0) or 0.0) - pos.entry_price) / pos.entry_price * 100.0) if pos.entry_price else None
+                        offfeed_scorecard.record(
+                            symbol=pos.symbol, off_feed=(_src != "TRADINGVIEW_LIVE_SCANNER"), pnl_pct=pnl_pct,
+                            pnl_usd=float(pos.unrealized_pnl or 0.0), duration_min=duration, exit_reason=exit_reason,
+                            market=pos.market, mfe_pct=_mfe, closed_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                        )
+                    except Exception as _oe:
+                        logger.debug(f"[OFFFEED KARNE] kayıt atlandı: {_oe}")
+
                     del self.shadow_positions[pid]
                     closed_any = True
 
@@ -1966,7 +1979,8 @@ class LiveTradeManager:
             def _play_alarm():
                 try:
                     import winsound, time
-                    if "TP" in reason or "TRAILING" in reason:
+                    # Melodi SONUCA göre seçilir: eskiden adında TP/TRAILING geçen her kapanışta (zararla biten CLOSED_TRAILING dahil) zafer çalıyordu.
+                    if net_pnl > 0:
                         # 🎺 ZAFER MÜZİĞİ (Super Mario 1-UP Stili)
                         winsound.Beep(1000, 150)
                         winsound.Beep(1200, 150)
@@ -2053,7 +2067,13 @@ class LiveTradeManager:
         # === DEVRE KESICI: Kapanan pozisyonun sonucunu kaydet ===
         try:
             from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
-            consecutive_loss_breaker.record_trade_result(pos.symbol, net_pnl)
+            try:
+                from core.markets import get_profile as _gp
+                _band = float(_gp(pos.market).round_trip_cost_pct) + 0.20   # maliyet + %0.20: bu bandın içindeki zarar yön hatası değil komisyondur
+            except Exception:
+                _band = 0.0
+            _pct = (net_pnl / pos.nominal_value * 100.0) if getattr(pos, "nominal_value", 0) else None
+            consecutive_loss_breaker.record_trade_result(pos.symbol, net_pnl, pnl_pct=_pct, scratch_band_pct=_band)
         except Exception as clb_e:
             pass
 
