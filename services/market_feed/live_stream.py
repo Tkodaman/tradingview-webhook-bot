@@ -58,6 +58,23 @@ def _shadow_age_min(pos) -> int:
         return 0
 
 
+import threading
+_BACKUP_STOP_LOCK = threading.RLock()   # yedek borsa stopu: zamanlayıcı thread'i ile fiyat döngüsünün kapanışı aynı anda emir kurmasın/iptal etmesin
+
+
+def _release_backup_stop(pos, broker) -> Dict[str, Any]:
+    """Botun satışından önce yedek borsa stopunu kaldır (bkz. tr_backup_stop.release). Yedek emir yoksa 'none'."""
+    if not getattr(pos, "backup_stop_order_id", None) or not getattr(broker, "is_tr", False):
+        return {"state": "none"}
+    from services.broker import tr_backup_stop
+    try:
+        with _BACKUP_STOP_LOCK:
+            return tr_backup_stop.release(broker.client, pos)
+    except Exception as e:
+        logger.error(f"[YEDEK STOP] {pos.symbol} serbest bırakma hatası: {e}")
+        return {"state": "error", "error": str(e)}
+
+
 def _sim_crypto(pos) -> bool:
     """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde
     gerçek bir Binance bakiyesi varsa onu satmak/güncellemek olur."""
@@ -100,6 +117,13 @@ class ActivePosition(BaseModel):
     is_binance_tr: bool = False
     currency: str = "USD"
     currency_symbol: str = "$"
+    # Binance TR YEDEK borsa stop emri (services/broker/tr_backup_stop.py): fiyat TRY, miktar borsaya konan adet
+    backup_stop_order_id: Optional[Union[str, int]] = None
+    backup_stop_price: float = 0.0
+    backup_stop_qty: float = 0.0
+    backup_stop_scale: float = 1.0
+    backup_stop_ts: float = 0.0
+    backup_stop_error: Optional[str] = None
     model_config = {"extra": "allow"}
 
 class LiveTradeManager:
@@ -1532,6 +1556,9 @@ class LiveTradeManager:
                 broker = get_broker(target_broker_name)   # paper/live tek yerden (settings.paper_for) çözülür
 
                 if target_broker_name == "BINANCE" and broker and getattr(broker, 'client', None):
+                    rel = _release_backup_stop(pos, broker)          # yedek borsa stopu coinleri kilitler: önce kaldır
+                    if rel["state"] in ("filled", "error"):
+                        raise RuntimeError(f"yedek borsa stopu {rel['state']} (kısmi satış yapılmadı; senkron ele alır)")
                     res = broker.place_market_order(pos.symbol, "SELL" if pos.side == "BUY" else "BUY", close_qty)
                     sent = isinstance(res, dict) and res.get("status") == "success"
                     err = None if sent else (res or {}).get("message")
@@ -1667,6 +1694,48 @@ class LiveTradeManager:
         except Exception as err:
             logger.error(f"[Stale Orders Check Error] {err}")
 
+    def sync_backup_stops(self):
+        """Dakikalık: her gerçek Binance TR pozisyonu için borsa tarafı yedek stopu kur/taşı/doğrula; borsada dolduysa kapat."""
+        if not getattr(settings, "tr_backup_stop_enabled", False) or not getattr(settings, "binance_is_tr", False):
+            return
+        try:
+            from services.engine.ha_manager import ha_manager
+            if not ha_manager.is_leader:
+                return
+        except Exception:
+            pass
+        from services.broker import tr_backup_stop
+        from services.broker.factory import get_broker
+        broker = get_broker("BINANCE")
+        client = getattr(broker, "client", None)
+        if client is None or not getattr(broker, "is_tr", False):
+            return
+        changed = False
+        for pos in list(self.positions.values()):
+            if not tr_backup_stop.eligible(pos) or getattr(pos, "_is_close_locked", False) or getattr(pos, "_is_partial_locked", False):
+                continue
+            try:
+                with _BACKUP_STOP_LOCK:
+                    if not tr_backup_stop.eligible(pos) or getattr(pos, "_is_close_locked", False):
+                        continue                      # kilit beklenirken pozisyon kapanmaya girdi
+                    res = tr_backup_stop.sync_one(client, pos, float(settings.tr_backup_stop_buffer_pct))
+            except Exception as e:
+                logger.error(f"[YEDEK STOP] {pos.symbol} senkron hatası: {e}")
+                continue
+            act = res.get("action")
+            if act == "filled":
+                logger.warning(f"🛡️ [YEDEK STOP] {pos.symbol} borsa stopu DOLDU ({res.get('executed_qty')} @ {res.get('avg_price')} TRY): "
+                               f"pozisyon kapatılıyor (borsaya ikinci satış gitmez).")
+                self.close_position(pos.id, "CLOSED_SL_BORSA")
+                changed = True
+            elif act in ("placed", "replaced"):
+                changed = True
+            elif act == "skipped" and res.get("why") != getattr(pos, "_backup_last_skip", None):
+                pos._backup_last_skip = res.get("why")
+                logger.info(f"[YEDEK STOP] {pos.symbol} borsa stopu konmadı: {res.get('why')}")
+        if changed:
+            self.save_state()
+
     def close_position(self, pos_id: str, reason: str = "MANUAL_CLOSE") -> Optional[Dict[str, Any]]:
         # [KARARGAH DÜZELTMESİ] Tekil VPS sunucusunda High Availability kilit mekanizması TP/SL çıkışlarını engelliyordu. Bypass edildi.
         # from services.engine.ha_manager import ha_manager
@@ -1704,7 +1773,32 @@ class LiveTradeManager:
                 if broker and getattr(broker, 'api', None) or (target_broker_name == "BINANCE" and getattr(broker, 'client', None)):
                     # Binance: YALNIZ botun pozisyon miktarı satılır (kullanıcının aynı coindeki diğer bakiyesine dokunulmaz)
                     if target_broker_name == "BINANCE":
-                        close_res = broker.close_position(pos.symbol, qty=pos.quantity)
+                        # YEDEK BORSA STOPU: satmadan önce kaldır (coinler emirde kilitliyken satış 'serbest bakiye yok' diye askıda
+                        # kalırdı). Borsada ZATEN dolduysa ikinci kez SATILMAZ; kapanış gerçek dolum fiyatıyla yazılır.
+                        rel = _release_backup_stop(pos, broker)
+                        if rel["state"] == "error":
+                            logger.error(f"🚨 [YEDEK STOP] {pos.symbol} borsa stopu iptal edilemedi -> satış yapılmadı, PENDING_CLOSE.")
+                            pos.close_error = "yedek borsa stopu iptal edilemedi"
+                            pos.status = "PENDING_CLOSE"
+                            if reason != "RETRY_PENDING_CLOSE":
+                                pos.pending_close_reason = reason
+                            pos._is_close_locked = False
+                            self.save_state()
+                            return None
+                        if rel["state"] == "filled":
+                            fill_px = float(rel.get("avg_price") or 0.0) / float(getattr(pos, "backup_stop_scale", 1.0) or 1.0)
+                            if fill_px > 0:
+                                curr_price = fill_px
+                                gross_pnl = round(pos.quantity * ((curr_price - pos.entry_price) if pos.side == "BUY" else (pos.entry_price - curr_price)), 2)
+                            pos.backup_stop_order_id = None
+                            logger.warning(f"🛡️ [YEDEK STOP] {pos.symbol} borsada stop ile satılmıştı ({rel.get('executed_qty')} adet @ "
+                                           f"{rel.get('avg_price')} TRY): bot ikinci kez satmadı.")
+                            close_res = {"status": "success", "exchange_stop": True}
+                        else:
+                            if float(rel.get("executed_qty") or 0.0) > 0:     # iptalden önce borsada kısmen satılmış: kalan kadar sat
+                                pos.quantity = round(max(0.0, pos.quantity - float(rel["executed_qty"])), 8)
+                                logger.error(f"🚨 [YEDEK STOP] {pos.symbol} iptalden önce {rel['executed_qty']} adet borsada satılmıştı; kalan {pos.quantity} satılıyor.")
+                            close_res = broker.close_position(pos.symbol, qty=pos.quantity)
                     else:
                         close_res = broker.close_position(pos.symbol)
                     if close_res.get("status") == "partial" and target_broker_name == "BINANCE":

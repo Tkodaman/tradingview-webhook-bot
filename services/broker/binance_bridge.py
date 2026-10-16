@@ -185,7 +185,7 @@ class BinanceTRClient:
         return clean_sym
 
     def create_order(self, symbol: str, side: str, type: str, quantity: str = None, price: str = None, timeInForce: str = "GTC",
-                     quoteOrderQty: str = None) -> dict:
+                     quoteOrderQty: str = None, stopPrice: str = None) -> dict:
         clean_sym = self._tr_symbol(symbol)
         sd, tp = str(side).upper(), str(type).upper()
         if sd not in self.SIDE_CODE or tp not in self.TYPE_CODE:
@@ -203,6 +203,11 @@ class BinanceTRClient:
         if tp in ("LIMIT", "STOP_LOSS_LIMIT", "TAKE_PROFIT_LIMIT", "LIMIT_MAKER"):
             params["price"] = str(price)
             params["timeInForce"] = self.TIF_CODE.get(str(timeInForce).upper(), 1)
+        if tp in ("STOP_LOSS", "STOP_LOSS_LIMIT", "TAKE_PROFIT", "TAKE_PROFIT_LIMIT"):
+            # Tetik fiyatı olmadan stop emri borsada reddedilir (eskiden stopPrice hiç gönderilmiyordu)
+            if not stopPrice or float(stopPrice) <= 0:
+                raise ValueError(f"Binance TR {tp}: stopPrice zorunlu")
+            params["stopPrice"] = str(stopPrice)
         data = self._sign_and_request("POST", "/open/v1/orders", params)
         # Borsa reddettiyse (code != 0) HATA fırlat. Eskiden hata yutulup zaman damgasından UYDURMA bir orderId ile 'başarılı'
         # dönülüyordu: ör. NEAR_TRY kısmi satışı 'Incorrect Order Type' ile reddedildi ama yerel defter yarıyı satılmış ve

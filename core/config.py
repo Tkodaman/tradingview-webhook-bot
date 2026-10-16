@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     tr_live_min_net_tp_pct: float = 4.0
     tr_live_reserve_pct: float = 2.0
     tr_live_max_single_pct: float = 50.0
+    # YEDEK borsa stopu (kullanıcı kararı 2026-10-16): her gerçek TR pozisyonuna botun SL'sinin %buffer altında STOP_LOSS (piyasa)
+    # satış emri. Bot önce kendi SL'siyle çıkar ve satmadan önce bu emri iptal eder; bot düşerse borsa korur.
+    tr_backup_stop_enabled: bool = True
+    tr_backup_stop_buffer_pct: float = 0.3
 
     # --- Gölge otonom arena (test/öğrenme modu): varlık sınırı yüksek tutulur (örnek zenginliği; kullanıcı kararı 40) ---
     shadow_total_max: int = 40

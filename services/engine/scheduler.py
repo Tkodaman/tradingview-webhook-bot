@@ -84,6 +84,8 @@ def start_scheduler():
     # OTOMATİK HAYALET AVCISI (Auto-Purge & Sync) - Her 15 dakikada bir çalışır, Binance ve Alpaca ile %100 senkronizasyon sağlar, hayaletleri siler.
     from services.market_feed.live_stream import live_trade_manager
     scheduler.add_job(live_trade_manager.sync_with_broker, 'interval', minutes=15, id='auto_purge_job')
+    # YEDEK BORSA STOPU (Binance TR): her dakika kur/taşı/doldu mu kontrol et (bot düşerse gerçek pozisyon borsada korunur)
+    scheduler.add_job(live_trade_manager.sync_backup_stops, 'interval', minutes=1, id='tr_backup_stop_job', max_instances=1, coalesce=True)
 
     # TRT (UTC+3) -> BIST 09:50 TRT = 06:50 UTC
     scheduler.add_job(bist_pre_market_routine, 'cron', day_of_week='mon-fri', hour=6, minute=50, id='bist_routine')
