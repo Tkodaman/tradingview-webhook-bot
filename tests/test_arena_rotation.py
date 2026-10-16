@@ -254,6 +254,79 @@ def test_rotation_wave_has_no_explore_slots():
     assert len(res["picks"]) == 10 and not any(p["explore"] for p in res["picks"])
 
 
+def test_boot_gate_waits_for_warmup_and_bridge():
+    assert R.boot_gate(30, True)[0] is False, "köprü taze olsa da ısınma süresi dolmadan dalga yok"
+    assert R.boot_gate(R.BOOT_MIN_S, True)[0] is True
+    assert R.boot_gate(R.BOOT_MIN_S + 60, False)[0] is False, "köprü boşken yedek yola erken düşülmez"
+    ok, note = R.boot_gate(R.BOOT_MAX_WAIT_S, False)
+    assert ok and "yedek" in note, "köprü hiç gelmezse döngü kilitlenmez"
+
+
+def test_staged_wave_is_elite_core_only():
+    """Açılış sonrası ilk dalga: keşif/doldurma yok, yalnız elit 4/4/2 (gölge bir anda dolmaz)."""
+    a, _ = fresh()
+    a.shadow_room_fn = lambda: {"CRYPTO": 30, "NASDAQ": 30, "BIST": 30}
+    res = a.run_cycle(universe(60, 40, 20), "EXTRA", NOW, staged=True)
+    grp = [sum(p["group"] == x for p in res["picks"]) for x in ("CRYPTO", "NASDAQ", "BIST")]
+    assert grp == [4, 4, 2] and res["staged"], grp
+    assert not any(p["explore"] or p["fill"] for p in res["picks"])
+    res2 = a.run_cycle(universe(60, 40, 20), "EXTRA", NOW + 1800)
+    assert any(p["explore"] for p in res2["picks"]) and not res2["staged"], "sonraki dalga keşifle genişler"
+
+
+def _drive_loop(a, u, rows, bridge_from_s, until_s):
+    """run_loop'u sahte saatle sürer; (saniye, kind, staged, picks) dalga listesi döner."""
+    import asyncio
+    from services.engine import rank_bridge as RB
+    clock = {"t": NOW}
+    waves = []
+    orig = a.run_cycle
+
+    def rec(ticks, kind, now=None, staged=False):
+        r = orig(ticks, kind, clock["t"], staged=staged)
+        waves.append((clock["t"] - NOW, kind, staged, r["picks"]))
+        return r
+    a.run_cycle = rec
+
+    class _Stop(BaseException):
+        pass
+
+    async def fake_sleep(s):
+        clock["t"] += s
+        if bridge_from_s is not None and clock["t"] - NOW >= bridge_from_s:
+            RB.publish(rows, now=clock["t"])      # matris yenileyici (40 sn) taklidi
+        if clock["t"] - NOW > until_s:
+            raise _Stop()
+    real_time, real_sleep = time.time, asyncio.sleep
+    time.time, asyncio.sleep = (lambda: clock["t"]), fake_sleep
+    RB.clear()
+    try:
+        asyncio.run(a.run_loop(lambda: u, poll_seconds=30))
+    except _Stop:
+        pass
+    finally:
+        time.time, asyncio.sleep = real_time, real_sleep
+        RB.clear()
+    return waves
+
+
+def test_run_loop_warms_up_then_stages_then_widens():
+    u = universe(60, 40, 20)
+    rows = [_bridge_row(f"C{i}USDT", 3, "EARLY_EXPLOSION", True) for i in range(4)]
+    a, _ = fresh()
+    waves = _drive_loop(a, u, rows, bridge_from_s=60, until_s=2000)
+    assert waves, "dalga atılmadı"
+    t0, kind0, staged0, picks0 = waves[0]
+    assert t0 >= R.BOOT_MIN_S, f"ısınma bitmeden dalga: {t0} sn"
+    assert staged0 and len(picks0) == 10 and not any(p["explore"] for p in picks0), (staged0, len(picks0))
+    later = [w for w in waves[1:] if w[3]]
+    assert later and not later[0][2] and any(p["explore"] for p in later[0][3]), "ikinci dalga keşifle genişlemeli"
+    # köprü hiç gelmezse: BOOT_MAX_WAIT_S'de yedek yolla devam (kilitlenme yok)
+    b, _ = fresh()
+    waves_b = _drive_loop(b, u, rows, bridge_from_s=None, until_s=R.BOOT_MAX_WAIT_S + 60)
+    assert waves_b and waves_b[0][0] >= R.BOOT_MAX_WAIT_S and waves_b[0][2], waves_b[:1]
+
+
 def test_explore_closes_in_defense_macro_and_weak_hit_rate():
     a, _ = fresh()
     assert a._explore_quota("EXTRA") == {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}

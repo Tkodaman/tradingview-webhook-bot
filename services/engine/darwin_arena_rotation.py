@@ -112,6 +112,9 @@ RACES_KEEP = 600
 RANKERS = ("ROUTER", "RS", "SQUEEZE", "MICRO", "CATALYST_FIRST", "RANDOM")
 RANK_TOP = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
 STALE_TICK_S = 600
+# Açılış ısınma kapısı: matris yenileyici ilk yayını >=40 sn sonra yapar; köprü boşken dalga atılırsa arena momentum ödüllü yedek yola düşer.
+BOOT_MIN_S = 180                                        # açılıştan sonra en az bu kadar izle (tick/XR/kalıcılık serisi dolsun)
+BOOT_MAX_WAIT_S = 900                                   # köprü hâlâ boşsa bundan sonra eski davranışla devam (döngü kilitlenmez)
 CLOSED_KEEP = 600
 SS_KEEP = 200
 
@@ -175,6 +178,17 @@ def shadow_room_from(quota: Dict[str, int], used: Dict[str, int], total_max: int
     if s > left:
         room = {g: (room[g] * left) // s if s else 0 for g in room}
     return room
+
+
+def boot_gate(elapsed_s: float, bridge_fresh: bool) -> tuple:
+    """Açılıştan sonra ilk dalga atılabilir mi -> (hazır, not). Hazır değilken yalnız açık seçimler izlenir."""
+    if elapsed_s < BOOT_MIN_S:
+        return False, f"ısınma {int(elapsed_s)}/{BOOT_MIN_S} sn"
+    if bridge_fresh:
+        return True, "köprü taze"
+    if elapsed_s >= BOOT_MAX_WAIT_S:
+        return True, f"köprü {BOOT_MAX_WAIT_S} sn'de gelmedi: yedek yolla devam"
+    return False, "canlı matris köprüsü bekleniyor"
 
 
 def _clip(x: float, lo: float, hi: float) -> float:
@@ -246,6 +260,7 @@ class DarwinArenaRotation:
         # Gölge kotasında grup başına boş yer {grup: n}. None + gerçek gölge fonksiyonu = canlı defterden hesaplanır; test sahtesinde doldurma kapalı.
         self.shadow_room_fn: Optional[Callable[[], Dict[str, int]]] = None
         self.last_fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+        self.boot_note = ""              # açılış ısınma kapısının son durumu (run_loop yazar)
 
         store = _read_json(self.picks_file, {})
         self.open_picks: List[Dict[str, Any]] = store.get("open", [])
@@ -696,7 +711,8 @@ class DarwinArenaRotation:
             return 0
 
     # ------------------------------------------------------------------ dalga
-    def run_cycle(self, ticks: Dict[str, Any], kind: str = "EXTRA", now: Optional[float] = None) -> Dict[str, Any]:
+    def run_cycle(self, ticks: Dict[str, Any], kind: str = "EXTRA", now: Optional[float] = None, staged: bool = False) -> Dict[str, Any]:
+        """staged=True: açılış sonrası ilk dalga -> yalnız elit çekirdek (keşif/doldurma yok); gölge bir anda dolmaz, sonraki dalgalarda genişler."""
         now = now or time.time()
         with self._lock:
             self.track(ticks, now)
@@ -710,10 +726,10 @@ class DarwinArenaRotation:
             cycle_id = f"ARENA-{kind[:3]}-{stamp.strftime('%Y%m%d-%H%M')}-{seq}"
 
             chosen = self._select(ranked, quota)
-            explore = self._explore_quota(kind)
+            explore = {g: 0 for g in QUOTA} if staged else self._explore_quota(kind)
             chosen += self._select_explore(ranked, chosen, explore)
             # Elit çekirdek ÖNCE (tavan daralırsa keşif slotları düşer, elit değil); aynı sınıfta skora göre
-            fill = self._select_fill(chosen, self._shadow_room())
+            fill = [] if staged else self._select_fill(chosen, self._shadow_room())
             chosen += fill
             chosen.sort(key=lambda r: (bool(r.get("fill")), bool(r.get("explore")), -r["score"]))
             chosen = chosen[:min(TOTAL_MAX + sum(explore.values()) + len(fill), max(0, room))]
@@ -765,10 +781,10 @@ class DarwinArenaRotation:
             ss = self._snapshot(cycle_id, kind, stamp, picks, ranked, quota)
             self._prune_refs()
             self._save()
-        logger.info(f"🏛️ [ARENA {kind}] {cycle_id}: {len(picks)} varlık "
+        logger.info(f"🏛️ [ARENA {kind}{' AŞAMALI' if staged else ''}] {cycle_id}: {len(picks)} varlık "
                     f"(K:{sum(p['group']=='CRYPTO' for p in picks)} N:{sum(p['group']=='NASDAQ' for p in picks)} "
                     f"B:{sum(p['group']=='BIST' for p in picks)}) | SS: {ss.get('json')}")
-        return {"cycle_id": cycle_id, "kind": kind, "picks": picks, "snapshot": ss, "quota": quota}
+        return {"cycle_id": cycle_id, "kind": kind, "picks": picks, "snapshot": ss, "quota": quota, "staged": staged}
 
     def _start_race(self, pick: Dict[str, Any], now: float) -> None:
         try:
@@ -1402,20 +1418,34 @@ class DarwinArenaRotation:
     async def run_loop(self, tick_source: Callable[[], Dict[str, Any]], poll_seconds: int = 30) -> None:
         import asyncio
         logger.info("🏛️ [ARENA ROTATION] 2s rotasyon + 30dk ekstra dalga döngüsü başladı.")
+        boot_ts = time.time()
+        warm = False                     # ısınma kapısı geçildi mi
+        staged = True                    # açılış sonrası ilk dalga yalnız elit çekirdek
         while True:
             try:
                 ticks = tick_source() or {}
                 if ticks:
-                    kind = self.due()
+                    if not warm:
+                        try:
+                            from services.engine import rank_bridge
+                            fresh = rank_bridge.is_fresh()
+                        except Exception:
+                            fresh = False
+                        warm, note = boot_gate(time.time() - boot_ts, fresh)
+                        self.boot_note = note
+                        if warm:
+                            logger.info(f"🏛️ [ARENA ROTATION] ısınma tamam ({note}); ilk dalga aşamalı (yalnız elit çekirdek).")
+                    kind = self.due() if warm else None
                     if kind:
                         s = self.slot_for(time.time())
-                        res = self.run_cycle(ticks, kind)
+                        res = self.run_cycle(ticks, kind, staged=staged)
                         # Slot, ancak seçim yapabildiysek mühürlenir; veri yoksa bir sonraki turda yeniden denenir.
                         if res["picks"]:
                             self.state["last_slot"] = s["slot"]
                             self._save()
+                            staged = False
                     else:
-                        self.track(ticks)
+                        self.track(ticks)    # ısınmada da açık seçimlerin TP/SL/iz sürücüsü işler
             except Exception as e:
                 self.state["last_error"] = f"{type(e).__name__}: {e}"
                 logger.error(f"[ARENA ROTATION] döngü hatası: {e}")
