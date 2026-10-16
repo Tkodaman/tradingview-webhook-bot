@@ -53,9 +53,23 @@ class LLMMasterAgentService:
         self._last_call = 0.0
         self._min_interval = 1.0
 
-    def chat(self, user_message, system_prompt=None, max_tokens=1024, engine_preference='auto'):
+    @staticmethod
+    def _claude_fallback(user_message, system_prompt, max_tokens):
+        """Son yedek: darkapi/Claude köprüsü. YALNIZ allow_claude=True isteyen çağıranlar için (karar akışına yakın çağıranlar etkilenmez).
+        Astra-6 kredisi bitip Gemini tanımsızken '[LLM_OFFLINE]' dönüyordu (Voice Engine her 5 dk parse hatası yazıyordu)."""
+        try:
+            from services.ai.claude_agent import claude_agent
+            if claude_agent.is_ready():
+                out = claude_agent.chat(user_message=user_message, system_prompt=system_prompt, max_tokens=max_tokens)
+                if out and not str(out).startswith('['):
+                    return out
+        except Exception as e:
+            logger.warning(f'[LLM AGENT] Claude yedeği hata: {e}')
+        return None
+
+    def chat(self, user_message, system_prompt=None, max_tokens=1024, engine_preference='auto', allow_claude=False):
         if not self._ready:
-            return '[LLM_OFFLINE]'
+            return (self._claude_fallback(user_message, system_prompt, max_tokens) if allow_claude else None) or '[LLM_OFFLINE]'
 
         elapsed = time.time() - self._last_call
         if elapsed < self._min_interval:
@@ -97,8 +111,16 @@ class LLMMasterAgentService:
                 return resp.text
             except Exception as e:
                 logger.error('[LLM AGENT] Gemini hatasi: ' + str(e))
+                if allow_claude:
+                    _c = self._claude_fallback(user_message, system_prompt, max_tokens)
+                    if _c:
+                        return _c
                 return '[LLM_ERROR] ' + str(e)
 
+        if allow_claude:
+            _c = self._claude_fallback(user_message, system_prompt, max_tokens)
+            if _c:
+                return _c
         return '[LLM_OFFLINE]'
 
     def analyze_signal(self, symbol, indicators, regime='UNKNOWN', score=0.0):

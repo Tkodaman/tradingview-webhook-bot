@@ -58,6 +58,15 @@ def _shadow_age_min(pos) -> int:
         return 0
 
 
+
+def _time_stop_eligible(pos) -> bool:
+    """Ölü-para zaman stopu YALNIZ otonom KÂĞIT defter pozisyonlarına uygulanır. Gölge arena (kendi 24 sa kuralı var), gerçek TR
+    (tr_live / BinanceTR / sahiplenilen), elle açılan ve gerçek-para (is_paper=False) pozisyonlar ASLA bu kuralla satılmaz.
+    (Blok eskiden tarih ayrıştırma hatasıyla hiç çalışmıyordu; açılırken gerçek pozisyonları da kapsamasın diye daraltıldı.)"""
+    return (str(getattr(pos, "status", "")) == "OPEN" and bool(getattr(pos, "is_paper", False))
+            and not getattr(pos, "tr_live", False) and not getattr(pos, "is_binance_tr", False)
+            and getattr(pos, "source", "OTONOM") == "OTONOM" and not getattr(pos, "is_manual", False))
+
 import threading
 _BACKUP_STOP_LOCK = threading.RLock()   # yedek borsa stopu: zamanlayıcı thread'i ile fiyat döngüsünün kapanışı aynı anda emir kurmasın/iptal etmesin
 
@@ -2556,11 +2565,9 @@ class LiveTradeManager:
 
                 # 4. TIME-STOP (ÖLÜ PARA) KESİCİSİ - YZ (AI) İNSİYATİFLİ
                 # KULLANICI EMRİ: Sadece PAPER (Gölge Arena) veya SHADOW_OPEN iken çalışsın. LIVE (Gerçek) işlemlerde zaman aşımı ile kesmek yok.
-                if is_open and pos.opened_at and (settings.trading_mode == "PAPER" or pos.status == "SHADOW_OPEN"):
+                if is_open and pos.opened_at and settings.trading_mode == "PAPER" and _time_stop_eligible(pos):
                     try:
-                        now_time = datetime.now(TRT).replace(tzinfo=None)
-                        pos_open_time = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M:%S")
-                        diff_hours = (now_time - pos_open_time).total_seconds() / 3600.0
+                        diff_hours = _shadow_age_min(pos) / 60.0   # opened_at ISO/UTC her iki biçimi okur
                         
                         # BÖLÜNMÜŞ ZEKA (SPLIT-BRAIN) ZAMAN AŞIMI
                         # KONSEY DÜZELTMESİ: Kripto 4h → 6h (erken çıkış önleme)
@@ -2574,7 +2581,7 @@ class LiveTradeManager:
                                 ml_prob = 0.50
                                 try:
                                     from services.trainer.ml_signal_predictor import ml_predictor
-                                    _, prob = ml_predictor.predict(pos.symbol, pos.entry_indicators or {})
+                                    prob = ml_predictor.predict(pos.symbol, pos.entry_indicators or {})[0]   # (olasılık, eylem, lot çarpanı)
                                     ml_prob = prob
                                 except:
                                     pass
@@ -2686,11 +2693,9 @@ class LiveTradeManager:
 
                 # 4. TIME-STOP (ÖLÜ PARA) KESİCİSİ - YZ (AI) İNSİYATİFLİ
                 # KULLANICI EMRİ: Sadece PAPER (Gölge Arena) veya SHADOW_OPEN iken çalışsın. LIVE (Gerçek) işlemlerde zaman aşımı ile kesmek yok.
-                if is_open and pos.opened_at and (settings.trading_mode == "PAPER" or pos.status == "SHADOW_OPEN"):
+                if is_open and pos.opened_at and settings.trading_mode == "PAPER" and _time_stop_eligible(pos):
                     try:
-                        now_time = datetime.now(TRT).replace(tzinfo=None)
-                        pos_open_time = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M:%S")
-                        diff_hours = (now_time - pos_open_time).total_seconds() / 3600.0
+                        diff_hours = _shadow_age_min(pos) / 60.0   # opened_at ISO/UTC her iki biçimi okur
                         
                         # BÖLÜNMÜŞ ZEKA (SPLIT-BRAIN) ZAMAN AŞIMI: Kripto 4 Saat, NASDAQ/BIST 2 Saat
                         time_limit = 4.0 if pos.market == "CRYPTO" else 2.0
@@ -2701,7 +2706,7 @@ class LiveTradeManager:
                                 ml_prob = 0.50
                                 try:
                                     from services.trainer.ml_signal_predictor import ml_predictor
-                                    _, prob = ml_predictor.predict(pos.symbol, pos.entry_indicators or {})
+                                    prob = ml_predictor.predict(pos.symbol, pos.entry_indicators or {})[0]   # (olasılık, eylem, lot çarpanı)
                                     ml_prob = prob
                                 except:
                                     pass

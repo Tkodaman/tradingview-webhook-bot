@@ -117,6 +117,8 @@ BOOT_MIN_S = 180                                        # açılıştan sonra en
 BOOT_MAX_WAIT_S = 900                                   # köprü hâlâ boşsa bundan sonra eski davranışla devam (döngü kilitlenmez)
 CLOSED_KEEP = 600
 SS_KEEP = 200
+WICK_WATCH_S = 7200                                     # SL ile kapanan seçim çıkıştan sonra bu kadar izlenir (stop fitile mi yakalandı?)
+WICK_KEEP = 400
 
 GENE_OF_COMPONENT = {
     "vol": "vol_weight_mult",
@@ -935,6 +937,7 @@ class DarwinArenaRotation:
         with self._lock:
             audited = self._audit_cycles(ticks, now)
             self._race_step(ticks, now)
+            wick_changed = self._wick_step(ticks, now)
             still = []
             for p in self.open_picks:
                 t = self._find_tick(ticks, p["symbol"])
@@ -962,7 +965,7 @@ class DarwinArenaRotation:
                 else:
                     still.append(p)
             self.open_picks = still
-            if (audited or self.races) and not done:
+            if (audited or self.races or wick_changed) and not done:
                 self._save()
             if done:
                 self.closed_picks.extend(done)
@@ -1246,7 +1249,63 @@ class DarwinArenaRotation:
         row["autopsy"] = self._autopsy(row) if (row["learn"] and not win) else []
         if outcome == "SL" or (outcome != "NO_DATA" and not win and net < 0):
             self.state.setdefault("reentry", {})[p["symbol"]] = now + REENTRY_COOLDOWN_S
+        if outcome == "SL" and px > 0 and px < e:
+            ww = self.state.setdefault("wick_watch", [])
+            ww.append({"id": p["id"], "symbol": p["symbol"], "group": p["group"], "entry": e, "exit": px, "closed_ts": now,
+                       "peak": px, "trough": px, "last": px, "tp_pct": p.get("tp_pct")})
+            self.state["wick_watch"] = ww[-200:]
         return row
+
+    # ------------------------------------------------------------------ stop fitil ölçümü
+    def _wick_step(self, ticks: Dict[str, Any], now: float) -> bool:
+        """SL çıkışından sonraki 2 sa: fiyat girişe/hedefe döndü mü? Simetrik kontrol: stop mesafesi d kadar YUKARI mı AŞAĞI mı gitti
+        (yalnız oynaklıksa ikisi de olur; stop fitile yakalandıysa yukarı >> aşağı). Sonuç state['wick_done'] (accuracy_report.sl_wick)."""
+        ww = self.state.get("wick_watch") or []
+        if not ww:
+            return False
+        keep, changed = [], False
+        for w in ww:
+            t = self._find_tick(ticks, w["symbol"])
+            px = _f(t.get("price")) if t else 0.0
+            if px > 0:
+                w["peak"], w["trough"], w["last"] = max(w["peak"], px), min(w["trough"], px), px
+            age = now - w["closed_ts"]
+            if age < WICK_WATCH_S:
+                keep.append(w)
+                continue
+            changed = True
+            if age > WICK_WATCH_S + 3600 and px <= 0:
+                continue                                           # veri gelmedi: ölçüm yok (uydurma yok)
+            ex, en = w["exit"], w["entry"]
+            d = (en / ex - 1.0) * 100.0                           # stop mesafesi (% , çıkış fiyatına göre)
+            up = (w["peak"] / ex - 1.0) * 100.0
+            dn = (1.0 - w["trough"] / ex) * 100.0
+            tp = w.get("tp_pct")
+            self.state.setdefault("wick_done", []).append({
+                "id": w["id"], "symbol": w["symbol"], "group": w["group"], "stop_dist_pct": round(d, 3), "up_pct": round(up, 3),
+                "down_pct": round(dn, 3), "end_pct": round((w["last"] / ex - 1.0) * 100.0, 3),
+                "recovered_entry": bool(w["peak"] >= en), "reached_tp": bool(tp and w["peak"] >= en * (1.0 + float(tp) / 100.0)),
+                "up_d": bool(up >= d), "down_d": bool(dn >= d)})
+        self.state["wick_watch"] = keep
+        self.state["wick_done"] = (self.state.get("wick_done") or [])[-WICK_KEEP:]
+        return changed
+
+    def wick_report(self) -> Dict[str, Any]:
+        """SL'ler fitile mi yakalanıyor? Grup bazında: girişe dönen %, hedefe ulaşan %, stop mesafesi kadar yukarı/aşağı gidenler.
+        n<30 ise kanıt değildir; up_d >> down_d ise stoplar dar (fitil), benzerse yalnız oynaklık."""
+        rows = self.state.get("wick_done") or []
+        out: Dict[str, Any] = {"watching": len(self.state.get("wick_watch") or []), "n": len(rows), "groups": {}}
+        for g in ("CRYPTO", "NASDAQ", "BIST"):
+            r = [x for x in rows if x["group"] == g]
+            if not r:
+                continue
+            pct = lambda k: round(100.0 * sum(1 for x in r if x[k]) / len(r), 1)
+            out["groups"][g] = {"n": len(r), "recovered_entry_pct": pct("recovered_entry"), "reached_tp_pct": pct("reached_tp"),
+                                "up_d_pct": pct("up_d"), "down_d_pct": pct("down_d"),
+                                "median_stop_dist_pct": round(statistics.median(x["stop_dist_pct"] for x in r), 2),
+                                "median_end_pct": round(statistics.median(x["end_pct"] for x in r), 2),
+                                "evidence": "yetersiz (n<30)" if len(r) < 30 else "ölçülebilir"}
+        return out
 
     @staticmethod
     def _btc_ret(p: Dict[str, Any], ticks: Dict[str, Any]) -> Optional[float]:
@@ -1372,6 +1431,7 @@ class DarwinArenaRotation:
                 "early_detection": self.early_detection_report(),
                 "loss_causes": self._loss_causes(rows),
                 "exit_rules": self._exit_rules(rows),
+                "sl_wick": self.wick_report(),
                 "policy_tournament": self.policy_tournament(),
                 "ranker_race": self.ranker_report(),
                 "open_now": len(self.open_picks),

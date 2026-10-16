@@ -191,6 +191,42 @@ def test_tp_sl_trailing_timeout_alpha():
     assert done and done[0]["outcome"] == "NO_DATA" and done[0]["learn"] is False
 
 
+def test_sl_wick_watch_measures_recovery_after_stop():
+    """SL sonrası 2 sa izlenir: girişe dönen mi (fitil), yoksa aşağı mı gitti; ölçüm uydurulmaz."""
+    a, _ = fresh()
+    u, p = _one(a)
+    dn = {k: dict(v) for k, v in u.items()}
+    dn["X1USDT"]["price"] = 100 * (1 - p["sl_pct"] / 100 - 0.01)
+    done = a.track(dn, NOW + 600)
+    assert done[0]["outcome"] == "SL" and len(a.state["wick_watch"]) == 1
+    exit_px = dn["X1USDT"]["price"]
+    back = {k: dict(v) for k, v in u.items()}
+    back["X1USDT"]["price"] = 100.5                                   # girişin üstüne döndü (fitil)
+    a.track(back, NOW + 1500)
+    assert not a.state.get("wick_done"), "2 sa dolmadan sonuçlanmaz"
+    end = {k: dict(v) for k, v in u.items()}
+    end["X1USDT"]["price"] = exit_px * 1.001
+    a.track(end, NOW + 600 + R.WICK_WATCH_S + 5)
+    w = a.state["wick_done"][0]
+    assert w["recovered_entry"] and w["up_d"] and not w["down_d"] and not a.state["wick_watch"], w
+    rep = a.wick_report()["groups"]["CRYPTO"]
+    assert rep["n"] == 1 and rep["recovered_entry_pct"] == 100.0 and rep["evidence"].startswith("yetersiz")
+    assert "sl_wick" in a.accuracy_report()
+    # veri hiç gelmezse ölçüm üretilmez; iz sürücü (kâr) çıkışları izlenmez
+    b, _ = fresh()
+    u2, p2 = _one(b)
+    dn2 = {k: dict(v) for k, v in u2.items()}; dn2["X1USDT"]["price"] = 100 * (1 - p2["sl_pct"] / 100 - 0.01)
+    b.track(dn2, NOW + 600)
+    b.track({}, NOW + 600 + R.WICK_WATCH_S + 4000)
+    assert not b.state.get("wick_done") and not b.state["wick_watch"]
+    c, _ = fresh()
+    u3, p3 = _one(c)
+    arm = dict(u3); arm["X1USDT"] = dict(u3["X1USDT"], price=100 * (1 + p3["trail_arm_pct"] / 100 + 0.002))
+    c.track(arm, NOW + 300)
+    back3 = dict(u3); back3["X1USDT"] = dict(u3["X1USDT"], price=100 * (1 + c.open_picks[0]["stop_pct"] / 100 - 0.0005))
+    assert c.track(back3, NOW + 400)[0]["outcome"] == "TRAIL_STOP" and not c.state.get("wick_watch")
+
+
 def _fake_closed(i, vol_comp, net):
     return {"id": f"p{i}", "group": "CRYPTO", "rank": 1 + i % 4, "kind": "EXTRA", "win": net > 0, "learn": True,
             "net_pct": net, "alpha_pct": net, "components": {"vol": vol_comp, "xr": 0.0, "cmf": 0.0, "fomo": 0.0, "defier": 0.0},

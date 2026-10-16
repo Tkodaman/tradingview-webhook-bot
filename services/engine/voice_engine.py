@@ -1,7 +1,10 @@
 import asyncio
+import re
+import time
 import urllib.request
 import json
 import random
+from functools import partial
 from datetime import datetime
 from core.logger import logger
 from services.market_feed.live_stream import live_trade_manager
@@ -15,6 +18,7 @@ class AIVoiceEngine:
         self.current_alarm = "Otonom sistem başlatıldı. Kripto piyasası (21-MA / 50-MA) destek kırılımları izleniyor..."
         self.current_thought = "[Zeka Motoru]: Admin ile senkronizasyon sağlandı. Piyasa verileri taranıyor, ML modeli aktif."
         self.last_update = datetime.now()
+        self._last_offline_log = 0.0       # LLM yanıtsızlık uyarısı saatte bir
 
     async def generate_voice(self):
         """Piyasa verilerini alıp LLM'e sorarak dış ses üretir"""
@@ -94,14 +98,21 @@ Lütfen tam olarak aşağıdaki JSON formatında cevap ver:
             from services.ai.llm_master_agent import llm_master_agent
             
             try:
-                content = await asyncio.to_thread(llm_master_agent.chat, prompt)
-                # Markdown bloklarını temizle
+                content = await asyncio.to_thread(partial(llm_master_agent.chat, prompt, max_tokens=2048, allow_claude=True))
+                if not content or str(content).startswith("["):
+                    # '[LLM_OFFLINE]' / '[LLM_ERROR]': tüm sağlayıcılar yanıt vermedi -> JSON ayrıştırma hatası DEĞİL, bağlantı sorunu
+                    now_ts = time.time()
+                    if now_ts - self._last_offline_log > 3600:
+                        self._last_offline_log = now_ts
+                        logger.warning(f"[Voice Engine] LLM yanıt vermedi ({str(content)[:80]}); dış ses güncellenmedi (saatte bir loglanır).")
+                    return
+                # Markdown bloklarını temizle; ilk '{' ile son '}' arasını al
                 if "```json" in content:
                     content = content.split("```json")[1].split("```")[0].strip()
                 elif "```" in content:
                     content = content.split("```")[1].strip()
-                    
-                parsed = json.loads(content)
+                _m = re.search(r"\{.*\}", content, re.DOTALL)
+                parsed = json.loads(_m.group(0) if _m else content)
                 
                 if "alarm" in parsed and "thought" in parsed:
                     self.current_alarm = parsed["alarm"]
