@@ -423,6 +423,10 @@ class BinanceBroker(BaseBroker):
             precision = int(round(-math.log(step_size, 10), 0)) if step_size < 1.0 else 0
             sell_qty = _floor_step(want, step_size, precision) if step_size > 0 else want
             if sell_qty <= 0 or sell_qty < min_qty:
+                if locked_qty >= max(min_qty, 1e-12) and qty is not None and float(qty) > 0:
+                    # Serbest kısım toz, asıl miktar bir emirde KİLİTLİ (ör. yeni iptal edilen yedek stopun bakiyesi henüz açılmadı).
+                    # 'ignored' dönmek çağıranın pozisyonu satışsız 'kapandı' yazmasına yol açıyordu (2026-10-16 OP_TRY hayalet kapanışları).
+                    return {"status": "error", "message": f"Bakiye açık emirde kilitli (serbest {free_qty}, kilitli {locked_qty}); kapatma bekletildi"}
                 return {"status": "ignored", "message": f"Miktar lot altında ({sell_qty} < {min_qty})"}
             short = qty is not None and sell_qty < float(qty) * 0.999
             logger.info(f"[BINANCE] Kapatiliyor: {sym} | Miktar: {sell_qty} (pozisyon {qty}, serbest {free_qty})")

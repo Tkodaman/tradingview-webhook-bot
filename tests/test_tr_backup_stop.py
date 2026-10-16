@@ -200,6 +200,69 @@ p2 = mkpos(id="binance_tr_9_OP_TRY"); m.positions[p2.id] = p2
 m.sync_backup_stops()
 ok("ayar kapalıyken emir konmaz", p2.backup_stop_order_id is None)
 
+print("KİLİT GECİKMESİ (2026-10-16 OP_TRY hayalet kapanışları)")
+settings.tr_backup_stop_enabled = True
+
+
+class LagTR(FakeTR):
+    """İptal 'CANCELED' döner ama bakiye `lag` sorgu boyunca kilitli görünür (Binance TR gecikmesi)."""
+    def __init__(self, lag, **k):
+        super().__init__(**k)
+        self.lag = lag
+
+    def cancel_order(self, sym, oid):
+        self.calls.append(("cancel", sym, oid))
+        o = self.orders[oid]
+        if o["status"] == 0:
+            o["status"] = 3
+            self.pending_unlock = o["qty"]
+        return {"code": 0}
+
+    def get_asset_balance(self, asset):
+        if getattr(self, "pending_unlock", 0) and self.lag <= 0:
+            self.locked -= self.pending_unlock; self.free += self.pending_unlock; self.pending_unlock = 0
+        elif getattr(self, "pending_unlock", 0):
+            self.lag -= 1
+        return {"asset": asset, "free": str(self.free), "locked": str(self.locked)}
+
+
+B_sleep = []
+_orig_wait = B.wait_unlocked
+B.wait_unlocked = lambda c, s, q, **k: _orig_wait(c, s, q, sleep=lambda x: B_sleep.append(x))
+m.positions.clear()
+c = LagTR(lag=2); fb = FakeBroker(c)
+F.get_broker = lambda name="ALPACA", paper=None: fb
+p = mkpos(id="binance_tr_lag1_OP_TRY"); m.positions[p.id] = p
+B.sync_one(c, p, 0.3, now=1000)
+m.close_position(p.id, "MANUAL_CLOSE")
+ok("kısa gecikme: bakiye açılınca satılır (bekleme ile)", fb.sold == [1152.3906] and p.status not in ("OPEN", "PENDING_CLOSE"), (fb.sold, p.status))
+m.positions.clear()
+c = LagTR(lag=99); fb = FakeBroker(c)
+F.get_broker = lambda name="ALPACA", paper=None: fb
+p = mkpos(id="binance_tr_lag2_OP_TRY"); m.positions[p.id] = p
+B.sync_one(c, p, 0.3, now=1000)
+m.close_position(p.id, "MANUAL_CLOSE")
+ok("uzun gecikme: satış YOK ve 'kapandı' YAZILMAZ (PENDING_CLOSE, yeniden denenir)", fb.sold == [] and p.status == "PENDING_CLOSE", (fb.sold, p.status))
+ok("hayalet kapanış kaydı oluşmadı", not any(t.get("pos_id") == p.id for t in m.trade_history[:50]))
+B.wait_unlocked = _orig_wait
+
+# köprü: serbest kısım toz + asıl miktar kilitli -> 'ignored' DEĞİL hata
+import services.broker.binance_bridge as BB
+
+
+class DustClient:
+    def get_asset_balance(self, asset):
+        return {"asset": asset, "free": "0.0006", "locked": "1152.39"}
+
+    def get_symbol_info(self, sym):
+        return {"filters": [{"filterType": "LOT_SIZE", "stepSize": "0.01", "minQty": "0.01"}]}
+
+
+br = BB.BinanceBroker.__new__(BB.BinanceBroker)
+br.client, br.is_tr, br.venue, br.is_paper = DustClient(), True, "TR", False
+r = br.close_position("OP_TRY", qty=1152.3906)
+ok("köprü: toz serbest + kilitli bakiye = hata (eskiden 'lot altında' ignored)", r["status"] == "error" and "kilitli" in r["message"], r)
+
 F.get_broker = orig_get
 m.positions.clear()
 print(f"\n{n} kontrol geçti.")

@@ -144,10 +144,35 @@ def release(client: Any, pos: Any) -> Dict[str, Any]:
     if st["status"] == "FILLED":
         return {"state": "filled", **st}
     if st["status"] in ("CANCELED", "REJECTED", "EXPIRED"):
+        held = float(getattr(pos, "backup_stop_qty", 0.0) or 0.0)
         _clear(pos)
+        if not wait_unlocked(client, sym, held - float(st.get("executed_qty") or 0.0)):
+            # emir iptal oldu ama bakiye hâlâ kilitli görünüyor: satış şimdi yapılırsa 'lot altında' diye atlanırdı -> çağıran yeniden dener
+            logger.warning(f"[YEDEK STOP] {sym} emri {oid} iptal edildi ama bakiye henüz serbest değil: satış bir sonraki turda.")
+            return {"state": "error", "why": "bakiye henüz serbest değil", **st}
         logger.info(f"🛡️ [YEDEK STOP] {sym} borsa emri {oid} iptal edildi (bot kendi çıkışını yapıyor).")
         return {"state": "cancelled", **st}
     return {"state": "error", **st}
+
+
+def wait_unlocked(client: Any, sym: str, need_qty: float, timeout_s: float = 4.0, step_s: float = 0.5,
+                  sleep=time.sleep) -> bool:
+    """İptal sonrası borsa bakiyesinin serbest kalmasını bekle (Binance TR'de kilit birkaç saniye gecikebiliyor)."""
+    if need_qty <= 0:
+        return True
+    asset = sym.split("_")[0]
+    waited = 0.0
+    while True:
+        try:
+            bal = client.get_asset_balance(asset) or {}
+            if float(bal.get("free") or 0.0) >= need_qty * 0.999:
+                return True
+        except Exception:
+            pass
+        if waited >= timeout_s:
+            return False
+        sleep(step_s)
+        waited += step_s
 
 
 def _clear(pos: Any) -> None:
