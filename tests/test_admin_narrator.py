@@ -27,6 +27,8 @@ for part in ("RENDERUSDT", "YAKIN TAKİP", "4.8", "baraj 5.0", "0.80x", "XR", "R
 m2 = N.compose("X", "BEKLİYORUM", facts={"score": None, "vol": "yok"}, router={}, scenario={})
 ok("okunamayan alan yazılmaz (uydurma yok)", "skor" not in m2 and "hacim" not in m2 and "Canlı matris" not in m2 and "Piyasa:" not in m2, m2)
 m3 = N.compose("Y", "GİRDİM", facts={"score": 9}, router={"tier": 3, "phase": "EARLY", "podium": True, "late": False}, momentum_view=True)
+ok("GİRMİYORUM kırmızı, GİRDİM yeşil (GİR önekine aldanmaz)", "#f87171" in N.compose("P", "GİRMİYORUM", facts={}).split("</span>")[0]
+   and "#4ade80" in N.compose("P", "GİRDİM (kâğıt)", facts={}).split("</span>")[0])
 ok("görüşler uyumluysa çelişki denmez", "çelişiyor" not in m3 and "podyuma uygun" in m3, m3)
 
 

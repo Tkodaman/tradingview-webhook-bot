@@ -62,7 +62,7 @@ def compose(sym: str, verdict: str, *, facts: Dict[str, Any], gate: str = "", re
         v = _n(facts.get(key), fmt)
         if v:
             seen.append(f"{lab} <span style='{_Y}'>{v}</span>")
-    parts = [f"Admin, <b>{sym}</b> — <span style='{_G if verdict.startswith('GİR') else _R if verdict.startswith('RED') else _Y}'>{verdict}</span>."]
+    parts = [f"Admin, <b>{sym}</b> — <span style='{_G if verdict.startswith('GİRDİM') else _R if verdict.startswith(('RED', 'GİRMİYORUM')) else _Y}'>{verdict}</span>."]
     if seen:
         parts.append("Gördüğüm: " + ", ".join(seen) + ".")
     rv = router or {}
