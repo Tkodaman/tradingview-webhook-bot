@@ -1188,6 +1188,17 @@ class TradingViewAutoStrategyRunner:
                         score += sr_res["sr_score"]
                         if sr_res.get("trap_risk"):
                             logger.warning(f"🚫 [TRAP STRICT] {sym} Bull Trap ihtimali çok yüksek! Tuzaktan kaçılıyor.")
+                            # Eskiden sessizdi: matrisin 1. sırasındaki varlık (ör. POL) neden alınmıyor panelde görünmüyordu.
+                            _res_px, _sup_px = float(sr_res.get("nearest_resistance") or 0), float(sr_res.get("nearest_support") or 0)
+                            _gap = ((_res_px / price - 1.0) * 100.0) if (_res_px > 0 and price > 0) else None
+                            _narr.narrate(bot_thought_stream, "🚫 Direnç Tuzağı", sym, "GİRMİYORUM", _mtype_local, "WARNING", 900,
+                                          facts={"score": score, "required": required_score, "vol": vol_ratio, "rsi": rsi, "chg": chg_pct},
+                                          gate="Destek/direnç haritası (15 dk)",
+                                          reason=(f"fiyat dirence çok yakın (%{_gap:.2f} kaldı, direnç {_res_px:.6g})" if _gap is not None else "fiyat dirence çok yakın")
+                                                 + "; dirençten dönüş riski yüksek",
+                                          need=(f"direnç {_res_px:.6g} hacimle (≥1.0x) kırılıp üstünde kalırsa" if _res_px > 0 else "direnç hacimle kırılırsa")
+                                               + (f" veya fiyat desteğe ({_sup_px:.6g}) çekilip oradan dönerse" if _sup_px > 0 else ""),
+                                          now="yakın takipteyim; her taramada yeniden bakıyorum")
                             continue
                         logger.debug(f"[DEEP] {sym} Skor:{score:.1f}")
                 except Exception as da_err:
