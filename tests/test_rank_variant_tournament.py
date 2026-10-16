@@ -81,4 +81,18 @@ ok("iki rejimde tabanı yenen: TERFİ ADAYI", s["ULAŞILIR"]["terfi"].startswith
 ok("tek rejimde yenen: aday değil", "1/2" in s["DİP_EĞİMİ"]["terfi"], s["DİP_EĞİMİ"]["terfi"])
 geri = [{"b": 1, "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": False}]
 ok("geriye dönük kovalar ileri karara girmez", R.summarize(geri)["ULAŞILIR"]["n"] == 0)
+# aile alanı olmayan eski etiketler anlık görüntüden tamamlanır
+t3 = R.RankVariantTournament(state_path=os.path.join(tmp, "s3.json"))
+dip_snap = [row(f"D{i}", 10 + i, T0 - 3600 * 4, chg=-3.0, rsi=30.0) for i in range(12)]
+old_labels = [{"ts": r["ts"], "sym": r["symbol"], "net": 4.0, "out": "TP"} for r in dip_snap]
+t3.run_once(now=now, fetch=fetch, snaps=snaps + dip_snap, labels=old_labels)
+ok("ailesiz eski etiketlerle de duruş DIP bulunur", any(p.get("reg") == "DIP" for p in t3.state["picks"]), {p.get("reg") for p in t3.state["picks"]})
+import json as _j
+with open(os.path.join(tmp, "s.json"), encoding="utf-8") as fh:
+    _d = _j.load(fh)
+_d["v"] = 1
+with open(os.path.join(tmp, "old.json"), "w", encoding="utf-8") as fh:
+    _j.dump(_d, fh)
+t4 = R.RankVariantTournament(state_path=os.path.join(tmp, "old.json"))
+ok("eski sürüm durum: seçimler sıfırlanır, mum önbelleği korunur", not t4.state["picks"] and not t4.state["done"] and t4.state["cache"])
 print(f"\n{n} kontrol geçti.")

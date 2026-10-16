@@ -33,6 +33,7 @@ KEEP_S = 14 * 86400.0
 MAX_FETCH_PER_RUN = 220
 PODIUM_N = 4
 PROMOTE_MIN_N = 30
+STATE_VERSION = 2              # v2: ailesiz etiketler tamamlanır (v1 kovalarında duruş hep KANIT_YOK'tu -> yeniden hesaplanır)
 CREATED_TS = 1792154400.0     # 2026-10-16 12:40 UTC: bu andan önceki kovalar 'geriye' (örneklem içi)
 
 
@@ -153,7 +154,7 @@ class RankVariantTournament:
     def __init__(self, state_path: str = STATE_PATH):
         self.state_path = state_path
         self._lock = threading.Lock()
-        self.state: Dict[str, Any] = {"done": [], "picks": [], "cache": {}, "last_run": 0.0, "last_note": ""}
+        self.state: Dict[str, Any] = {"v": STATE_VERSION, "done": [], "picks": [], "cache": {}, "last_run": 0.0, "last_note": ""}
         self._load()
 
     def _load(self) -> None:
@@ -161,7 +162,10 @@ class RankVariantTournament:
             with open(self.state_path, encoding="utf-8") as fh:
                 d = json.load(fh)
             if isinstance(d, dict) and isinstance(d.get("picks"), list):
+                if d.get("v") != STATE_VERSION:          # eski sürüm: seçimler yeniden hesaplanır, mum önbelleği korunur
+                    d = {"cache": d.get("cache") or {}}
                 self.state.update(d)
+                self.state["v"] = STATE_VERSION
         except Exception:
             pass
 
@@ -205,6 +209,10 @@ class RankVariantTournament:
                          if (_f(r.get("price"), 0.0) or 0.0) > 0]
             if labels is None:
                 labels = board_learner.read_labels()
+            if any("fam" not in L for L in labels):
+                # aile alanı olmayan eski etiketler anlık görüntüden tamamlanır (yoksa duruş hep KANIT_YOK kalıyordu)
+                from services.engine.strategy_tournament import backfill_families
+                labels = backfill_families(labels, snaps)
             done = set(self.state["done"])
             budget = [MAX_FETCH_PER_RUN]
             new_b = 0
