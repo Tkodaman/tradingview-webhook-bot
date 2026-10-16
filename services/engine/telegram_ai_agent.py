@@ -1,5 +1,9 @@
 import os
 import sys
+# Betik olarak çalışır (pm2: services/engine/telegram_ai_agent.py): proje kökü yolda olmalı, yoksa 'services' paketi içe aktarılamaz
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 import logging
 import asyncio
 import json
