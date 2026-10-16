@@ -39,6 +39,10 @@ LEGEND_EXTRA = 3.0             # nakit tabanı BEKLE'de yalnız skor >= baraj + 
 ELITE_QUALITY = 0.6            # TR 'ELİT' modunda gereken fırsat kalitesi (tr_live_gate.quality_from_score)
 PROTECT_MIN_GAIN_PCT = 1.5     # kâr kilidi: pozisyon en az bu kadar kârdaysa
 PROTECT_BUFFER_PCT = 0.3       # kâr kilidi: stop = giriş x (1 + gidiş-dönüş maliyeti + bu pay)
+SMOOTH_N = 5                   # ham rejim son N örneğin ÇOĞUNLUĞUYLA okunur (eşitlikte temkinli); çöküş yine TEK okumada anında
+RAW_SAMPLE_S = 40.0            # yumuşatma penceresine en sık bu aralıkla örnek alınır (rejim motoru ~50-60 sn'de bir hesaplar)
+# Neden (canlı ölçüm 2026-10-16 gece, 707 okuma): ham kripto rejimi %63 BULL ama BULL koşularının %44'ü TEK okumalıktı; araya giren tek
+# SIDEWAYS okuması hem anında savunma hem atak onay serisinin sıfırlanması demekti -> piyasa çoğunlukla boğadayken senaryo YATAY'da kaldı.
 
 # rank: 0 en temkinli … 5 en saldırgan
 SCENARIOS: Dict[str, Dict[str, Any]] = {
@@ -97,15 +101,37 @@ def target_for(raw_regime: Optional[str], consensus_stance: Optional[str] = None
 
 def new_state(now: float, scenario: str = DEFAULT_SCENARIO) -> Dict[str, Any]:
     return {"scenario": scenario, "since": now, "streak": 0, "streak_min_rank": None, "last_read": 0.0,
-            "crash_ts": now if scenario == "COKUS_PANIK" else 0.0, "raw": None, "why": "başlangıç (BEKLE)", "history": []}
+            "crash_ts": now if scenario == "COKUS_PANIK" else 0.0, "raw": None, "why": "başlangıç (BEKLE)", "history": [], "recent": []}
+
+
+def smoothed_raw(recent: List[List[Any]], raw_now: Optional[str]) -> Optional[str]:
+    """Son SMOOTH_N örneğin çoğunluk rejimi (saf). Eşitlikte en temkinli (senaryo rütbesi en düşük). Anlık okuma çöküş ise o (anında)."""
+    if raw_now and RAW_TO_SCENARIO.get(str(raw_now).upper()) == "COKUS_PANIK":
+        return raw_now
+    labels = [str(r[1]).upper() for r in recent[-SMOOTH_N:] if r and r[1]]
+    if not labels:
+        return raw_now
+    counts: Dict[str, int] = {}
+    for x in labels:
+        counts[x] = counts.get(x, 0) + 1
+    top = max(counts.values())
+    tied = [x for x, c in counts.items() if c == top]
+    return min(tied, key=lambda x: rank(RAW_TO_SCENARIO.get(x, DEFAULT_SCENARIO)))
 
 
 def step(state: Optional[Dict[str, Any]], raw_regime: Optional[str], consensus_stance: Optional[str], now: float) -> Tuple[Dict[str, Any], Optional[str]]:
     """Tek okuma (saf): yeni durum ve (değiştiyse) önceki senaryo. Defansa anında, atağa onaylı geçiş."""
     st = dict(state or new_state(now))
     st["history"] = list(st.get("history") or [])
+    rec = [list(r) for r in (st.get("recent") or [])]
+    if raw_regime and (not rec or now - float(rec[-1][0]) >= RAW_SAMPLE_S):
+        rec = (rec + [[round(now, 1), str(raw_regime).upper()]])[-SMOOTH_N:]
+    st["recent"] = rec
     cur = st.get("scenario") if st.get("scenario") in SCENARIOS else DEFAULT_SCENARIO
-    tgt, why = target_for(raw_regime, consensus_stance)
+    smooth = smoothed_raw(rec, raw_regime)
+    tgt, why = target_for(smooth, consensus_stance)
+    if smooth and raw_regime and str(smooth).upper() != str(raw_regime).upper():
+        why += f" (son {len(rec)} okumanın çoğunluğu; anlık okuma {str(raw_regime).upper()})"
     # ölü kedi sıçraması kalkanı: çöküşten sonra kilit süresince en fazla TOPARLANMA
     crash_ts = float(st.get("crash_ts") or 0.0)
     if crash_ts and now - crash_ts < POST_CRASH_LOCK_S and rank(tgt) > rank("TOPARLANMA"):
