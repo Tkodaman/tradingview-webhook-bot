@@ -479,7 +479,8 @@ class ExperienceMemoryEngine:
                 if consecutive_loss_count >= 2:
                     if time_since_last < 24 * 3600:
                         rem_hours = round((24 * 3600 - time_since_last) / 3600, 1)
-                        logger.warning(f"🛡️ [TOKSİK KARANTİNA] {symbol} {consecutive_loss_count} ardışık stop! 24 saat tam kilit devrede. Kalan süre: {rem_hours} saat.")
+                        from services.risk_engine.session_guards import warn_throttled   # karar aynı; log sembol başına 15 dk'da bir
+                        warn_throttled(logger, "TOKSİK KARANTİNA", symbol, f"🛡️ [TOKSİK KARANTİNA] {symbol} {consecutive_loss_count} ardışık stop! 24 saat tam kilit devrede. Kalan süre: {rem_hours} saat.")
                         return {
                             "is_safe": False,
                             "confidence_modifier": -100.0,
@@ -490,7 +491,8 @@ class ExperienceMemoryEngine:
                 # Tek zarar durumunda 6 Saatlik İntikam Yasağı (Cooldown)
                 elif time_since_last < 6 * 3600:
                     rem_hours = round((6 * 3600 - time_since_last) / 3600, 1)
-                    logger.warning(f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {rem_hours} saat.")
+                    from services.risk_engine.session_guards import warn_throttled
+                    warn_throttled(logger, "COOLDOWN YASAĞI", symbol, f"🛡️ [COOLDOWN YASAĞI] {symbol} zararla kapandı. İntikam işlemi engelleniyor. Kalan süre: {rem_hours} saat.")
                     return {
                         "is_safe": False,
                         "confidence_modifier": -100.0,

@@ -515,7 +515,8 @@ class TradingViewAutoStrategyRunner:
             _now_tr_h = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=3))).hour
             if 0 <= _now_tr_h < 9:
                 _council_lot_mult = min(_council_lot_mult, 0.50)
-                logger.info(f"🌙 [GECE MODU] {sym} TRT={_now_tr_h:02d}h — düşük likidite. Max lot %50.")
+                from services.risk_engine.session_guards import warn_throttled
+                warn_throttled(logger, "GECE MODU", sym, f"🌙 [GECE MODU] {sym} TRT={_now_tr_h:02d}h — düşük likidite. Max lot %50.", every_s=3600, level="info")
 
             # K4: Temiz setup ödülü — erken birikim (FLOW/PENDLE tipi)
             if 50.0 <= rsi <= 65.0 and cmf >= 0.20:
@@ -557,7 +558,8 @@ class TradingViewAutoStrategyRunner:
             # Sembol toksik blok (korunur — 24 saat gerçek zarar koruması)
             sym_paused, sym_pause_reason = consecutive_loss_breaker.is_trading_paused(symbol=sym)
             if sym_paused:
-                logger.warning(f"🛡️ [TOKSİK KARANTİNA - LOSS BREAKER] {sym} bloklu: {sym_pause_reason}")
+                from services.risk_engine.session_guards import warn_throttled
+                warn_throttled(logger, "KARANTİNA-LB", sym, f"🛡️ [TOKSİK KARANTİNA - LOSS BREAKER] {sym} bloklu: {sym_pause_reason}")
                 continue
 
             # MEMORY SHIELD: 24 Saatlik Toksik Karantina ve Ardışık Zarar Kilidi
@@ -570,7 +572,8 @@ class TradingViewAutoStrategyRunner:
             mem_check = experience_memory_engine.evaluate_signal_against_memory(sym, "BUY", indicators_map, dynamic_regime)
             if not _paper_lane and not mem_check.get("is_safe", True):
                 mem_reason = mem_check.get("reason", "Hafıza Karantinası")
-                logger.warning(f"🛡️ [TOKSİK KARANTİNA - MEMORY ENGINE] {sym} alım engellendi: {mem_reason}")
+                from services.risk_engine.session_guards import warn_throttled   # karar aynı; log sembol başına 15 dk'da bir
+                warn_throttled(logger, "KARANTİNA-MEM", sym, f"🛡️ [TOKSİK KARANTİNA - MEMORY ENGINE] {sym} alım engellendi: {mem_reason}")
                 continue
 
             # (PORTFOLIO CAP KONTROLÜ AŞAĞIYA TAŞINDI - DÜŞÜNCE AKIŞI KESİLMESİN DİYE)
@@ -1388,10 +1391,11 @@ class TradingViewAutoStrategyRunner:
 
                 # 🌙 EKLENTİ 1.5: ASYA GECE KİLİDİ (NOCTURNAL FLASH CRASH GUARD - TSİ 02:00 - 05:00)
                 # Otopsi Raporu: Asya likidasyon şelalesi TSİ 02:30 - 04:30 arasında gerçekleşir.
-                is_major_coin = sym in ["BTCUSDT", "ETHUSDT", "BTC", "ETH"]
-                is_night_hour = (2 <= now_tr.hour < 5)
-                if is_night_hour and is_crypto and not is_major_coin:
-                    logger.warning(f"🌙 [NIGHT LOCK] {sym} Gece seansında (TSİ {now_tr.strftime('%H:%M')}). Asya likidasyon şoku riski nedeniyle YENİ ALIM KİLİTLİ. Nakit korundu!")
+                # TEK KAYNAK (order_router ile aynı kural; eskiden burada yalnız altcoin, orada + düşük hacimli majör vardı)
+                from services.risk_engine.session_guards import nocturnal_block, warn_throttled
+                _nb = nocturnal_block(sym, is_crypto, vol_ratio, now_tr.hour)
+                if _nb:
+                    warn_throttled(logger, "NIGHT LOCK", sym, f"🌙 [NIGHT LOCK] {sym} Gece seansında (TSİ {now_tr.strftime('%H:%M')}): {_nb[1]}. YENİ ALIM KİLİTLİ. Nakit korundu!")
                     is_buy_signal = False
                     try:
                         bot_thought_stream.add_throttled("🌙 GECE KİLİDİ", sym, f"TSİ {now_tr.strftime('%H:%M')} Asya likidasyon şoku penceresi. Altcoinlerde flash crash tuzakları nedeniyle yeni alım kilitli, nakit korundu.", "WARNING", cooldown_sec=600)

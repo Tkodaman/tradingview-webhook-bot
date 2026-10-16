@@ -48,7 +48,7 @@ ENTRY_ACTIONS = ("BUY", "LONG")
 EXIT_ACTIONS = ("SELL", "CLOSE", "FLAT")
 
 # Gece kilidinde BTC/ETH majörleri hacim teyidiyle serbesttir (altcoinler değil).
-NIGHT_LOCK_MAJORS = {"BTCUSDT", "ETHUSDT", "BTC", "ETH", "BTCTRY", "ETHTRY"}
+from services.risk_engine.session_guards import NIGHT_LOCK_MAJORS  # noqa: F401  (tek kaynak; geriye uyumluluk için ad korunur)
 
 # Minimum NET ödül/risk: bunun altı maliyetler sonrası beklenen değeri negatif yapar.
 HARD_FLOOR_NET_RR = 1.0
@@ -542,13 +542,12 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     is_crypto_market = market == "CRYPTO"
     clean_sym = sym_upper
 
-    if is_crypto_market and 2 <= trt_hour < 5:
-        if clean_sym not in NIGHT_LOCK_MAJORS:
-            logger.warning(f"🌙 [NIGHT LOCK] {signal.symbol} gece seansında (TSİ {now_trt.strftime('%H:%M')}). Altcoin YENİ ALIM KİLİTLİ.")
-            return _strict_rejection(signal, "NOCTURNAL_FLASH_CRASH_GUARD: 02:00-05:00 TRT Altcoin Gece Kilidi Aktif")
-        if _ind(signal, "volume_ratio", default=0.0) < 1.2:
-            logger.warning(f"🌙 [NIGHT LOCK] {signal.symbol} gece seansında yetersiz hacim. Majör koin reddedildi.")
-            return _strict_rejection(signal, "NOCTURNAL_LOW_VOLUME_TRAP")
+    # TEK KAYNAK: services/risk_engine/session_guards.nocturnal_block (auto_runner da aynısını çağırır)
+    from services.risk_engine.session_guards import nocturnal_block, warn_throttled
+    _nb = nocturnal_block(clean_sym, is_crypto_market, _ind(signal, "volume_ratio", default=0.0), trt_hour)
+    if _nb:
+        warn_throttled(logger, "NIGHT LOCK", clean_sym, f"🌙 [NIGHT LOCK] {signal.symbol} gece seansında (TSİ {now_trt.strftime('%H:%M')}): {_nb[1]}. YENİ ALIM KİLİTLİ.")
+        return _strict_rejection(signal, _nb[0])
 
     # 05:00 - 09:00 TRT: Sabah seansı sığ likidite kalkanı (kripto)
     if is_crypto_market and 5 <= trt_hour < 9:

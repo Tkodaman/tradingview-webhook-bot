@@ -29,6 +29,11 @@ ok("TABAN: yalnız podyum-uygun, sırayla", [r["symbol"] for r in R.pick_taban(b
 ok("SIRA_İLK4: bayraktan bağımsız ilk 4", [r["symbol"] for r in R.pick_sira(board)] == ["A", "B", "C", "D"])
 ok("ULAŞILIR: yavaş/sessiz/geç elenir", [r["symbol"] for r in R.pick_ulasilir(board)] == ["D", "E", "F", "G"])
 ok("DİP_EĞİMİ: düşen gün + düşük RSI + negatif CMF önde", [r["symbol"] for r in R.pick_dip(board)][:2] == ["E", "F"])
+board2 = [row("P", 3, T0, peak_dd=0.9), row("Q", 1, T0, peak_dd=0.1), row("R", 2, T0, peak_dd=0.5, atr_pct=0.3),
+          row("S", 4, T0, runway_real=3.0), row("U", 5, T0, runway_real=1.6), row("V", 6, T0, runway_real=2.5, vol=0.5)]
+ok("GERİ_ÇEKİLMİŞ: dd>=0.4 ve ulaşılabilir, en derin önce", [r["symbol"] for r in R.pick_geri_cekilmis(board2)] == ["P"])
+ok("TEMİZ_YOL: yol>=1.5 ve ulaşılabilir, en açık önce", [r["symbol"] for r in R.pick_temiz_yol(board2)] == ["S", "U"])
+ok("yeni varyantlar turnuvada", "GERİ_ÇEKİLMİŞ" in R.VARIANTS and "TEMİZ_YOL" in R.VARIANTS)
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))
 

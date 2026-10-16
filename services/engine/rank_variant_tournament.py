@@ -33,7 +33,7 @@ KEEP_S = 14 * 86400.0
 MAX_FETCH_PER_RUN = 220
 PODIUM_N = 4
 PROMOTE_MIN_N = 30
-STATE_VERSION = 2              # v2: ailesiz etiketler tamamlanır (v1 kovalarında duruş hep KANIT_YOK'tu -> yeniden hesaplanır)
+STATE_VERSION = 3              # v3: erken sezgi varyantları (GERİ_ÇEKİLMİŞ, TEMİZ_YOL) eklendi -> kovalar yeniden hesaplanır
 CREATED_TS = 1792154400.0     # 2026-10-16 12:40 UTC: bu andan önceki kovalar 'geriye' (örneklem içi)
 
 
@@ -79,8 +79,25 @@ def pick_dip(rows):          # dip eğimi: ulaşılabilir varlıklarda düşen g
     return _top([r for r in rows if _reachable(r)], lambda r: (-_dip_key(r), _rank(r)))
 
 
+# ERKEN SEZGİ (kullanıcı onayı 2026-10-16): ölçümde en üst beşte-birlik dilimler -> peak_dd >= 0.418: isabet %26,
+# runway_real >= 1.56: %27 (tek rejim, örneklem içi). Eşikler o dilimlerin alt sınırıdır; ileri kovalarla doğrulanır.
+PULLBACK_MIN_DD = 0.4
+RUNWAY_MIN = 1.5
+
+
+def pick_geri_cekilmis(rows):    # zirveden geri çekilmiş (henüz tepede değil), ulaşılabilir; en derin geri çekilme önce
+    return _top([r for r in rows if _reachable(r) and (_f(r.get("peak_dd"), 0.0) or 0.0) >= PULLBACK_MIN_DD],
+                lambda r: (-(_f(r.get("peak_dd"), 0.0) or 0.0), _rank(r)))
+
+
+def pick_temiz_yol(rows):        # önünde gerçek yol (ATR + duvarlar) açık, ulaşılabilir; en açık yol önce
+    return _top([r for r in rows if _reachable(r) and (_f(r.get("runway_real"), 0.0) or 0.0) >= RUNWAY_MIN],
+                lambda r: (-(_f(r.get("runway_real"), 0.0) or 0.0), _rank(r)))
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
+    "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
 }
 
 
