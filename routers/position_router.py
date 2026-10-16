@@ -58,6 +58,20 @@ def toggle_auto_trade(req: AutoTradeToggleRequest):
     return {"status": "success", "message": f"Tam Otonom Mod {status_str} konuma getirildi."}
 
 
+def _attach_backup_stops(active_list):
+    """Gerçek TR pozisyonlarına borsadaki yedek stop bilgisini ekle (panel/Telegram: 'borsada koruma var mı?')."""
+    try:
+        live = [p for p in live_trade_manager.positions.values()
+                if p.status == "OPEN" and not getattr(p, "is_paper", False) and getattr(p, "backup_stop_order_id", None)]
+        for d in active_list:
+            lp = next((p for p in live if str(p.symbol).upper() == str(d.get("symbol", "")).upper()), None)
+            if lp is not None:
+                d["backup_stop_price"] = float(getattr(lp, "backup_stop_price", 0.0) or 0.0)
+                d["backup_stop_qty"] = float(getattr(lp, "backup_stop_qty", 0.0) or 0.0)
+    except Exception:
+        pass
+
+
 @router.get("/active")
 def get_active_positions():
     """
@@ -384,6 +398,7 @@ def get_active_positions():
                 crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in active_list if p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT")))
                 binance_cash = max(0.0, round(binance_budget_limit - crypto_invested, 2))
                 
+                _attach_backup_stops(active_list)
                 result = {
                     "account_balance": round(effective_balance, 2),
                     "available_cash": round(real_available_cash, 2),
@@ -432,6 +447,7 @@ def get_active_positions():
             p_dict["currency"] = "TRY" if is_binance_tr else "USD"
             p_dict["currency_symbol"] = "₺" if is_binance_tr else "$"
             active_list.append(p_dict)
+    _attach_backup_stops(active_list)
     result = {
         "account_balance": round(live_trade_manager.account_balance, 2),
         "available_cash": round(live_trade_manager.available_cash, 2),

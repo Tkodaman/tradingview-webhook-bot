@@ -388,141 +388,102 @@ async def job_thought_stream_reporter(context: ContextTypes.DEFAULT_TYPE):
     # Kullanıcı direktifi doğrultusunda Telegram bildirim kirliliğini önlemek için tamamen susturuldu.
     return
 
-async def job_15m_quarterly_report(context: ContextTypes.DEFAULT_TYPE):
-    """
-    15 DAKİKALIK DÜZENLİ OTONOM KOKPİT RAPORU
-    Kullanıcı Direktifi: 'telegram bot çok fazla msj var... seyrelt, uygun varlık gruplardaki muazzam fırsatlar ve 15 dk bir rapor'
-    """
-    if not ALLOWED_CHAT_ID or is_flood_limited(): return
+DIGEST_STATE_FILE = os.path.join("data", "telegram_digest_state.json")
+
+
+def _digest_state_load() -> dict:
     try:
-        import os
-        import requests
-        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
-        
-        # 1. Canlı Piyasa & Fırsatlar
-        matrix_res = await asyncio.to_thread(requests.get, f"{api_url}/api/market/live-matrix", timeout=15)
-        grouped = matrix_res.json().get("grouped", {}) if matrix_res.status_code == 200 else {}
-        
-        # 2. Canlı Kasa & Pozisyonlar
-        stream_res = await asyncio.to_thread(requests.get, f"{api_url}/api/market/live-stream", timeout=15)
-        stream_data = stream_res.json() if stream_res.status_code == 200 else {}
-        
-        # 3. Darwin Arena Telemetrisi
-        arena_res = await asyncio.to_thread(requests.get, f"{api_url}/api/analytics/darwin-arena", timeout=15)
-        arena_data = arena_res.json() if arena_res.status_code == 200 else {}
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
 
-        # Filtre: Sadece kaliteli, hacmi yüksek, XR >= 1.20 ve yükselen muazzam fırsatlar
-        toxic_keywords = ["FDUSD", "USDC", "TUSD", "BUSD", "DAI", "PAXG", "USDTUSD", "HYPER", "EURUSD", "GBPUSD", "DOWN", "UP", "BULL", "BEAR"]
-        def _filter_elite(items, is_crypto=False):
-            valid = []
-            for a in items:
-                sym = str(a.get("symbol", "")).upper()
-                if is_crypto and (not sym.endswith("USDT") or any(t in sym for t in toxic_keywords)):
-                    continue
-                score = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
-                chg = float(a.get("change_pct", 0) or 0)
-                vol_r = float(a.get("volume_ratio", 1.0) or 1.0)
-                xr = float(a.get("xray_ratio", 1.0) or 1.0)
-                
-                # Gerçekten yükselecek elit fırsat filtresi:
-                if score >= 60 and chg > 0 and (vol_r >= 1.8 or xr >= 1.15):
-                    valid.append(a)
-            valid.sort(key=lambda x: float(x.get("confidence", x.get("confidence_score", 0)) or 0), reverse=True)
-            return valid[:3]
 
-        crypto_elite = _filter_elite(grouped.get("CRYPTO", []), is_crypto=True)
-        nasdaq_elite = _filter_elite(grouped.get("NASDAQ", []))
-        bist_elite = _filter_elite(grouped.get("BIST", []))
+def _digest_state_save(state: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(DIGEST_STATE_FILE), exist_ok=True)
+        tmp = DIGEST_STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False)
+        os.replace(tmp, DIGEST_STATE_FILE)
+    except Exception as e:
+        logger.warning(f"[TELEGRAM ÖZET] durum kaydedilemedi: {e}")
 
-        # 4. VCP / Flash Impulse Lideri Taraması (STX / CRM Şablonu)
-        all_candidates_flat = (grouped.get("CRYPTO", []) + grouped.get("NASDAQ", []) + grouped.get("BIST", []))
-        vcp_candidates = []
-        for cand in all_candidates_flat:
-            c_sym = str(cand.get("symbol", "")).upper()
-            if any(t in c_sym for t in toxic_keywords): continue
-            c_vol = float(cand.get("volume_ratio", 1.0) or 1.0)
-            c_chg = float(cand.get("change_pct", 0) or 0)
-            c_cmf = float(cand.get("cmf", 0) or 0)
-            c_xr = float(cand.get("xray_ratio", 1.0) or 1.0)
-            if c_vol >= 3.5 and c_chg > 0 and (c_cmf > 0.05 or c_xr >= 1.15):
-                vcp_candidates.append(cand)
-        vcp_candidates.sort(key=lambda x: float(x.get("volume_ratio", 0) or 0), reverse=True)
-        vcp_leader = vcp_candidates[0] if vcp_candidates else None
 
-        # Rapor Metnini Hazırla
-        from datetime import datetime, timezone, timedelta
-        trt_now = datetime.now(timezone(timedelta(hours=3))).strftime("%H:%M")
-        
-        open_pos_count = stream_data.get("open_positions_count", 0)
-        equity = float(stream_data.get("account_balance", 0) or 0)
-        pnl = float(stream_data.get("realized_pnl", 0) or 0)
-        
-        msg = f"⏱️ *15 DAKİKALIK OTONOM KARARGAH RAPORU* ({trt_now} TRT)\n"
-        msg += f"───────────────────────\n"
-        msg += f"💼 *Kasa:* {open_pos_count} Açık Pozisyon | Bakiye: ${equity:,.2f} | PnL: ${pnl:+,.2f}\n"
-        
-        # Darwin Arena Gladyatör Lideri
-        champ = arena_data.get("all_time_stats", {}).get("current_champion", "ZROUSDT")
-        wr = arena_data.get("all_time_stats", {}).get("average_win_rate_pct", 65)
-        msg += f"⚔️ *Darwin Gladyatör:* `{champ}` | İsabet: %{wr}\n"
-
-        # 💎 VCP / FLASH IMPULSE LİDERİ ROZETİ (Varsa en tepeye yerleştir)
-        if vcp_leader:
-            vl_sym = vcp_leader.get("symbol")
-            vl_chg = float(vcp_leader.get("change_pct", 0) or 0)
-            vl_vol = float(vcp_leader.get("volume_ratio", 1.0) or 1.0)
-            vl_cmf = float(vcp_leader.get("cmf", 0) or 0)
-            vl_xr = float(vcp_leader.get("xray_ratio", 1.0) or 1.0)
-            msg += f"───────────────────────\n"
-            msg += f"💎 *VCP / FLASH IMPULSE LİDERİ:* `{vl_sym}` (+%{vl_chg:.2f})\n"
-            msg += f"• Hacim: {vl_vol:.1f}x Patlama | CMF: {vl_cmf:+.2f} | XR: {vl_xr:.2f} (Yay Kırıldı!)\n"
-        
-        msg += f"───────────────────────\n"
-        msg += f"🚀 *YÜKSELİŞTEKİ MUAZZAM FIRSATLAR*\n"
-        
-        has_elite = False
-        if crypto_elite:
-            has_elite = True
-            msg += "\n🪙 *Kripto Seçkisi:*\n"
-            for a in crypto_elite:
-                c_sym = a.get("symbol")
-                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
-                c_chg = float(a.get("change_pct", 0) or 0)
-                c_vol = float(a.get("volume_ratio", 1.0) or 1.0)
-                c_hdf = a.get("hedef_price", a.get("target_price", "N/A"))
-                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f} | Hacim: {c_vol:.1f}x | Hdf: ${c_hdf}\n"
-                
-        if nasdaq_elite:
-            has_elite = True
-            msg += "\n🦅 *US NASDAQ Seçkisi:*\n"
-            for a in nasdaq_elite:
-                c_sym = a.get("symbol")
-                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
-                c_chg = float(a.get("change_pct", 0) or 0)
-                c_vol = float(a.get("volume_ratio", 1.0) or 1.0)
-                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f} | Hacim: {c_vol:.1f}x\n"
-                
-        if bist_elite:
-            has_elite = True
-            msg += "\n🇹🇷 *BIST 100/30 Seçkisi:*\n"
-            for a in bist_elite:
-                c_sym = a.get("symbol")
-                c_sc = float(a.get("confidence", a.get("confidence_score", 0)) or 0)
-                c_chg = float(a.get("change_pct", 0) or 0)
-                msg += f"• *{c_sym}* (+%{c_chg:.2f}) | Skor: %{c_sc:.0f}\n"
-
-        if not has_elite:
-            msg += "\n*Piyasa sakin:* Yüksek teyitli (skor >= 60, hacim >= 1.8x) yeni füze adayı yok. Kasa korunuyor.\n"
-
+async def _send_html(context, text: str) -> bool:
+    try:
+        await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=text, parse_mode="HTML", disable_web_page_preview=True)
+        return True
+    except Exception as exc:
+        exc_str = str(exc)
+        if "Flood control" in exc_str or "Retry in" in exc_str or "429" in exc_str:
+            m = re.search(r"Retry in (\d+)", exc_str)
+            register_flood_cooldown(int(m.group(1)) if m else 300)
+            return False
         try:
-            await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg, parse_mode="Markdown")
+            import re as _re
+            await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=_re.sub(r"<[^>]+>", "", text))
+            return True
         except Exception:
-            try:
-                await context.bot.send_message(chat_id=ALLOWED_CHAT_ID, text=msg)
-            except Exception:
-                pass
+            return False
+
+
+async def job_position_events(context: ContextTypes.DEFAULT_TYPE):
+    """30 sn: gerçek pozisyon olayları (yeni / stop yükseldi / iz süren / başa-baş / stopa-hedefe yakın / kapandı) ANLIK;
+    kâğıt olaylar özete biriktirilir. Durum diskte: restart sonrası 'yeni pozisyon' seli olmaz."""
+    if not ALLOWED_CHAT_ID or is_flood_limited():
+        return
+    try:
+        from services.engine import telegram_digest as TD
+        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
+        res = await asyncio.to_thread(requests.get, f"{api_url}/api/positions/active", timeout=15)
+        if res.status_code != 200:
+            return
+        data = res.json()
+        state = _digest_state_load()
+        prev = state.get("positions")
+        live, paper, new_pos = TD.diff_positions(prev or {}, data.get("active_positions", []), data.get("history", []),
+                                                 first_run=prev is None)
+        if live:
+            if not await _send_html(context, "\n\n".join(live[:8])):
+                return                                                  # gönderilemedi: durum ilerletilmez, sonraki turda yeniden denenir
+        state["positions"] = new_pos
+        if paper:
+            state["paper_events"] = (state.get("paper_events") or []) + paper
+            state["paper_events"] = state["paper_events"][-30:]
+        _digest_state_save(state)
+    except Exception as e:
+        logger.warning(f"[TELEGRAM OLAY] hata: {e}")
+
+
+async def job_15m_quarterly_report(context: ContextTypes.DEFAULT_TYPE):
+    """15 dk KARARGAH ÖZETİ (gerçek veri, LLM yok): kasa + borsa yedek stopları, podyum ve neden girilmediği, turnuva/senaryo.
+    İçerik değişmediyse GÖNDERİLMEZ (en geç 60 dk'da bir). Eski rapor 404 dönen bir uçtan kasayı '0 pozisyon $0' okuyordu."""
+    if not ALLOWED_CHAT_ID or is_flood_limited():
+        return
+    try:
+        from services.engine import telegram_digest as TD
+        from datetime import datetime as _dt, timezone as _tz, timedelta as _tdl
+        api_url = os.getenv("API_URL", "http://127.0.0.1:8000")
+        pos_res = await asyncio.to_thread(requests.get, f"{api_url}/api/positions/active", timeout=15)
+        mat_res = await asyncio.to_thread(requests.get, f"{api_url}/api/market/live-matrix", timeout=20)
+        tru_res = await asyncio.to_thread(requests.get, f"{api_url}/api/engine/system-truth", timeout=15)
+        positions = pos_res.json().get("active_positions", []) if pos_res.status_code == 200 else []
+        grouped = mat_res.json().get("grouped", {}) if mat_res.status_code == 200 else {}
+        truth = tru_res.json() if tru_res.status_code == 200 else {}
+        state = _digest_state_load()
+        label = _dt.now(_tz(_tdl(hours=3))).strftime("%H:%M TSİ")
+        text, dstate = TD.build_digest(positions, grouped, truth, state.get("digest") or {}, state.get("paper_events") or [],
+                                       tz_label=label)
+        if text and await _send_html(context, text):
+            state["digest"] = dstate
+            state["paper_events"] = []
+            _digest_state_save(state)
     except Exception as e:
         logger.warning(f"15m Rapor Hatası: {e}")
+
+
 async def job_veto_checker(context: ContextTypes.DEFAULT_TYPE):
     if not ALLOWED_CHAT_ID or not os.path.exists(PENDING_TRADES_FILE) or is_flood_limited(): return
     try:
@@ -1297,6 +1258,8 @@ def main() -> None:
     job_queue.run_repeating(job_thought_stream_reporter, interval=30, first=10)
     # 15 Dakikalık Otonom Karargah Raporu (Her 15 Dakikada Bir -> 900 saniye)
     job_queue.run_repeating(job_15m_quarterly_report, interval=900, first=15)
+    # Gerçek pozisyon olayları (stop/iz/hedef/kapanış): 30 sn, durum diskte (tekrar yok)
+    job_queue.run_repeating(job_position_events, interval=30, first=20)
     # Veto Checker (Her 30 saniyede bir pending_trades dosyasını tarar)
     job_queue.run_repeating(job_veto_checker, interval=30, first=15)
     # 20 MB Hafıza ve Geçmiş Bekçisi (Her 60 Saniyede Bir Denetim & Sıfırlama)
