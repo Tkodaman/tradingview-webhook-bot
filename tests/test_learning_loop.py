@@ -181,6 +181,17 @@ def test_ranker_race_on_audit():
     rep = a.ranker_report()
     assert rep["RS"]["avg_alpha_pct"] > 0 > rep["ROUTER"]["avg_alpha_pct"], rep
     assert rep["RS"]["vs_ROUTER_mean"] > 0 and "RANDOM" in rep and "CATALYST_FIRST" in rep
+    # Havuz router'ın puanladığı TÜM sakin varlıklar (canlıda rütbe>=2 dalga başına 0-6 idi -> yarış n=1'de kaldı)
+    b, _ = mkarena()
+    rows_t1 = {s: [r[0], r[1], 1] + r[3:] for s, r in rows.items()}
+    b.cycle_ctx["CYC2"] = {"ts": NOW, "picked": [], "rows": rows_t1}
+    b.track(ticks, NOW + 7300)
+    assert b.ranker_report()["ROUTER"]["n"] == 1, "tier-1 havuz da yarışa girer"
+    # Piyasa kapalıyken (fiyatlar donuk) kıyas yapılmaz
+    c, _ = mkarena()
+    c.cycle_ctx["CYC3"] = {"ts": NOW, "picked": [], "rows": rows}
+    c.track({s: dict(t, price=10.0) for s, t in ticks.items()}, NOW + 7300)
+    assert "ROUTER" not in c.ranker_report(), "donuk fiyatla sahte örnek yok"
     # ölçülemeyen alan: sıralayıcı havuzdan dışlanır (uydurma yok)
     keys = R.DarwinArenaRotation._ranker_keys([10.0, "CRYPTO", 3, "X", 0, 0, 0, 50, 1, 0], "C", "S")
     assert keys["ROUTER"] is None and keys["RS"] is None and keys["SQUEEZE"] is None and keys["RANDOM"] is not None

@@ -3044,7 +3044,7 @@
                                     <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                                         <b style="color:#f8fafc; font-size:14px; letter-spacing:0.5px;">${p.symbol}</b> 
                                         ${p.session_badge ? `<span style="font-size:9px; background:rgba(245,158,11,0.2); color:#f59e0b; padding:2px 4px; border-radius:4px;">${p.session_badge}</span>` : ''}
-                                        ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
+                                        ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : p.source === 'BINANCE_TR_SYNC' ? `<span title="Borsada elle alındı; bot sahiplenip SL/TP ile yönetiyor" style="font-size:9px; background:rgba(245,158,11,0.2); color:#fbbf24; padding:2px 4px; border-radius:4px;">ELLE · BOT YÖNETİR</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
                                     </div>
                                     <div style="font-size:10px; color:var(--text-muted); margin-top:2px;">${p.id.substring(0, 15)}...</div>
                                 </div>
@@ -6620,9 +6620,10 @@ document.addEventListener("DOMContentLoaded", function() {
 
             if (elPnl && elPnlBox) {
                 const pnl = stats.total_pnl != null ? stats.total_pnl : 0;
-                const pnlPct = stats.total_pnl_pct != null ? stats.total_pnl_pct : 0;
+                // Yüzdelerin toplamı (%-174 gibi) anlamsızdı: işlem başı ortalama net % gösterilir
+                const avgPct = stats.avg_pnl_pct != null ? stats.avg_pnl_pct : 0;
                 const sign = pnl > 0 ? '+' : '';
-                elPnl.innerText = `${sign}$${pnl.toFixed(2)} (${sign}%${pnlPct.toFixed(1)})`;
+                elPnl.innerText = `${sign}$${pnl.toFixed(2)} (işlem başı net ${avgPct > 0 ? '+' : ''}%${avgPct.toFixed(2)})`;
                 if (totalTrades === 0) {
                     elPnlBox.style.background = 'rgba(255, 255, 255, 0.05)';
                     elPnlBox.style.borderColor = 'rgba(255, 255, 255, 0.15)';
@@ -6807,8 +6808,8 @@ document.addEventListener("DOMContentLoaded", function() {
                         <span style="font-size:9px; color:#64748b; display:block; margin-top:2px;">(Max 24 sa)</span>
                     </td>
                     <td style="padding: 14px 12px; text-align:right; color:#94a3b8; font-size:11px; border-radius: 0 8px 8px 0;">
-                        ${t.opened_at.split(' ')[0]}<br>
-                        <span style="color:#e2e8f0; font-weight:600;">${t.opened_at.split(' ')[1]}</span>
+                        ${isNaN(openDate) ? t.opened_at.split(' ')[0] : openDate.toLocaleDateString('tr-TR', {timeZone: 'Europe/Istanbul'})}<br>
+                        <span style="color:#e2e8f0; font-weight:600;">${isNaN(openDate) ? t.opened_at.split(' ')[1] : openDate.toLocaleTimeString('tr-TR', {timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit'}) + ' TSİ'}</span>
                     </td>
                 </tr>
                 `;

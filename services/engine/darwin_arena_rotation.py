@@ -397,7 +397,12 @@ class DarwinArenaRotation:
         try:
             from services.risk_engine.market_hours import market_hours_validator as v
             q = sym if (group != "BIST" or sym.endswith(".IS")) else f"{sym}.IS"
-            return bool(v.is_market_open(q)[0])
+            ok, _msg, info = v.is_market_open(q)
+            # NASDAQ ön/sonra seansı (alpaca_extended_hours) arena için kapalı sayılır: tick fiyatı o saatlerde donuk geliyor;
+            # canlıda 52 seçim NO_MOVEMENT ile yalnız maliyet zararı yazdı, NASDAQ seçimlerinin ~%45'i RTH dışındaydı (2026-10-17 VPS).
+            if group == "NASDAQ" and (info or {}).get("session") != "REGULAR":
+                return False
+            return bool(ok)
         except Exception:
             return True       # doğrulayıcı yoksa tick'teki is_open bayrağına güven
 
@@ -684,15 +689,17 @@ class DarwinArenaRotation:
 
     def _wave_quota(self, kind: str) -> Dict[str, int]:
         q = dict(QUOTA)
-        if kind != "EXTRA":
-            return q
         rg = self._regime()
+        # Çöküş/savunma kripto tavanı HER dalgada. Eskiden rotasyon muaftı: çöküşte rotasyon kripto seçimleri n=64 (11 döngü),
+        # ort. net %-1.0, döngü-kümeli t -2.6 (2026-10-17 VPS; 2 günlük veri, yeni dönemde yeniden sınanmalı).
+        if rg.get("stance") in ("DEFENSE", "GUARD") or any(c in rg.get("regime", "") for c in CRASH_REGIMES):
+            q["CRYPTO"] = min(q["CRYPTO"], 2)
+        if kind != "EXTRA":                            # isabet kısması ve makro haber tavanı yalnız ekstra dalgada (rotasyon podyumu)
+            return q
         for g in q:
             hit = self._rolling_hit(g)
             if hit is not None and hit < 0.30:
                 q[g] = max(1, q[g] // 2)
-        if rg.get("stance") in ("DEFENSE", "GUARD") or any(c in rg.get("regime", "") for c in CRASH_REGIMES):
-            q["CRYPTO"] = min(q["CRYPTO"], 2)
         lvl = self._macro_level()
         if lvl >= 2:                                   # makro radar: haber şoku -> ekstra dalga en fazla 2'şer varlık
             q["CRYPTO"], q["NASDAQ"] = min(q["CRYPTO"], 2), min(q["NASDAQ"], 2)
@@ -1023,13 +1030,14 @@ class DarwinArenaRotation:
                 "RANDOM": float(zlib.crc32(f"{cid}|{sym}".encode()) % 100000)}
 
     def _ranker_race(self, meta: Dict[str, Any], rets: Dict[str, Dict[str, float]], cid: str) -> None:
-        """AYNI havuzda (rütbe>=2, ivmelenmemiş, getirisi ölçülmüş) router sırası ile alternatif sıralayıcıların ilk-N getirisini kıyasla.
-        Skor: top-N ortalama getiri - havuz ortalaması (alfa). Eşleştirilmiş fark ROUTER'a göre tutulur."""
+        """AYNI havuzda (router'ın puanladığı, ivmelenmemiş, getirisi ölçülmüş) router sırası ile alternatif sıralayıcıların ilk-N getirisini kıyasla.
+        Skor: top-N ortalama getiri - havuz ortalaması (alfa). Eşleştirilmiş fark ROUTER'a göre tutulur.
+        Havuz eskiden rütbe>=2 idi: canlıda dalga başına 0-6 varlık (eşik 8) -> 100 dalgada n=1, yarış fiilen ölüydü (2026-10-17 VPS ölçümü)."""
         race = self.state.setdefault("ranker_race", {})
         for g, rr in rets.items():
             pool = []
             for sym, row in meta.get("rows", {}).items():
-                if row[1] != g or sym not in rr or (row[2] is None or int(row[2] or 0) < 2):
+                if row[1] != g or sym not in rr or len(row) <= 14 or row[14] is None:
                     continue
                 if _fr.accel_reasons(row[4], row[5], row[6], g):
                     continue
@@ -1037,6 +1045,8 @@ class DarwinArenaRotation:
             n_top = RANK_TOP.get(g, 4)
             if len(pool) < max(8, 2 * n_top):
                 continue
+            if sum(1 for s_, _ in pool if abs(rr[s_]) < 1e-9) * 2 > len(pool):
+                continue                      # piyasa kapalıydı (fiyatlar donuk): sıralayıcı kıyası anlamsız
             base = statistics.fmean(rr[s_] for s_, _ in pool)
             alpha: Dict[str, float] = {}
             for name in RANKERS:

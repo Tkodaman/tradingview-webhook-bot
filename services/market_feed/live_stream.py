@@ -490,6 +490,12 @@ class LiveTradeManager:
                             f"Hedef TP: {ai_prof.target_profit_price} TRY (+%{ai_prof.target_profit_pct}) | "
                             f"Başa-Baş Aktif: {is_already_be}"
                         )
+                        # Bot bu varlık hakkında olumsuz kanıt biliyorsa (karantina/çöküş) kullanıcıya söyler; pozisyona dokunmaz.
+                        try:
+                            from services.engine.adoption_advisory import advise_adoption
+                            advise_adoption(raw_sym, entry_price, assigned_sl)
+                        except Exception as _adv_e:
+                            logger.warning(f"[ELLE ALIM DANIŞMANI] {raw_sym}: {_adv_e}")
             
             # Alpaca Market Kapalıyken Bekleyen Emirler Koruması
             pending_broker_symbols = set()

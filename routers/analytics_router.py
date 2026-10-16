@@ -179,6 +179,64 @@ async def get_ai_psychology():
 async def get_ai_correlation():
     return {"ai_analysis": "⏳ YZ Korelasyon Analizi (Hız İçin Geçici Devre Dışı)"}
 
+def _close_epoch(t: dict):
+    """Kapanış anı (UTC epoch). Arşiv 'YYYY-MM-DD HH:MM:SS UTC', hafıza 'YYYY-MM-DD HH:MM:SS' (VPS yerel saati = UTC)."""
+    from datetime import datetime, timezone
+    raw = str(t.get("closed_at") or t.get("timestamp") or "").replace("T", " ").replace(" UTC", "").strip()[:19]
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(raw[:len(fmt) + 2], fmt).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def merge_shadow_trades(arch_data: list, mem_data: list) -> list:
+    """Arşiv + deneyim hafızası; aynı kapanış (sembol + kapanış anı ±60 sn) bir kez sayılır, kronolojik.
+    Eskiden anahtar trade_id|sembol_timestamp idi: arşivde ikisi de yok -> 'SEMBOL_None' (621 kayıt 187'ye düştü) ve hafızadaki
+    aynı işlemler farklı kimlikle ikinci kez sayılıyordu (2026-10-17 VPS)."""
+    seen = {}                                   # sembol -> [kapanış epoch]
+    out = []
+    for src, rows in ((True, arch_data or []), (False, mem_data or [])):
+        for t in rows:
+            if not isinstance(t, dict):
+                continue
+            sym = str(t.get("symbol", "")).upper()
+            ep = _close_epoch(t)
+            if ep is not None:
+                prev = seen.setdefault(sym, [])
+                if any(abs(ep - p) <= 60 for p in prev):
+                    continue
+                prev.append(ep)
+            c = dict(t)
+            c["_ep"] = ep or 0.0
+            if src:
+                c["is_shadow"] = True
+                c.setdefault("timestamp", str(t.get("closed_at") or "").replace(" UTC", ""))
+            out.append(c)
+    out.sort(key=lambda x: x.pop("_ep"))
+    return out
+
+
+def _market_of(t: dict) -> str:
+    m = str(t.get("market_group") or t.get("market") or "").upper()
+    if m in ("CRYPTO", "NASDAQ", "BIST"):
+        return m
+    s = str(t.get("symbol", "")).upper()
+    return "CRYPTO" if s.endswith(("USDT", "TRY")) else "BIST" if s.endswith(".IS") else "NASDAQ"
+
+
+def _net_pct_row(t: dict) -> float:
+    """Maliyet düşülmüş getiri. Kayıtlardaki is_win TUTARSIZ (arşivde zararla kapanmış 22 işlem 'kazanç' işaretli, brüt>=0 tanımı)
+    ve pnl_pct her iki kaynakta da BRÜT; bu yüzden kazanç/ortalama tek tip buradan hesaplanır."""
+    from services.engine.loss_guard import round_trip_cost_pct
+    return float(t.get("pnl_pct", 0) or 0) - round_trip_cost_pct(_market_of(t))
+
+
+def _is_net_win_row(t: dict) -> bool:
+    return _net_pct_row(t) > 0.0
+
+
 @router.get("/shadow-summary")
 def get_shadow_summary():
     """
@@ -193,45 +251,21 @@ def get_shadow_summary():
     mem_path = BASE_DIR / "experience_memory.json"
     archive_path = BASE_DIR / "data" / "shadow_history_archive.json"
     
-    seen_ids = set()
-    trades = []
-
-    # 1. Kalıcı Gölge Arşivini Oku (Mühürlü Tarihsel Bellek)
+    arch_data, mem_data = [], []
+    # 1. Kalıcı Gölge Arşivi (Mühürlü Tarihsel Bellek)  2. Genel Deneyim Hafızası
     if archive_path.exists():
         try:
             with open(archive_path, "r", encoding="utf-8") as f:
                 arch_data = json.load(f) or []
-            for t in arch_data:
-                tid = t.get("trade_id") or f"{t.get('symbol')}_{t.get('timestamp')}"
-                if tid not in seen_ids:
-                    seen_ids.add(tid)
-                    t_copy = dict(t)
-                    t_copy["is_shadow"] = True
-                    trades.append(t_copy)
         except Exception:
             pass
-
-    # 2. Genel Deneyim Hafızasını Oku
     if mem_path.exists():
         try:
             with open(mem_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            for t in data.get("trade_history", []):
-                tid = t.get("trade_id") or f"{t.get('symbol')}_{t.get('timestamp')}"
-                if tid not in seen_ids:
-                    seen_ids.add(tid)
-                    trades.append(t)
+                mem_data = (json.load(f) or {}).get("trade_history", [])
         except Exception:
             pass
-
-    # Kronolojik sırala (En yeni en sonda)
-    def _parse_time(item):
-        ts = item.get("timestamp") or ""
-        try:
-            return ts
-        except Exception:
-            return ""
-    trades.sort(key=_parse_time)
+    trades = merge_shadow_trades(arch_data, mem_data)
 
     # TRY kotalı kayıtlar (NEAR_TRY, OP_TRY...) TL cinsinden: eskiden dolar olarak toplanıyordu (tek NEAR_TRY -1939 TL kaydı
     # özeti -$1873'e çekti; gerçek karşılığı ~-$39). Güncel USDT/TRY (<1 saat) ile çevrilir; yoksa USD'ye 0 yazılır, TL ayrı kalır.
@@ -251,13 +285,21 @@ def get_shadow_summary():
             _c["currency"] = "TRY->USD" if _rate > 0 else "TRY (kur yok, USD'ye eklenmedi)"
             trades[_i] = _c
 
-    # İstatistikleri hesapla
+    return {"trades": list(reversed(trades))[:30], "stats": summarize_shadow(trades)}
+
+
+def summarize_shadow(trades: list) -> dict:
+    """Seyir Defteri özet istatistikleri (saf; test edilebilir)."""
     total_count = len(trades)
-    win_count = len([t for t in trades if t.get("is_win") or float(t.get("pnl_amount", 0) or 0) > 0])
+    # Kazanç = maliyet düşülmüş getiri > 0. Eskiden 'is_win OR brüt>0' sayılıyordu: brüt artı / net zararlı işlemler kazanç görünüyor,
+    # panel %43.8 derken gerçek net isabet ~%11-23 idi (2026-10-17 VPS ölçümü).
+    win_count = len([t for t in trades if _is_net_win_row(t)])
     loss_count = total_count - win_count
     win_rate = round((win_count / total_count * 100.0), 1) if total_count > 0 else 0.0
     total_pnl = round(sum(float(t.get("pnl_amount", 0) or 0) for t in trades), 2)
     total_pnl_pct = round(sum(float(t.get("pnl_pct", 0) or 0) for t in trades), 2)
+    # yüzdelerin toplamı anlamsız (%-174 gibi): işlem başı ortalama NET %
+    avg_pnl_pct = round(sum(_net_pct_row(t) for t in trades) / total_count, 3) if total_count else 0.0
 
     total_gain = sum(float(t.get("pnl_amount", 0) or 0) for t in trades if float(t.get("pnl_amount", 0) or 0) > 0)
     total_loss = abs(sum(float(t.get("pnl_amount", 0) or 0) for t in trades if float(t.get("pnl_amount", 0) or 0) < 0))
@@ -269,19 +311,16 @@ def get_shadow_summary():
     else:
         success_index = round(min(100.0, max(0.0, (win_rate * 0.7) + min(profit_factor * 15.0, 30.0))), 1)
 
-    recent_trades = list(reversed(trades))[:30]
     return {
-        "trades": recent_trades,
-        "stats": {
-            "total_trades": total_count,
-            "win_count": win_count,
-            "loss_count": loss_count,
-            "win_rate": win_rate,
-            "total_pnl": total_pnl,
-            "total_pnl_pct": total_pnl_pct,
-            "profit_factor": profit_factor,
-            "success_index": success_index
-        }
+        "total_trades": total_count,
+        "win_count": win_count,
+        "loss_count": loss_count,
+        "win_rate": win_rate,
+        "total_pnl": total_pnl,
+        "total_pnl_pct": total_pnl_pct,
+        "avg_pnl_pct": avg_pnl_pct,
+        "profit_factor": profit_factor,
+        "success_index": success_index
     }
 
 @router.get("/shadow-active")

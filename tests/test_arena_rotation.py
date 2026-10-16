@@ -228,6 +228,24 @@ def test_throttle_and_defense():
     assert a._wave_quota("ROTATION")["NASDAQ"] == 4, "rotasyon kısılmaz"
     a.regime_fn = lambda: {"regime": "PANIC_CRASH", "stance": "DEFENSE"}
     assert a._wave_quota("EXTRA")["CRYPTO"] == 2
+    q = a._wave_quota("ROTATION")
+    assert q["CRYPTO"] == 2 and q["NASDAQ"] == 4, "çöküş tavanı rotasyonda da geçerli; isabet kısması rotasyona uygulanmaz"
+
+
+def test_nasdaq_extended_hours_closed_for_arena():
+    """Ön/sonra seansta NASDAQ tick'i donuk: arena seçmez (NO_MOVEMENT maliyet zararı). Kripto etkilenmez."""
+    from services.risk_engine import market_hours as MH
+    a, _ = fresh()
+    a.market_open_fn = None
+    real = MH.market_hours_validator.is_market_open
+    try:
+        MH.market_hours_validator.is_market_open = lambda s, **kw: (True, "", {"session": "POST_MARKET"})
+        assert a._is_open("NVDA", "NASDAQ") is False
+        assert a._is_open("BTCUSDT", "CRYPTO") is True
+        MH.market_hours_validator.is_market_open = lambda s, **kw: (True, "", {"session": "REGULAR"})
+        assert a._is_open("NVDA", "NASDAQ") is True
+    finally:
+        MH.market_hours_validator.is_market_open = real
 
 
 def test_extra_wave_explore_slots_extend_elite_core():
