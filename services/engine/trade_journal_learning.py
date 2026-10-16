@@ -181,9 +181,10 @@ class TradeJournalLearningEngine:
                 pnl_amount=calc_pnl_usd,
                 strategy_type="SHADOW_AUTONOMOUS"
             )
-            # 🧬 DARWİNİZM DERSİ: Gölge Arenada da 2 zarar alan tahta ardışık zarar motoruna işlenir ve 24 saat karantinaya alınır!
+            # 🧬 DARWİNİZM DERSİ: Gölge Arenada 2 zarar alan tahta sembol karantinasına alınır.
+            # shadow=True: genel zarar sayaçları/duraklama gerçek para sonuçlarına ayrılmıştır.
             from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
-            consecutive_loss_breaker.record_trade_result(symbol, calc_pnl_usd)
+            consecutive_loss_breaker.record_trade_result(symbol, calc_pnl_usd, shadow=True)
         except Exception as e:
             logger.error(f"[SHADOW TO EXPERIENCE RECORD ERROR] {e}")
 

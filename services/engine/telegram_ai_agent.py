@@ -40,6 +40,25 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 HAS_GEMINI = bool(GEMINI_API_KEY or os.getenv("GEMINI_API_KEY_1") or os.getenv("GEMINI_API_KEY_2"))
 
+# Markdown güvenlik ağı: dinamik içerik (sembol/rapor metni) Markdown'ı bozarsa 'Can't parse entities'
+# komutun yanıtını yutuyordu; aynı mesaj biçimsiz (düz metin) yeniden gönderilir. Message.reply_text de Bot.send_message'a iner.
+from telegram import Bot as _TgBot
+from telegram.error import BadRequest as _TgBadRequest
+_orig_send_message = _TgBot.send_message
+
+async def _send_message_plain_fallback(self, *args, **kwargs):
+    try:
+        return await _orig_send_message(self, *args, **kwargs)
+    except _TgBadRequest as e:
+        if kwargs.get("parse_mode") and "parse entities" in str(e).lower():
+            logger.warning(f"Markdown ayrıştırılamadı, düz metin olarak yeniden gönderiliyor: {e}")
+            kwargs = dict(kwargs)
+            kwargs["parse_mode"] = None
+            return await _orig_send_message(self, *args, **kwargs)
+        raise
+
+_TgBot.send_message = _send_message_plain_fallback
+
 # ================= 20 MB GEÇMİŞ VE BELLEK KORUMA SİSTEMİ =================
 MAX_LOG_SIZE_MB = 20.0
 MAX_LOG_SIZE_BYTES = int(MAX_LOG_SIZE_MB * 1024 * 1024)
@@ -1203,7 +1222,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 # ================================================================
 # 🔐 TIER-1 GLOBAL GÜVENLİK (AUTH MIDDLEWARE)
 # ================================================================
-AUTH_PASSWORD = "Jeliada.1907"
+AUTH_PASSWORD = os.getenv("TELEGRAM_AUTH_PASSWORD", "")  # .env'den; boşsa dışarıdan kimse giriş yapamaz (yalnız ALLOWED_CHAT_ID)
 AUTH_TIMEOUT_SEC = 12 * 3600 # 12 Saat
 
 async def auth_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1230,7 +1249,7 @@ async def auth_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not is_auth:
         user_text = update.message.text or ""
-        if user_text == AUTH_PASSWORD:
+        if AUTH_PASSWORD and user_text == AUTH_PASSWORD:
             context.user_data['is_authenticated'] = True
             context.user_data['last_activity'] = current_time
             await update.message.reply_text("🔓 *KARARGAH ERİŞİMİ ONAYLANDI*\n\nŞifreleme doğrulandı, sistem 12 saat boyunca açık kalacaktır.", parse_mode="Markdown")

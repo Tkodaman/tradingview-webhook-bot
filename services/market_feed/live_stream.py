@@ -806,6 +806,57 @@ class LiveTradeManager:
         # Kalan serbest nakitten (available) fazla alınamaz
         return min(cap, max(10.0, available * 0.95))
 
+    def _refresh_shadow_prices_rest(self, max_age_sec: float = 60.0, min_interval_sec: float = 30.0) -> int:
+        """Canlı akışta (TradingView tarayıcı ~150 sembol) olmayan/bayat kripto USDT gölge pozisyonlarının fiyatını Binance REST'ten tazeler.
+
+        Darwin arena akışta bulunmayan çiftleri (KORUBUSDT, NVDABUSDT...) seçebiliyordu: fiyat hiç gelmediği için pozisyon 24 saat
+        donuk kalıyor, TP/SL ölçülemiyor, öğrenme verisi boşa gidiyordu. Tek toplu çağrı, en fazla 30 sn'de bir; hata sessizce atlanır.
+        """
+        now = time.time()
+        if now - getattr(self, "_shadow_rest_ts", 0.0) < min_interval_sec:
+            return 0
+        need = []
+        for pos in self.shadow_positions.values():
+            if "CLOSED" in pos.status or pos.market != "CRYPTO":
+                continue
+            sym = pos.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
+            if not sym.endswith("USDT"):
+                continue
+            rec = self.market_prices.get(pos.symbol) or {}
+            ts = rec.get("last_updated_ts")
+            if float(rec.get("price") or 0.0) <= 0 or ts is None or (now - float(ts)) > max_age_sec:
+                need.append((pos.symbol, sym))
+        if not need:
+            return 0
+        self._shadow_rest_ts = now
+        try:
+            import requests
+            r = requests.get("https://api.binance.com/api/v3/ticker/price", timeout=4)
+            if r.status_code != 200:
+                return 0
+            book = {d["symbol"]: float(d["price"]) for d in r.json() if d.get("symbol") and d.get("price")}
+        except Exception as e:
+            logger.debug(f"[SHADOW REST] fiyat tazeleme atlandı: {e}")
+            return 0
+        updated = 0
+        for key, sym in need:
+            p_val = book.get(sym, 0.0)
+            if p_val <= 0:
+                continue
+            rec = dict(self.market_prices.get(key) or {})
+            rec.update({
+                "price": p_val,
+                "high": max(float(rec.get("high") or 0.0), p_val),
+                "low": min(float(rec.get("low") or p_val), p_val),
+                "market": rec.get("market") or "CRYPTO",
+                "last_updated_ts": now,
+                "source": "BINANCE_REST_SHADOW",
+            })
+            rec.setdefault("change_pct", 0.0)
+            self.market_prices[key] = rec
+            updated += 1
+        return updated
+
     def get_live_prices(self, fetch_new: bool = True) -> Dict[str, Any]:
         """
         TradingView resmi scanner sunucularından anlık gerçek piyasa fiyatlarını çeker.
@@ -852,6 +903,7 @@ class LiveTradeManager:
 
         # 1. SHADOW POSITIONS EVALUATION (O(K) Hızlı Tek Geçiş - Sıfır Darboğaz)
         if fetch_new and self.shadow_positions:
+            self._refresh_shadow_prices_rest()
             closed_any = False
             for pid, pos in list(self.shadow_positions.items()):
                 if "CLOSED" in pos.status:
@@ -1113,7 +1165,7 @@ class LiveTradeManager:
         # 🧬 DARWİNİZM DERSİ 1: 24 SAAT TOKSİK KARANTİNA KONTROLÜ (Gölge Arena Gerçek Protokol İkizidir!)
         try:
             from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker
-            is_paused, p_reason = consecutive_loss_breaker.is_trading_paused(symbol)
+            is_paused, p_reason = consecutive_loss_breaker.is_trading_paused(symbol, ignore_global=True)
             if is_paused:
                 logger.warning(f"🛡️ [SHADOW BLOCKED] {symbol} 24 saatlik karantinada! ({p_reason}). Gölge işlem açılmadı.")
                 return None

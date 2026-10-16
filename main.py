@@ -532,9 +532,7 @@ async def login_post(request: Request, username: str = Form(...), password: str 
     valid_token = None
     if username == "kodaman" and password == settings.passphrase:
         valid_token = settings.passphrase
-    elif username == "fener" and password == "1907":
-        valid_token = "guest_token_1907"
-        
+
     if valid_token:
         response = RedirectResponse(url="/", status_code=303)
         max_age = 2592000 if remember else None  # 30 days
@@ -545,7 +543,7 @@ async def login_post(request: Request, username: str = Form(...), password: str 
     try:
         from services.engine.telegram_notifier import send_telegram_message
         client_ip = request.client.host if request.client else "Bilinmeyen IP"
-        alarm_msg = f"🚨 *GÜVENLİK İHLALİ DENEMESİ!* 🚨\n\nKomutanım, Karargah Web Paneline yetkisiz bir sızma girişimi oldu!\n\nKullanılan Kullanıcı Adı: `{username}`\nKullanılan Şifre: `{password}`\nSaldırgan IP Adresi: `{client_ip}`\n\n_Sistem Bruteforce korumasıyla saldırganı yavaşlatmıştır._"
+        alarm_msg = f"🚨 *GÜVENLİK İHLALİ DENEMESİ!* 🚨\n\nKomutanım, Karargah Web Paneline yetkisiz bir sızma girişimi oldu!\n\nKullanılan Kullanıcı Adı: `{username}`\nSaldırgan IP Adresi: `{client_ip}`\n\n_Sistem Bruteforce korumasıyla saldırganı yavaşlatmıştır._"
         asyncio.create_task(send_telegram_message(alarm_msg))
     except Exception as e:
         pass
@@ -563,9 +561,9 @@ async def get_dashboard(request: Request):
     Gerçek zamanlı web kokpiti, risk analiz göstergesi ve 10-Skill AI Analist Hub.
     """
     token = request.cookies.get("auth_token")
-    if not token or token not in [settings.passphrase, "guest_token_1907"]:
+    if not token or token != settings.passphrase:
         return RedirectResponse(url="/login", status_code=303)
-        
+
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
@@ -586,9 +584,9 @@ async def get_shadow_dashboard(request: Request):
     Tier-1 Gölge Arena ve ML İç Ses (Monologue) Dashboard
     """
     token = request.cookies.get("auth_token")
-    if not token or token not in [settings.passphrase, "guest_token_1907"]:
+    if not token or token != settings.passphrase:
         return RedirectResponse(url="/login", status_code=303)
-        
+
     return templates.TemplateResponse(
         request=request,
         name="shadow_dashboard.html",

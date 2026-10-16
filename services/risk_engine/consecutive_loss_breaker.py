@@ -73,15 +73,19 @@ class ConsecutiveLossBreaker:
             self.last_reset_date = today
             self._save_state()
 
-    def is_trading_paused(self, symbol: Optional[str] = None) -> tuple[bool, str]:
-        """Alimlar duraklami mi? (Global veya sembol bazli)"""
+    def is_trading_paused(self, symbol: Optional[str] = None, ignore_global: bool = False) -> tuple[bool, str]:
+        """Alimlar duraklami mi? (Global veya sembol bazli)
+
+        ignore_global=True: gölge arena (kâğıt) sorgusu — gerçek paranın genel duraklaması yalnız
+        sembol karantinasını geçerli bırakır (arena öğrenme alanıdır, para riski yok).
+        """
         self._midnight_reset_check()
         now = time.time()
 
-        if self.pause_until > now:
+        if self.pause_until > now and not ignore_global:
             remaining_min = int((self.pause_until - now) / 60)
             return True, f"{self.pause_reason} ({remaining_min} dakika kaldi)"
-        
+
         if self.pause_until > 0 and self.pause_until <= now:
             logger.info("[LOSS BREAKER] Duraklama suresi doldu. Islemler yeniden aktif.")
             self.pause_until = 0.0
@@ -100,21 +104,29 @@ class ConsecutiveLossBreaker:
 
         return False, ""
 
-    def record_trade_result(self, symbol: str, pnl: float):
-        """Her kapanan pozisyonu kaydet ve gerekirse duraklat."""
+    def record_trade_result(self, symbol: str, pnl: float, shadow: bool = False):
+        """Her kapanan pozisyonu kaydet ve gerekirse duraklat.
+
+        shadow=True (gölge arena, kâğıt): yalnız sembol karantinası beslenir; genel ardışık/günlük
+        zarar sayaçları ve genel duraklama gerçek para sonuçlarına ayrılmıştır (arena 650+ işlemle
+        günlük 5 zarar bütçesini dolduruyor, gerçek alımları ve arenanın kendisini kilitliyordu).
+        """
         self._midnight_reset_check()
         now = time.time()
 
         if pnl < 0:
-            self.consecutive_losses += 1
-            self.daily_losses += 1
+            if not shadow:
+                self.consecutive_losses += 1
+                self.daily_losses += 1
             self.symbol_losses[symbol] = self.symbol_losses.get(symbol, 0) + 1
 
-            logger.warning(f"[LOSS BREAKER] {symbol} zarar kapandi. Arka arkaya zarar: {self.consecutive_losses}, Gunluk toplam: {self.daily_losses}")
+            logger.warning(f"[LOSS BREAKER] {symbol} zarar kapandi{' (gölge)' if shadow else ''}. Arka arkaya zarar: {self.consecutive_losses}, Gunluk toplam: {self.daily_losses}")
 
             # KONSEY P2 DÜZELTMESİ: Eşikler DB analizine göre kalibre edildi
             # Gerçek oturum boyutu: 6-8 işlem → günlük 5 zarar = %75 kayıp oturumu
-            if self.daily_losses >= 5:
+            if shadow:
+                pass
+            elif self.daily_losses >= 5:
                 duration_seconds = 2 * 3600  # 2 saat
                 self.pause_until = now + duration_seconds
                 self.pause_reason = f"GÜNLÜK ZARAR BÜTÇESI DOLDU (5 ZARAR) — 2 SAAT DURAKLAMA + SNIPER MOD"
@@ -137,9 +149,10 @@ class ConsecutiveLossBreaker:
 
 
         else:
-            if self.consecutive_losses > 0:
-                logger.info(f"[LOSS BREAKER] {symbol} karli kapandi. Zarar sayaci sifirlandi (onceki: {self.consecutive_losses}).")
-            self.consecutive_losses = 0
+            if not shadow:
+                if self.consecutive_losses > 0:
+                    logger.info(f"[LOSS BREAKER] {symbol} karli kapandi. Zarar sayaci sifirlandi (onceki: {self.consecutive_losses}).")
+                self.consecutive_losses = 0
             if symbol in self.symbol_losses and self.symbol_losses[symbol] > 0:
                 self.symbol_losses[symbol] = 0
 
