@@ -6182,7 +6182,7 @@ document.addEventListener("DOMContentLoaded", function() {
                             options: {
                                 responsive: true, maintainAspectRatio: false,
                                 scales: {
-                                    x: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' }, title: { display: true, text: 'AI Güven Skoru (%)', color: '#64748b', font: {size: 10} } },
+                                    x: { min: 0, max: 100, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' }, title: { display: true, text: 'AI Güven Sırası (kaynağına göre yüzdelik, 0-100)', color: '#64748b', font: {size: 10} } },
                                     y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' }, title: { display: true, text: 'Kâr/Zarar (%)', color: '#64748b', font: {size: 10} } }
                                 },
                                 plugins: { 

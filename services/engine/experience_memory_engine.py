@@ -16,6 +16,63 @@ from core.logger import logger
 
 TOXIC_LOCK_S = 24 * 3600     # varlık-özgü toksik kilidin süresi (kural metniyle aynı)
 
+LEGACY_VIRTUAL_CONF_MULT = 12.5   # 2026-10-16 öncesi sanal işlemler ham skoru x12.5 'güven %' diye yazıyordu (%64-880); tam geri çevrilir
+
+
+def _score_of(t) -> Optional[tuple]:
+    """(kaynak, değer): SANAL = ham otonom skor (üst sınırsız), GERÇEK = 0-100 beceri denetimi güveni. Kayıt yoksa None (UYDURULMAZ)."""
+    raw = getattr(t, "ai_score_raw", None)
+    if raw is not None:
+        return "SANAL", float(raw)
+    conf = getattr(t, "ai_confidence", None)
+    if conf is None:
+        return None
+    if str(getattr(t, "action", "")).upper().startswith("VIRTUAL"):
+        return "SANAL", float(conf) / LEGACY_VIRTUAL_CONF_MULT
+    return "GERÇEK", float(conf)
+
+
+def _pct_ranks(values: List[float]) -> List[float]:
+    """Yüzdelik sıra 0-100 (eşitlerde ortalama sıra; tek örnek = 50)."""
+    n = len(values)
+    if n == 1:
+        return [50.0]
+    order = sorted(range(n), key=lambda i: values[i])
+    ranks = [0.0] * n
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        avg = (i + j) / 2.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = avg / (n - 1) * 100.0
+        i = j + 1
+    return ranks
+
+
+def confidence_scatter(trades) -> List[Dict[str, Any]]:
+    """Güven-PnL dağılımı. x = skorun KENDİ KAYNAĞI içindeki yüzdelik sırası (0-100): sanal ham skor ile gerçek güven %'si farklı
+    ölçülerdir, aynı eksende ham haliyle karışmaz (eskiden x12.5 ham skor %600'e çıkıyordu). Kalibre bir olasılık İDDİA EDİLMEZ."""
+    items = []
+    for t in trades:
+        so = _score_of(t)
+        if so is not None:
+            items.append((t, so[0], so[1]))
+    out = []
+    for src in ("SANAL", "GERÇEK"):
+        grp = [it for it in items if it[1] == src]
+        if not grp:
+            continue
+        for (t, _s, v), pct in zip(grp, _pct_ranks([it[2] for it in grp])):
+            sym = getattr(t, "symbol", "UNKNOWN")
+            pnl = round(getattr(t, "pnl_pct", 0), 2)
+            raw_txt = f"ham skor {v:.1f}" if src == "SANAL" else f"güven %{v:.0f}"
+            out.append({"x": round(pct, 1), "y": pnl, "symbol": sym, "src": src, "raw": round(v, 2),
+                        "tooltip": f"{sym} [{src}] | {raw_txt} → sıra %{pct:.0f} | PnL: %{pnl}"})
+    return out
+
+
 class TradePostMortem(BaseModel):
     trade_id: str
     symbol: str
@@ -34,7 +91,8 @@ class TradePostMortem(BaseModel):
     exit_reason: str = ""
     error_margin_pct: float = 0.0
     algorithmic_action_plan: str = ""
-    ai_confidence: Optional[float] = None
+    ai_confidence: Optional[float] = None   # 0-100 güven (gerçek giriş: beceri denetimi skoru)
+    ai_score_raw: Optional[float] = None    # ham otonom skor (sanal işlemler; üst sınırı yok, % DEĞİL)
     is_shadow: bool = False
     strategy_type: str = "UNKNOWN"
     
@@ -169,7 +227,7 @@ class ExperienceMemoryEngine:
             self.live_action_logs_crypto.append(log_entry)
         self.save_memory()
 
-    def record_completed_trade(self, symbol: str, action: str, entry_price: float, exit_price: float, pnl_pct: float, market_regime: str, indicators: Dict[str, Any], duration_minutes: int = None, exit_reason: str = None, ai_confidence: Optional[float] = None, pnl_amount: Optional[float] = None, strategy_type: str = "UNKNOWN") -> TradePostMortem:
+    def record_completed_trade(self, symbol: str, action: str, entry_price: float, exit_price: float, pnl_pct: float, market_regime: str, indicators: Dict[str, Any], duration_minutes: int = None, exit_reason: str = None, ai_confidence: Optional[float] = None, pnl_amount: Optional[float] = None, strategy_type: str = "UNKNOWN", ai_score_raw: Optional[float] = None) -> TradePostMortem:
         # Alpaca Webhook Simülasyonu: Alım-Satım çift yönlü tahmini komisyon ve kayma (slippage) maliyeti %0.30
         alpaca_fee_pct = 0.30
         net_pnl_pct = round(pnl_pct - alpaca_fee_pct, 2)
@@ -225,6 +283,7 @@ class ExperienceMemoryEngine:
             error_margin_pct=round(error_margin, 2),
             algorithmic_action_plan=action_plan,
             ai_confidence=ai_confidence,
+            ai_score_raw=ai_score_raw,
             is_shadow=indicators.get("is_shadow", False),
             strategy_type=strategy_type
         )
@@ -1070,17 +1129,8 @@ class ExperienceMemoryEngine:
             donut_data_vals = [0]
         donut_data = {"labels": donut_labels, "data": donut_data_vals}
 
-        # 3. Scatter Chart: AI Güven Skoru vs PnL
-        scatter_data = []
-        for t in self.trade_history[-50:]:
-            conf = getattr(t, 'ai_confidence', None)
-            pnl = round(getattr(t, 'pnl_pct', 0), 2)
-
-            if conf is None:
-                continue          # güven skoru kaydedilmemiş işlem için skor UYDURULMAZ (eskiden rastgele üretiliyordu)
-
-            sym = getattr(t, 'symbol', 'UNKNOWN')
-            scatter_data.append({"x": conf, "y": pnl, "symbol": sym, "tooltip": f"Sembol: {sym} | Skor: %{conf} | PnL: %{pnl}"})
+        # 3. Scatter Chart: AI Güven SIRASI (yüzdelik) vs PnL — bkz. confidence_scatter
+        scatter_data = confidence_scatter(self.trade_history[-50:])
 
         # 4. Bar Chart: Hata Türleri / Zarar Nedenleri
         # Gerçek neden analizi: gölge arena arşivi (maliyet düşülmüş zararlı işlemler, nedenlerine ayrılmış)

@@ -127,6 +127,12 @@ print("BOT SATIŞI (live_stream kancası)")
 m = LS.live_trade_manager
 m.save_state = lambda: None
 LS.db_manager.insert_trade_history = lambda *a, **k: None
+# YAN ETKİ YOK: test kapanışları kayıp sigortasına/risk moduna/ML'e YAZILMAZ (eskiden kök dizindeki consecutive_loss_state.json
+# ve risk_mode_state.json kirleniyor, deploy ile VPS'e gidip canlı girişleri sahte '5 zarar' ile 2 saat durduruyordu)
+from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker as _clb
+_clb.record_trade_result = lambda *a, **k: None
+_clb._save_state = lambda *a, **k: None
+type(settings)._persist_risk_mode = lambda self, *a, **k: None   # pydantic örneğine alan dışı atama yapılamaz: sınıfta sustur
 m.positions.clear()
 
 

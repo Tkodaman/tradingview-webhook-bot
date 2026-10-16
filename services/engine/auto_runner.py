@@ -373,7 +373,7 @@ class TradingViewAutoStrategyRunner:
                                 indicators=v_data["indicators"],
                                 duration_minutes=elapsed_min,
                                 exit_reason="VIRTUAL_TARGET_HIT",
-                                ai_confidence=v_data["score"] * 12.5
+                                ai_score_raw=v_data["score"]   # ham otonom skor (üst sınırsız); eskiden x12.5 'güven %' diye yazılıp %600'e çıkıyordu
                             )
                         except Exception as e:
                             logger.error(f"[VIRTUAL PNL RECORD ERROR] {e}")
@@ -394,7 +394,7 @@ class TradingViewAutoStrategyRunner:
                                 indicators=v_data["indicators"],
                                 duration_minutes=elapsed_min,
                                 exit_reason="VIRTUAL_STOP_HIT",
-                                ai_confidence=v_data["score"] * 12.5
+                                ai_score_raw=v_data["score"]   # ham otonom skor (üst sınırsız); eskiden x12.5 'güven %' diye yazılıp %600'e çıkıyordu
                             )
                         except Exception as e:
                             logger.error(f"[VIRTUAL PNL RECORD ERROR] {e}")
