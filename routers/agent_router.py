@@ -201,7 +201,7 @@ async def claude_chat(req: ClaudeChatRequest):
         system_prompt=req.system_prompt,
         max_tokens=req.max_tokens,
     )
-    return {"response": response, "model": claude_agent._model}
+    return {"response": response, "model": claude_agent._model, "provider": claude_agent.last_provider}
 
 @router.post("/claude/analyze-signal")
 async def claude_analyze_signal(req: ClaudeSignalRequest):

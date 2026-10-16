@@ -1079,6 +1079,7 @@ class LiveTradeManager:
                             symbol=pos.symbol, off_feed=(_src != "TRADINGVIEW_LIVE_SCANNER"), pnl_pct=pnl_pct,
                             pnl_usd=float(pos.unrealized_pnl or 0.0), duration_min=duration, exit_reason=exit_reason,
                             market=pos.market, mfe_pct=_mfe, closed_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                            pos_id=pid,
                         )
                     except Exception as _oe:
                         logger.debug(f"[OFFFEED KARNE] kayıt atlandı: {_oe}")
@@ -1252,6 +1253,13 @@ class LiveTradeManager:
             is_paper=True
         )
         self.shadow_positions[pos_id] = pos
+        # Oynaklık ölçümü (YALNIZ ÖLÇÜM, girişi engellemez): açılıştaki atr_pct kaydedilir, kapanışta piyasa x oynaklık bandı karnesine işlenir.
+        try:
+            from services.engine.offfeed_scorecard import offfeed_scorecard
+            _atr = (self.market_prices.get(symbol) or {}).get("atr_pct")
+            offfeed_scorecard.note_open(pos_id, float(_atr) if _atr not in (None, "") else None)
+        except Exception as _ve:
+            logger.debug(f"[OFFFEED KARNE] oynaklık notu atlandı: {_ve}")
         try:
             from services.engine.shadow_archive_engine import shadow_archive_engine
             shadow_archive_engine.save_active_positions(self.shadow_positions)

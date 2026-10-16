@@ -157,6 +157,21 @@ def set_armed(state):
     with open(ARMED_STATE_FILE, "w") as f:
         json.dump({"armed": state, "timestamp": str(datetime.datetime.now())}, f)
 
+async def _claude_fallback(prompt: str):
+    """Gemini kotası/hatası durumunda Claude köprüsüne düş (anahtar havuzu + kendi yedek zinciri). Çalışmazsa None."""
+    try:
+        from services.ai.claude_agent import claude_agent
+        if not claude_agent.is_ready():
+            return None
+        out = await asyncio.to_thread(claude_agent.chat, prompt, SYSTEM_PROMPT, 1024)
+        if out and not out.startswith("[CLAUDE_"):
+            logger.info(f"Gemini yerine Claude köprüsü yanıtladı ({claude_agent.last_provider}).")
+            return out.replace('_', '\\_')
+    except Exception as e:
+        logger.warning(f"Claude yedeği başarısız: {type(e).__name__}: {e}")
+    return None
+
+
 async def ask_gemini(prompt: str) -> str:
     # Dinamik API Havuzu (Rotary Pool)
     api_pool = []
@@ -227,6 +242,9 @@ async def ask_gemini(prompt: str) -> str:
                 return result.replace('_', '\\_')
             else:
                 if result == "KOTA_ASIMI":
+                    _cl = await _claude_fallback(prompt)
+                    if _cl:
+                        return _cl
                     return "📡 *Google API Kota Aşımı (429)*\n🚨 **Kritik Hata:** Havuzdaki (Pool) tüm YEDEK API Anahtarları tükendi! Lütfen `.env` dosyanıza yeni `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2` şeklinde anahtarlar ekleyerek 'vps deploy' yapın."
                 logger.warning(f"Komite Ajanı {current_agent} Çöktü (Deneme {attempt}/{max_retries}): {result}")
                 
@@ -236,7 +254,10 @@ async def ask_gemini(prompt: str) -> str:
         if attempt < max_retries:
             await asyncio.sleep(2) # Yeni ajana geçmeden önce nefes al (Backtest onayı)
             
-    # Eğer 3 ajan da masaya yatırıp çözemezse, ancak o zaman sistemi koruma altına alıp hata dön.
+    # 3 Gemini ajanı da çözemediyse Claude köprüsü (anahtar havuzu) denenir; o da yoksa hata dön.
+    _cl = await _claude_fallback(prompt)
+    if _cl:
+        return _cl
     return "CHAT|API_ERROR"
 
 async def ask_gemini_with_search(prompt: str) -> str:
@@ -672,6 +693,11 @@ async def cmd_offfeed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     ]
     if d.get("by_symbol"):
         lines.append("\nEn çok işlem (akış-dışı): " + ", ".join(f"{x['symbol']} n={x['n']} ${x['pnl_usd']}" for x in d["by_symbol"][:6]))
+    if d.get("by_vol"):
+        lines.append("\nOynaklık bandı karnesi (piyasa|band: n, ort getiri, yatay%):")
+        for k, v in d["by_vol"].items():
+            lines.append(f"  {k}: n={v['n']} ort {_fmt(v['avg_pnl_pct'], '%')} yatay {_fmt(v['flat_pct'], '%')}")
+        lines.append(f"Oynaklık hükmü: {d.get('vol_verdict')}")
     await update.message.reply_text("\n".join(lines))
 
 

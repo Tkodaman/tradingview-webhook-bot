@@ -51,6 +51,26 @@ ok("durum dosyası data/shadow_*.json kalıbında (deploy dışı)", STATE_FILE.
 src = open(os.path.join(ROOT, "services", "engine", "offfeed_scorecard.py"), encoding="utf-8").read()
 ok("Darwin/ML/karantina/kayıp sigortası içe aktarılmaz", not any(k in src for k in ("import darwin", "from services.engine.darwin", "consecutive_loss_breaker", "ml_signal_predictor", "experience_memory")))
 
+# 5b) Oynaklık bandı ölçümü: açılışta not, kapanışta eşleşir; piyasa x band ayrı; hüküm n>=30 sonrası; engelleme yok
+from services.engine.offfeed_scorecard import vol_band
+ok("vol_band sınırları", vol_band(0.3) == "düşük" and vol_band(0.5) == "orta" and vol_band(0.89) == "orta" and vol_band(0.9) == "yüksek" and vol_band(None) == "bilinmiyor")
+cv = OffFeedScorecard(path=Path(tempfile.mkdtemp()) / "vol.json")
+cv.note_open("P1", 0.3)
+cv.record("AAA", False, 0.0, 0.0, 60, "TIME", "CRYPTO", pos_id="P1")
+sv = cv.summary()
+ok("açılış notu kapanışta eşleşir (CRYPTO|düşük)", "CRYPTO|düşük" in sv["by_vol"] and sv["by_vol"]["CRYPTO|düşük"]["n"] == 1, sv["by_vol"])
+ok("eşleşen not tüketilir (dosyada kalmaz)", "P1" not in cv.state["open_notes"])
+cv.record("BBB", False, 1.0, 1.0, 60, "TP", "CRYPTO", pos_id="YOK")
+ok("notu olmayan işlem 'bilinmiyor' bandına", "CRYPTO|bilinmiyor" in cv.summary()["by_vol"])
+ok("n<30: oynaklık hükmü 'veri yetersiz'", "yetersiz" in cv.summary()["vol_verdict"], cv.summary()["vol_verdict"])
+for i in range(MIN_N):
+    cv.note_open(f"L{i}", 0.2); cv.record(f"L{i}", False, 0.0, 0.0, 60, "TIME", "CRYPTO", pos_id=f"L{i}")
+    cv.note_open(f"H{i}", 1.2); cv.record(f"H{i}", False, 0.4, 0.4, 60, "TP", "CRYPTO", pos_id=f"H{i}")
+vv = cv.summary()["vol_verdict"]
+ok("n>=30: hüküm düşük vs diğer rakamlarını verir", "düşük oynaklık" in vv and "diğerleri" in vv, vv)
+src_l = open(os.path.join(ROOT, "services", "market_feed", "live_stream.py"), encoding="utf-8").read()
+ok("oynaklık ölçümü girişi ENGELLEMEZ (note_open sonrası return None yok)", "offfeed_scorecard.note_open(pos_id" in src_l and "oynaklık notu atlandı" in src_l)
+
 # 6) Telegram gerçek-veri yardımcıları
 import services.engine.telegram_ai_agent as ag
 

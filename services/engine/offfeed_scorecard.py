@@ -5,6 +5,10 @@ KORUBUSDT/NVDABUSDT/SNDKBUSDT, yeni listelemeler vb.). Bu çiftlerin gerçekten 
 ayrı ölçülür. Kural: bu modül ana sisteme (Darwin, karantina, ML, turnuva, kayıp sigortası) HİÇBİR ŞEY yazmaz, onlardan
 HİÇBİR ŞEY okumaz; yalnız kendi dosyasına (data/shadow_offfeed_scorecard.json) yazar. Karar kuralı: bir grupta n>=30
 olmadan 'edge var/yok' denmez.
+
+İkinci ölçüm (oynaklık): her gölge girişin AÇILIŞ ANINDAKİ atr_pct değeri kaydedilir; sonuçlar piyasa x oynaklık bandı bazında
+ayrı özetlenir. Soru: "oynaklığı düşük adayı arenaya almamak hareketsiz (yatay) kapanışları azaltır mı?" — YALNIZ ÖLÇÜM, girişi
+ENGELLEMEZ; band kararı n>=30 sonrası kullanıcıya bırakılır.
 """
 import json
 import threading
@@ -15,6 +19,15 @@ STATE_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "shadow_of
 MAX_TRADES = 1500
 MIN_N = 30
 FLAT_BAND_PCT = 0.05  # |getiri| bu bandın içindeyse 'yatay' (fiyat fiilen kıpırdamadı)
+VOL_LOW, VOL_HIGH = 0.50, 0.90   # atr_pct terciles (16 Ekim 2026 canlı akış: p33=0.51, p67=0.88)
+MAX_OPEN_NOTES = 400
+
+
+def vol_band(atr_pct):
+    if atr_pct is None:
+        return "bilinmiyor"
+    a = float(atr_pct)
+    return "düşük" if a < VOL_LOW else ("orta" if a < VOL_HIGH else "yüksek")
 
 
 def _bucket() -> Dict[str, Any]:
@@ -28,7 +41,7 @@ class OffFeedScorecard:
         self.state = self._load()
 
     def _load(self) -> Dict[str, Any]:
-        empty = {"offfeed": _bucket(), "infeed": _bucket(), "by_symbol": {}, "trades": []}
+        empty = {"offfeed": _bucket(), "infeed": _bucket(), "by_symbol": {}, "trades": [], "by_vol": {}, "open_notes": {}}
         try:
             if self.path.exists():
                 data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -56,12 +69,26 @@ class OffFeedScorecard:
         b["pnl_usd"] = round(b["pnl_usd"] + pnl_usd, 4)
         b["pnl_pct_sum"] = round(b["pnl_pct_sum"] + pnl_pct, 4)
 
+    def note_open(self, pos_id: str, atr_pct: Optional[float]) -> None:
+        """Gölge giriş açıldığında oynaklığı (atr_pct) kaydet; kapanışta eşleştirilir. Yeniden başlatmaya dayanıklı (dosyada)."""
+        with self._lock:
+            notes = self.state.setdefault("open_notes", {})
+            notes[pos_id] = None if atr_pct is None else round(float(atr_pct), 4)
+            if len(notes) > MAX_OPEN_NOTES:
+                for k in list(notes)[: len(notes) - MAX_OPEN_NOTES]:
+                    del notes[k]
+            self._save()
+
     def record(self, symbol: str, off_feed: bool, pnl_pct: float, pnl_usd: float, duration_min: int = 0,
-               exit_reason: str = "", market: str = "", mfe_pct: Optional[float] = None, closed_at: str = "") -> None:
+               exit_reason: str = "", market: str = "", mfe_pct: Optional[float] = None, closed_at: str = "",
+               pos_id: Optional[str] = None) -> None:
         pnl_pct = float(pnl_pct or 0.0)
         pnl_usd = float(pnl_usd or 0.0)
         with self._lock:
             self._add(self.state["offfeed" if off_feed else "infeed"], pnl_pct, pnl_usd)
+            atr = self.state.setdefault("open_notes", {}).pop(pos_id, None) if pos_id else None
+            vb = self.state.setdefault("by_vol", {}).setdefault(f"{market or '?'}|{vol_band(atr)}", _bucket())
+            self._add(vb, pnl_pct, pnl_usd)
             if off_feed:
                 s = self.state["by_symbol"].setdefault(symbol, {"n": 0, "wins": 0, "pnl_usd": 0.0})
                 s["n"] += 1
@@ -88,6 +115,21 @@ class OffFeedScorecard:
             "total_pnl_usd": round(b["pnl_usd"], 2),
         }
 
+    @staticmethod
+    def _vol_verdict(by_vol: Dict[str, Dict[str, Any]]) -> str:
+        """Piyasa içinde 'düşük' oynaklık bandı, diğer bantlara göre yatay kapanış oranı ve ortalama getiri açısından kıyaslanır (n>=MIN_N)."""
+        lines = []
+        for mk in sorted({k.split("|")[0] for k in by_vol}):
+            low = by_vol.get(f"{mk}|düşük")
+            rest_n = sum(v["n"] for k, v in by_vol.items() if k.startswith(mk + "|") and not k.endswith("|düşük") and not k.endswith("|bilinmiyor"))
+            if not low or low["n"] < MIN_N or rest_n < MIN_N:
+                lines.append(f"{mk}: veri yetersiz (düşük n={low['n'] if low else 0}, diğer n={rest_n}; her biri >= {MIN_N} gerekir)")
+                continue
+            rest_avg_num = sum((v["avg_pnl_pct"] or 0) * v["n"] for k, v in by_vol.items() if k.startswith(mk + "|") and not k.endswith("|düşük") and not k.endswith("|bilinmiyor"))
+            rest_flat_num = sum((v["flat_pct"] or 0) * v["n"] for k, v in by_vol.items() if k.startswith(mk + "|") and not k.endswith("|düşük") and not k.endswith("|bilinmiyor"))
+            lines.append(f"{mk}: düşük oynaklık ort {low['avg_pnl_pct']:+.3f}% / yatay %{low['flat_pct']} — diğerleri ort {rest_avg_num / rest_n:+.3f}% / yatay %{rest_flat_num / rest_n:.1f}")
+        return " | ".join(lines) if lines else "veri yok"
+
     def summary(self) -> Dict[str, Any]:
         with self._lock:
             off, inn = self._stats(self.state["offfeed"]), self._stats(self.state["infeed"])
@@ -98,8 +140,11 @@ class OffFeedScorecard:
         else:
             d = off["avg_pnl_pct"] - inn["avg_pnl_pct"]
             verdict = ("akış-dışı çiftler akıştakilerden BETER" if d < 0 else "akış-dışı çiftler akıştakilerden İYİ") + f" (ort getiri farkı {d:+.3f} puan)"
+        with self._lock:
+            by_vol = {k: self._stats(v) for k, v in sorted(self.state.get("by_vol", {}).items())}
+        vol_verdict = self._vol_verdict(by_vol)
         return {
-            "offfeed": off, "infeed": inn, "verdict": verdict, "min_n": MIN_N,
+            "offfeed": off, "infeed": inn, "verdict": verdict, "min_n": MIN_N, "by_vol": by_vol, "vol_verdict": vol_verdict,
             "by_symbol": [{"symbol": s, "n": v["n"], "wins": v["wins"], "pnl_usd": round(v["pnl_usd"], 2)} for s, v in top],
             "last_trades": last,
         }
