@@ -3507,10 +3507,12 @@
             const rsi = (item?.rsi !== null && item?.rsi !== undefined) ? Number(item.rsi) : null;
             const volume = Number(item?.volume_ratio);
 
+            // NASDAQ seans dışı: sıra son düzenli seansta dondurulur; hacim oranı varsayımsal tabana göredir (session_freeze.py)
+            if (item?.session_label) parts.push(`⏸️ ${item.session_label}${item.rank_frozen ? ' (sıra donduruldu)' : ''}`);
             if (reason && reason !== 'İzleniyor...') parts.push(reason);
             else if (phase) parts.push(phase);
             if (Number.isFinite(rsi) && rsi > 0) parts.push(`RSI(MTF) ${rsi.toFixed(1)}`);
-            if (Number.isFinite(volume) && volume > 0) parts.push(`Hac ${volume.toFixed(2)}x`);
+            if (Number.isFinite(volume) && volume > 0) parts.push(`Hac ${volume.toFixed(2)}x${item?.session_label ? ' (tahmini)' : ''}`);
             return parts.join(' | ');
         }
 

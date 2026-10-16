@@ -1730,9 +1730,9 @@ class LiveTradeManager:
                 changed = True
             elif act in ("placed", "replaced"):
                 changed = True
-            elif act == "skipped" and res.get("why") != getattr(pos, "_backup_last_skip", None):
-                pos._backup_last_skip = res.get("why")
-                logger.info(f"[YEDEK STOP] {pos.symbol} borsa stopu konmadı: {res.get('why')}")
+            elif act in ("skipped", "error") and res.get("why") != getattr(pos, "_backup_last_skip", None):
+                pos._backup_last_skip = res.get("why")          # aynı neden her dakika tekrar loglanmaz
+                (logger.error if act == "error" else logger.info)(f"[YEDEK STOP] {pos.symbol} borsa stopu: {act} — {res.get('why')}")
         if changed:
             self.save_state()
 

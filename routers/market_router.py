@@ -1748,6 +1748,18 @@ async def get_live_buy_sell_wait_matrix():
     final_bist = bist_normal
 
     nasdaq_normal = _hysteresis_sort([m for m in nasdaq_all if not m.get("is_reversal")], "NASDAQ")
+    # SEANS DIŞI DONDURMA: seans öncesi/sonrası hacim oranı VARSAYIMSAL tabana bölünür (8x'e kadar şişer) ve sıralamayı bozuyordu.
+    # PRE/POST/CLOSED'da tahta son düzenli seans sırasında kalır, satırlar 'SEANS ÖNCESİ' vb. etiketlenir (services/engine/session_freeze.py).
+    try:
+        from services.engine import session_freeze as _sf
+        from services.risk_engine.market_hours import get_us_session as _gus
+        import datetime as _dtm
+        nasdaq_normal = _sf.apply(nasdaq_normal, _gus(_dtm.datetime.now(_dtm.timezone.utc)).get("session", "CLOSED"))
+        if nasdaq_normal and nasdaq_normal[0].get("rank_frozen"):
+            # açılışta histerezis seans öncesi sırayı değil dondurulmuş sırayı 'önceki sıra' saysın
+            _last_rankings["NASDAQ"] = {it["symbol"]: idx + 1 for idx, it in enumerate(nasdaq_normal)}
+    except Exception as _sfe:
+        print("Seans dondurma hatası:", _sfe)
     final_nasdaq = nasdaq_normal
 
     grouped_matrix = {
