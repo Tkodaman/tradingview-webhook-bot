@@ -109,8 +109,10 @@ async def start_shadow_scanner():
                     pos_data = live_data.get(pos.symbol)
                     if pos_data:
                         current_price = float(pos_data.get("price", pos.current_price))
-                        pos_rsi = pos_data.get("rsi", 50)
-                        pos_vol = pos_data.get("volume_ratio", 1.0)
+                        # Veri dürüstlüğü: eksik gösterge None gelir (anahtar var, değer yok) -> get(k, varsayılan) None döndürüp
+                        # 'None < 0.6' ile TÜM muhafız döngüsünü düşürüyordu (2026-10-15 20:02'den beri her ~10 dk'da bir).
+                        pos_rsi = float(pos_data.get("rsi") if pos_data.get("rsi") is not None else 50.0)
+                        pos_vol = float(pos_data.get("volume_ratio") if pos_data.get("volume_ratio") is not None else 1.0)
                         
                         # 1. PIYASA KOKLAYICI (VOLATILITE & ATR) VE DINAMIK MAKAS
                         try:
@@ -183,11 +185,22 @@ async def start_shadow_scanner():
                             pass
                         
                         if tehlike_puani >= 65:
-                            logger.warning(f"🚨 [KOMITE ACIL ALARM] {pos.symbol} Tehlike: {tehlike_puani}! Risk motoru otonom TAHLIYE baslatiyor.")
-                            # Otonom Tahliye Tetikleyici (Mevcut yapiyi bozmadan kapali isaretle)
-                            pos.status = "CLOSED"
-                            pos.close_price = current_price
-                            pos.close_time = int(time.time() * 1000)
+                            # Eskiden pos.status="CLOSED" ile borsaya satış göndermeden ve kâr/zarar yazmadan 'kapalı' işaretliyordu:
+                            # gerçek pozisyonda coin hesapta kalırken bot onu kapalı sanırdı. Kâğıt: düzgün kapatma yolu (kayıtlı).
+                            # Gerçek: otomatik satış kullanıcı onayı gerektirir -> yalnız alarm + düşünce akışı (pozisyon kendi stop'uyla yaşar).
+                            if getattr(pos, "is_paper", False):
+                                logger.warning(f"🚨 [KOMITE ACIL ALARM] {pos.symbol} Tehlike: {tehlike_puani}! Kâğıt pozisyon tahliye ediliyor.")
+                                live_trade_manager.close_position(pos.id, "CLOSED_COUNCIL_ALARM")
+                            else:
+                                logger.warning(f"🚨 [KOMITE ACIL ALARM] {pos.symbol} Tehlike: {tehlike_puani}! GERÇEK pozisyon: otomatik satış yok, admin uyarıldı.")
+                                try:
+                                    from services.engine.bot_thought_stream import bot_thought_stream as _bts
+                                    _bts.add_throttled("🚨 Komite Alarmı", pos.symbol,
+                                                       f"Admin, GERÇEK {pos.symbol} pozisyonunda tehlike puanı {tehlike_puani} (hacim {pos_vol:.2f}x, RSI {pos_rsi:.0f}, "
+                                                       f"kâr/zarar %{unrealized_pct:.2f}). Otomatik satış yapmadım; pozisyon kendi stop'uyla korunuyor. Elle çıkış isterseniz şimdi uygun an olabilir.",
+                                                       "ERROR", cooldown_sec=900)
+                                except Exception:
+                                    pass
                         
                         # Hafizaya (JSON'a) guncellemeyi kaydet
                         live_trade_manager.save_state()
