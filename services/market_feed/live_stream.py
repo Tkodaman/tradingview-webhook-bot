@@ -1962,6 +1962,16 @@ class LiveTradeManager:
             policy = "DYN_PLUS"
         return DX.POLICY_FEATURES.get(policy) is None
 
+    def _twin_atr_pct(self, symbol: str) -> Optional[float]:
+        """TRY çiftinin USDT ikizinin (OP_TRY -> OPUSDT) taze ATR yüzdesi; yoksa/bayatsa None (uydurulmaz)."""
+        t = self.market_prices.get(_base_of(symbol) + "USDT") or {}
+        try:
+            a = float(t.get("atr_pct") or 0.0)
+            fresh = time.time() - float(t.get("last_updated_ts") or 0.0) < 600.0
+        except (TypeError, ValueError):
+            return None
+        return a if (a > 0 and fresh) else None
+
     def _dynamic_exit_step(self, pos, curr_price: float, search_sym: str) -> None:
         """LONG pozisyon için dinamik SL/TP adımı (saf kural: services/risk_engine/dynamic_exit.py). SL yalnız sıkılaşır."""
         from services.risk_engine import dynamic_exit as DX
@@ -1985,6 +1995,15 @@ class LiveTradeManager:
             pos.dx_init_tp = pos.target_profit_price
             pos.dx_init_sl = pos.stop_loss_price if pos.stop_loss_price < e * 0.995 else e * 0.98
         ctx = DX.tick_context(pos.symbol, self.market_prices.get(search_sym))
+        # TRY çiftlerinde (OP_TRY, POL_TRY…) TradingView ATR'si yok: atr_value=0 iken iz sürücü/dinamik çıkış oynaklığı bilmeden yedek
+        # mesafeye düşüyordu. Aynı varlığın USDT ikizinin canlı ATR YÜZDESİ kullanılır (yüzde ölçekte para birimi fark etmez).
+        _tw = self._twin_atr_pct(pos.symbol) if "TRY" in str(pos.symbol).upper() else None
+        if ctx.get("atr_pct_now") is None and _tw:
+            ctx["atr_pct_now"] = _tw
+        if _tw and not getattr(pos, "dx_atr_entry_pct", None) and not float(getattr(pos, "atr_value", 0.0) or 0.0):
+            pos.dx_atr_entry_pct = round(_tw, 4)
+            pos.atr_value = round(e * _tw / 100.0, 8)
+            logger.info(f"📐 [İKİZ ATR] {pos.symbol}: USDT ikizinden ATR %{_tw:.2f} -> {pos.atr_value} (TRY ölçeği); iz sürücü artık oynaklığa göre.")
         if not getattr(pos, "dx_entry_tape", None):
             pos.dx_entry_tape = ctx["tape_now"] or "UNKNOWN"
         if getattr(pos, "dx_entry_tier", None) is None:
