@@ -55,7 +55,7 @@ RADAR_TOP, RADAR_CTRL = 5, 5
 EVIDENCE_N, T_SIG, MIN_DAYS = 30, 2.0, 3
 STABLE = {"USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "AEUR", "USDE", "USD1", "BFUSD", "XUSD", "PAXG", "EURI", "USDS", "PYUSD"}
 # YÖN ÖNCÜLLERİ (17 Eki 3. koşu: fiyat/hacim/emir akışı hareketi buluyor, yönü değil): vadeli piyasa konumlanması ve katalizör.
-FUT_FEATS = ("fund", "fund_chg", "oi4", "oi24", "lsr", "lsr_chg24", "ftaker4")
+FUT_FEATS = ("fund", "fund_chg", "oi4", "oi24", "lsr", "lsr_chg24", "ftaker4", "basis", "basis_chg24", "hour")
 CAT_FEATS = ("cat_pos", "cat_neg")
 FEATS = ("ret1h", "ret4h", "ret24h", "ret72h", "off_hi24", "off_hi72", "pos24", "vol_ratio", "squeeze", "adr", "rs24", "btc4h",
          "tbr4", "tbr24", "tbr_delta") + FUT_FEATS + CAT_FEATS
@@ -66,7 +66,8 @@ LABELS = {"ret1h": "1 sa getiri", "ret4h": "4 sa getiri", "ret24h": "24 sa getir
           "tbr4": "agresif alıcı payı (4 sa)", "tbr24": "agresif alıcı payı (24 sa)", "tbr_delta": "alıcı payı değişimi (4 sa - 7 g)",
           "fund": "fonlama oranı (bps)", "fund_chg": "fonlama değişimi (son - 3 g ort.)", "oi4": "açık pozisyon değişimi 4 sa %",
           "oi24": "açık pozisyon değişimi 24 sa %", "lsr": "long/short hesap oranı", "lsr_chg24": "long/short oranı değişimi 24 sa",
-          "ftaker4": "vadeli alıcı/satıcı oranı (4 sa)", "cat_pos": "olumlu duyuru ≤72 sa (listeleme)", "cat_neg": "olumsuz duyuru ≤7 g (delist/izleme)"}
+          "ftaker4": "vadeli alıcı/satıcı oranı (4 sa)", "basis": "vadeli prim (bps)", "basis_chg24": "vadeli prim değişimi 24 sa",
+          "hour": "günün saati (UTC, kapanış)", "cat_pos": "olumlu duyuru ≤72 sa (listeleme)", "cat_neg": "olumsuz duyuru ≤7 g (delist/izleme)"}
 
 Bar = Sequence[float]                 # (t_ms, o, h, l, c, quote_vol, taker_buy_quote_vol)
 
@@ -153,6 +154,12 @@ def fut_features(fs: Dict[str, List[Tuple[int, float]]], t_ms: int) -> Dict[str,
     H1, H8 = 3600_000, 8 * 3600_000
     fu, oi, ls, tk = fs.get("fund") or [], fs.get("oi") or [], fs.get("lsr") or [], fs.get("taker") or []
     out: Dict[str, Optional[float]] = {k: None for k in FUT_FEATS}
+    out["hour"] = float((t_ms // 3600_000) % 24)                   # vadeli değil ama dışsal zaman öncülü (her varlıkta var)
+    pr = fs.get("prem") or []
+    p_now, p24 = _asof(pr, t_ms, 2 * H1), _asof(pr, t_ms - 24 * H1, 2 * H1)
+    if p_now is not None:
+        out["basis"] = round(p_now, 4)
+        out["basis_chg24"] = round(p_now - p24, 4) if p24 is not None else None
     f_now = _asof(fu, t_ms, H8 + H1)
     if f_now is not None:
         out["fund"] = round(f_now, 4)
@@ -394,7 +401,19 @@ def klines(sym: str, start_ms: int, end_ms: Optional[int] = None, get: Callable[
 def fetch_futures(sym: str, start_ms: int, get: Callable[[str], Any] = _get, end_ms: Optional[int] = None) -> Dict[str, List[Tuple[int, float]]]:
     """Fonlama (uzun geçmiş), açık pozisyon / long-short / vadeli alıcı-satıcı oranı (son ~30 g, 1 sa). Vadelide olmayan sembol: boş."""
     end_ms = end_ms or int(time.time() * 1000)
-    out: Dict[str, List[Tuple[int, float]]] = {"fund": [], "oi": [], "lsr": [], "taker": []}
+    out: Dict[str, List[Tuple[int, float]]] = {"fund": [], "oi": [], "lsr": [], "taker": [], "prem": []}
+    try:                                                            # vadeli prim (premium index) 1 sa; uzun geçmiş; kapanış anına damgalı
+        s = start_ms - 2 * 86400_000
+        while s < end_ms:
+            part = get(f"{FUT}/fapi/v1/premiumIndexKlines?symbol={sym}&interval=1h&startTime={s}&limit=1500")
+            if not isinstance(part, list) or not part:
+                break
+            out["prem"] += [(int(x[0]) + 3600_000, float(x[4]) * 1e4) for x in part]
+            s = int(part[-1][0]) + 3600_000
+            if len(part) < 1500:
+                break
+    except Exception:
+        out["prem"] = []
     try:
         s = start_ms - 4 * 86400_000
         while s < end_ms:

@@ -52,7 +52,10 @@ def test_futures_and_catalyst_features_past_only_and_missing_is_none():
     assert f["fund"] == 3.0 and abs(f["fund_chg"] - (3.0 - 0.75)) < 1e-9, f
     assert f["oi4"] == 10.0 and f["oi24"] == 21.0 and f["lsr"] == 2.5 and f["lsr_chg24"] == 0.5 and f["ftaker4"] == 1.1, f
     none = RL.fut_features({"fund": [], "oi": [], "lsr": [], "taker": []}, t)
-    assert all(v is None for v in none.values()), "vadelide olmayan varlık: uydurma yok"
+    assert all(v is None for k, v in none.items() if k != "hour"), "vadelide olmayan varlık: uydurma yok"
+    assert none["hour"] == float((t // H) % 24)
+    fp = RL.fut_features({"prem": [(t - 24 * H, 1.0), (t, 3.5), (t + H, 50.0)]}, t)
+    assert fp["basis"] == 3.5 and fp["basis_chg24"] == 2.5, fp
     stale = RL.fut_features({"oi": [(t - 30 * H, 1.0)]}, t)
     assert stale["oi4"] is None, "bayat veri kullanılmaz"
     ev = [(t - 10 * H, "POS", RL.title_tokens("Binance Will List Foo (FOO) with Seed Tag Applied")),
@@ -68,7 +71,7 @@ def test_fetch_futures_non_listed_symbol_and_fit_skips_none():
     def bad(url):
         raise RuntimeError("HTTP 400")
     fs = RL.fetch_futures("NOPEUSDT", 0, get=bad, end_ms=10 * H)
-    assert fs == {"fund": [], "oi": [], "lsr": [], "taker": []}
+    assert fs == {"fund": [], "oi": [], "lsr": [], "taker": [], "prem": []}
     rnd = random.Random(3)
     tr = []
     for k in range(600):
