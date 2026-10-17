@@ -299,9 +299,11 @@ class ScaleArms:
         self._lock = threading.Lock()
         self._busy = False
         self.data: Dict[str, Any] = {"ts": 0.0, "results": [], "report": None}
+        self._mtime = 0.0
         try:
             with open(self.path, encoding="utf-8") as fh:
                 self.data = json.load(fh)
+            self._mtime = os.path.getmtime(self.path)
         except Exception:
             pass
 
@@ -353,6 +355,7 @@ class ScaleArms:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(self.data, fh, ensure_ascii=False)
             os.replace(tmp, self.path)
+            self._mtime = os.path.getmtime(self.path)
         return rep
 
     def maybe_refresh(self) -> bool:
@@ -377,6 +380,16 @@ class ScaleArms:
         return True
 
     def report(self) -> Optional[Dict[str, Any]]:
+        """Dosya başka süreçte (elle yeniden kurulum) güncellendiyse yeniden okunur."""
+        try:
+            mt = os.path.getmtime(self.path)
+            if mt > self._mtime + 1:
+                with open(self.path, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                with self._lock:
+                    self.data, self._mtime = d, mt
+        except Exception:
+            pass
         with self._lock:
             return self.data.get("report")
 
