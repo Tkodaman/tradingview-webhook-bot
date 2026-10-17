@@ -37,10 +37,12 @@ try:
 except Exception:                      # pragma: no cover - ortamda yoksa RSS atlanır
     feedparser = None
 
+from services.engine.source_scorecard import source_scorecard
 from services.engine.macro_event_radar import (KIND_RULES, classify_kind, macro_event_radar,
                                                parse_actual_vs_expected)
 
 UA = "Mozilla/5.0 (compatible; tv-bot-newspulse/1.0)"
+LISTING_RE = re.compile(r"\b(will\s+list|will\s+add|will\s+launch|will\s+delist|will\s+remove|new\s+listing)\b", re.I)
 HALF_LIFE_S = 3 * 3600
 MAX_ITEMS = 600
 
@@ -61,6 +63,35 @@ DEFAULT_SOURCES = [
     {"name": "google_kap_haberleri", "kind": "rss", "url": "https://news.google.com/rss/search?q=KAP+bildirimi+when:1d&hl=tr&gl=TR&ceid=TR:tr", "weight": 0.8, "interval": 300},
     {"name": "reddit_crypto", "kind": "rss", "url": "https://www.reddit.com/r/CryptoCurrency/.rss", "weight": 0.4, "interval": 300},
     {"name": "reddit_bitcoin", "kind": "rss", "url": "https://www.reddit.com/r/Bitcoin/.rss", "weight": 0.4, "interval": 300},
+    # ── 17 Eki 2026 kaynak genişletmesi: HEPSİ VPS'ten canlı doğrulandı (HTTP 200, öğe>0, taze). Doğrulanamayanlar eklenmedi:
+    #    CryptoSlate (403), CryptoPanic (410); Reddit veri merkezi IP'sinde 429 verir (8 aboneliğin 7'si) -> yalnız r/wallstreetbets, 15 dk.
+    #    Ağırlıklar mütevazı BAŞLANGIÇ değeridir; services/engine/source_scorecard.py kaynak başına ölçülmüş kanıtla (n>=30, saat-kümeli t) ayarlar.
+    {"name": "theblock", "kind": "rss", "url": "https://www.theblock.co/rss.xml", "weight": 0.9, "interval": 180},
+    {"name": "decrypt", "kind": "rss", "url": "https://decrypt.co/feed", "weight": 0.8, "interval": 180},
+    {"name": "bitcoinmag", "kind": "rss", "url": "https://bitcoinmagazine.com/.rss/full/", "weight": 0.7, "interval": 300},
+    {"name": "ecb_press", "kind": "rss", "url": "https://www.ecb.europa.eu/rss/press.html", "weight": 1.2, "interval": 600},
+    {"name": "sec_press", "kind": "rss", "url": "https://www.sec.gov/news/pressreleases.rss", "weight": 1.0, "interval": 600},
+    {"name": "gnews_crypto_etf", "kind": "rss", "url": "https://news.google.com/rss/search?q=crypto+ETF+SEC+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.7, "interval": 300},
+    {"name": "gnews_listing", "kind": "rss", "url": "https://news.google.com/rss/search?q=Binance+listing+OR+Coinbase+listing+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.7, "interval": 300},
+    {"name": "gnews_nasdaq", "kind": "rss", "url": "https://news.google.com/rss/search?q=Nasdaq+stocks+earnings+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.6, "interval": 300},
+    {"name": "gnews_bist", "kind": "rss", "url": "https://news.google.com/rss/search?q=Borsa+Istanbul+BIST+when:1d&hl=tr&gl=TR&ceid=TR:tr", "weight": 0.6, "interval": 300},
+    {"name": "gnews_reuters", "kind": "rss", "url": "https://news.google.com/rss/search?q=site:reuters.com+markets+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.9, "interval": 240},
+    {"name": "reddit_wsb", "kind": "rss", "url": "https://www.reddit.com/r/wallstreetbets/.rss", "weight": 0.3, "interval": 900},
+    # Telegram herkese açık kanallar (kimlik doğrulama yok): Binance resmî duyurular (listeleme/çıkarma), Whale Alert, haber akışları
+    {"name": "tg_binance_announcements", "kind": "telegram", "handle": "binance_announcements", "url": "https://t.me/s/binance_announcements", "weight": 1.0, "interval": 120},
+    {"name": "tg_whale_alert_io", "kind": "telegram", "handle": "whale_alert_io", "url": "https://t.me/s/whale_alert_io", "weight": 0.5, "interval": 180},
+    {"name": "tg_WatcherGuru", "kind": "telegram", "handle": "WatcherGuru", "url": "https://t.me/s/WatcherGuru", "weight": 0.6, "interval": 180},
+    {"name": "tg_wublockchainenglish", "kind": "telegram", "handle": "wublockchainenglish", "url": "https://t.me/s/wublockchainenglish", "weight": 0.8, "interval": 180},
+    {"name": "tg_TreeNewsFeed", "kind": "telegram", "handle": "TreeNewsFeed", "url": "https://t.me/s/TreeNewsFeed", "weight": 0.5, "interval": 180},
+    # Bluesky haber hesapları (herkese açık API)
+    {"name": "bsky_bloomberg.com", "kind": "bluesky", "handle": "bloomberg.com", "weight": 0.8, "interval": 180,
+     "url": "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=bloomberg.com&limit=20"},
+    {"name": "bsky_reuters.com", "kind": "bluesky", "handle": "reuters.com", "weight": 0.8, "interval": 180,
+     "url": "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=reuters.com&limit=20"},
+    {"name": "bsky_wsj.com", "kind": "bluesky", "handle": "wsj.com", "weight": 0.8, "interval": 180,
+     "url": "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=wsj.com&limit=20"},
+    {"name": "bsky_financialtimes.com", "kind": "bluesky", "handle": "financialtimes.com", "weight": 0.8, "interval": 180,
+     "url": "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=financialtimes.com&limit=20"},
 ]
 
 # İsim -> etki ağırlığı (mention + yön sınıflaması). Hesap adı gerekmez; manşet/gönderi metninde geçmesi yeter.
@@ -369,7 +400,28 @@ class NewsPulse:
             fresh = (now - ts) <= 1800 and not warm
             if fresh:
                 self._react(item, now)
+                self._announcement_alert(item)
+            if not warm and (now - ts) <= 900:
+                try:
+                    source_scorecard.record(item, now)           # kaynak karnesi: 2 sa sonra fiyatla doğrulanır
+                except Exception as _sc_err:
+                    logger.warning(f"[NEWS PULSE] karne kaydı hata: {_sc_err}")
         return n
+
+    def _announcement_alert(self, item: Dict[str, Any]) -> None:
+        """Binance resmî duyuru kanalı: listeleme/çıkarma/vadeli başlangıç duyurusu -> Telegram (bilgi amaçlı; puana ETKİSİZ).
+        Kanıt yok: duyuru sonrası getiri henüz ölçülmedi; kaynak karnesi (tg_binance_announcements) bunu ölçecek."""
+        if item.get("source") != "tg_binance_announcements" or not LISTING_RE.search(item.get("text") or ""):
+            return
+        try:
+            from services.engine.telegram_notifier import send_telegram_alert_throttled
+            import hashlib
+            key = "BNB_ANN_" + hashlib.sha1((item.get("text") or "")[:120].encode()).hexdigest()[:10]
+            msg = (f"📣 <b>Binance duyurusu</b>" + chr(10) + html.escape((item.get("title") or item.get("text") or "")[:220]) + chr(10)
+                   + "<i>Bilgi amaçlıdır; sıralamaya/kapılara etkisi yok.</i>")
+            threading.Thread(target=send_telegram_alert_throttled, args=(msg, key, 6 * 3600), daemon=True).start()
+        except Exception as e:
+            logger.warning(f"[NEWS PULSE] duyuru uyarısı hata: {e}")
 
     def _react(self, item: Dict[str, Any], now: float) -> None:
         """Taze + güvenilir + sert makro haber -> olay radarı / savunma. Tek kaynak L1, iki bağımsız kaynak L2."""
@@ -399,7 +451,7 @@ class NewsPulse:
             age = max(0.0, now - it["ts"])
             decay = 0.5 ** (age / HALF_LIFE_S)
             fig_w = max(it["figures"].values()) if it["figures"] else 0.0
-            val = it["direction"] * it["strength"] * it["weight"] * decay * (1.0 + 0.5 * fig_w)
+            val = it["direction"] * it["strength"] * it["weight"] * source_scorecard.multiplier(it["source"]) * decay * (1.0 + 0.5 * fig_w)
             social = it["source"].startswith(("bsky_", "tg_", "x_", "reddit"))
             field = "social" if social else "news"
             targets = set(it["symbols"])
@@ -489,6 +541,9 @@ class NewsPulse:
                     last_cal = now
                     await asyncio.to_thread(self.radar.refresh_calendar)
                 await asyncio.to_thread(self.poll_once)
+                await asyncio.to_thread(source_scorecard.evaluate)
+                for _c in source_scorecard.update_multipliers():
+                    logger.info(f"🧠 [KAYNAK KARNESİ] {_c}")
                 if now - last_lead > 300:
                     last_lead = now
                     await asyncio.to_thread(self.poll_lead_indicators)

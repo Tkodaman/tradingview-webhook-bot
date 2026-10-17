@@ -65,6 +65,16 @@ def test_applied_changes_list_what_was_actually_configured():
     assert e["window"]["n"] == 1 and e["window"]["since_trt"] and e["council"]["stance"] == "GUARD"
 
 
+def test_source_scorecard_enters_journal_only_when_measured():
+    summ = {"best": [{"source": "tg_wublockchainenglish", "level": "ölçüldü", "n": 55, "t": 2.6, "mean_alpha_pct": 0.31, "hit_pct": 61.0, "hours": 22, "mult": 1.1},
+                     {"source": "reddit_wsb", "level": "ipucu", "n": 15, "t": 1.0, "mean_alpha_pct": 0.5, "hit_pct": 70.0, "hours": 6, "mult": 1.0}],
+            "worst": []}
+    e = DJ.build_entry(NOW, {"cycle_id": "C", "kind": "ROTATION"}, {"genes": {}}, [], None, [], {}, "", ["kaynak ağırlığı x: x1 -> x1.1"], summ)
+    ids = {f["id"] for f in e["findings"]}
+    assert "kaynak_tg_wublockchainenglish" in ids and "kaynak_reddit_wsb" not in ids, "ipucu düzeyindeki kaynak bulgu sayılmaz"
+    assert "kaynak ağırlığı x: x1 -> x1.1" in e["applied_changes"] and e["source_scorecard"]["best"][0]["n"] == 55
+
+
 def test_journal_persistence_and_cap():
     d = tempfile.mkdtemp(); p = os.path.join(d, "j.json")
     assert DJ.read_journal(p) == []

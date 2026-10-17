@@ -1780,10 +1780,22 @@ async def get_live_buy_sell_wait_matrix():
         print("Seans dondurma hatası:", _sfe)
     final_nasdaq = nasdaq_normal
 
+    # HAREKET RADARI: ilk-22 dışında kalıp hacimle sıçrayan varlık (METIS vakası) listede dürüst etiketle görünür; kapılar değişmez.
+    try:
+        from services.engine import surge_radar as _sr
+        for _lst0 in (final_crypto, final_nasdaq):
+            for _i0, _it0 in enumerate(_lst0):
+                _it0["rank_index"] = _i0 + 1
+        _crypto_view = _sr.select(final_crypto, 22)
+        _nasdaq_view = _sr.select(final_nasdaq, 22)
+        _sr.notify(final_crypto + final_nasdaq)
+    except Exception as _sre:
+        print("Hareket radarı hatası:", _sre)
+        _crypto_view, _nasdaq_view = final_crypto[:22], final_nasdaq[:22]
     grouped_matrix = {
-        "CRYPTO": final_crypto[:22],
+        "CRYPTO": _crypto_view,
         "BIST": final_bist[:12],
-        "NASDAQ": final_nasdaq[:22]
+        "NASDAQ": _nasdaq_view
     }
     
     # ── [R5] RANK KÖPRÜSÜ: router sıralaması -> Darwin Arena / Turnuva (tek kaynak) ──

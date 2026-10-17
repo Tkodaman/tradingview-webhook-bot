@@ -1479,7 +1479,14 @@ class DarwinArenaRotation:
             report = self.accuracy_report()
             with self._lock:
                 closed = list(self.closed_picks)
-            entry = DJ.build_entry(time.time(), cycle, report, closed, prev, gov, self._regime(), sniff)
+            extra, src_sum = [], None
+            try:
+                from services.engine.source_scorecard import source_scorecard
+                extra = source_scorecard.changes_since(float((prev or {}).get("ts", time.time() - 7200)))
+                src_sum = {k: v for k, v in source_scorecard.summary(3).items() if k != "all"}
+            except Exception:
+                pass
+            entry = DJ.build_entry(time.time(), cycle, report, closed, prev, gov, self._regime(), sniff, extra, src_sum)
             DJ.append_entry(path, entry)
             logger.info(f"📓 [DARWIN AR-GE GÜNLÜĞÜ] {entry['time_trt']} TSİ: pencere n={entry['window'].get('n', 0)}, "
                         f"{len(entry['findings'])} bulgu, {len(entry['applied_changes'])} yapılandırma değişikliği, {len(entry['hypotheses'])} hipotez")

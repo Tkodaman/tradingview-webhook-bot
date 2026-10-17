@@ -175,16 +175,24 @@ def governor_changes(history: List[Dict[str, Any]], since_ts: float) -> List[str
 
 
 def build_entry(now: float, cycle: Dict[str, Any], report: Dict[str, Any], closed_all: List[Dict[str, Any]], prev: Optional[Dict[str, Any]],
-                gov_history: List[Dict[str, Any]], council: Dict[str, Any], market_sniff: str = "") -> Dict[str, Any]:
+                gov_history: List[Dict[str, Any]], council: Dict[str, Any], market_sniff: str = "",
+                extra_changes: Optional[List[str]] = None, source_summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     since = float((prev or {}).get("ts", now - 7200.0))
     window = [r for r in closed_all if r.get("learn", True) and float(r.get("closed_ts", 0)) > since]
     recent = [r for r in closed_all if float(r.get("closed_ts", 0)) > now - 48 * 3600.0]
     findings = diagnose(window, recent, report)
+    seen_src = set()
+    for row in list((source_summary or {}).get("best") or []) + list((source_summary or {}).get("worst") or []):
+        if row.get("level") == "ölçüldü" and row.get("source") not in seen_src:      # yalnız ölçülmüş kaynak bulgu olur
+            seen_src.add(row["source"])
+            findings.append({"id": f"kaynak_{row['source']}", "level": "ölçüldü", "n": row["n"], "t": row.get("t"),
+                             "text": f"Kaynak {row['source']}: 2 sa sonraki alfa ortalama %{row['mean_alpha_pct']:+.3f} (isabet %{row['hit_pct']}, {row['hours']} saat); ağırlık çarpanı x{row.get('mult', 1.0):g}."})
     genes = report.get("genes") or {}
     changes = gene_changes((prev or {}).get("genes") or {}, genes) + governor_changes(gov_history, since)
     ew = report.get("provider_weights") or {}
     pw = (prev or {}).get("provider_weights") or {}
     changes += [f"sağlayıcı ağırlığı {k}: {pw[k]:g} -> {v:g}" for k, v in ew.items() if k in pw and abs(v - pw[k]) >= GENE_EPS]
+    changes += list(extra_changes or [])
     return {
         "ts": now, "time_trt": datetime.fromtimestamp(now, TRT).strftime("%Y-%m-%d %H:%M"),
         "cycle_id": cycle.get("cycle_id"), "kind": cycle.get("kind"), "council": council, "market_sniff": market_sniff[:240],
@@ -192,7 +200,7 @@ def build_entry(now: float, cycle: Dict[str, Any], report: Dict[str, Any], close
                    "by_group": {g: _agg([r for r in window if r.get("group") == g]) for g in ("CRYPTO", "NASDAQ", "BIST")}},
         "overall": report.get("overall"), "evolutions": report.get("evolutions"), "open_now": report.get("open_now"),
         "findings": findings, "applied_changes": changes, "hypotheses": hypotheses(findings),
-        "genes": genes, "provider_weights": ew,
+        "genes": genes, "provider_weights": ew, "source_scorecard": source_summary,
     }
 
 

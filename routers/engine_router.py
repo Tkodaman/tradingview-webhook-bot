@@ -195,6 +195,13 @@ def get_darwin_journal(limit: int = 4):
     return {"count": len(rows), "entries": list(reversed(rows))}
 
 
+@router.get("/engine/source-scorecard")
+def get_source_scorecard():
+    """Haber/sosyal kaynak karnesi: kaynak (ve takip edilen kişi) başına 2 sa sonraki fiyatla doğrulanmış isabet/alfa, kanıt düzeyi ve ağırlık çarpanı."""
+    from services.engine.source_scorecard import source_scorecard
+    return source_scorecard.summary(5)
+
+
 class AiModelRequest(BaseModel):
     provider: str = Field(..., description="LLM sağlayıcı: 'claude' (birincil) veya 'gemini' (yedek)")
     model_name: str = Field("gemini-pro-latest", description="Model ismi (örn: gemini-pro-latest, claude-sonnet-5)")
