@@ -195,6 +195,17 @@ def get_darwin_journal(limit: int = 4):
     return {"count": len(rows), "entries": list(reversed(rows))}
 
 
+@router.get("/engine/behavior-atlas")
+def get_behavior_atlas(symbol: str = ""):
+    """Davranış Atlası (Darwin SS): rejim, tür x rejim davranışı, 'çöken' varlıklar. symbol verilirse o varlığın menzili
+    (SL/TP %, ADR) ve olasılık alanı (TP önce / SL önce / zaman aşımı, başabaş, 'yapmıyor' hükmü)."""
+    from services.engine.behavior_atlas import behavior_atlas
+    if symbol:
+        return {"symbol": symbol.upper(), "ranges": behavior_atlas.ranges(symbol), "field": behavior_atlas.field(symbol),
+                "record": behavior_atlas.record(symbol)}
+    return behavior_atlas.summary()
+
+
 @router.get("/engine/source-scorecard")
 def get_source_scorecard():
     """Haber/sosyal kaynak karnesi: kaynak (ve takip edilen kişi) başına 2 sa sonraki fiyatla doğrulanmış isabet/alfa, kanıt düzeyi ve ağırlık çarpanı."""

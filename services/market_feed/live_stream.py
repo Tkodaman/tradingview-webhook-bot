@@ -67,6 +67,43 @@ def _time_stop_eligible(pos) -> bool:
             and not getattr(pos, "tr_live", False) and not getattr(pos, "is_binance_tr", False)
             and getattr(pos, "source", "OTONOM") == "OTONOM" and not getattr(pos, "is_manual", False))
 
+def _is_real_pos(pos) -> bool:
+    """GERÇEK para pozisyonu: kâğıt/gölge değil (Binance TR elle sahiplenilen X_TRY ya da botun tr_live girişi)."""
+    return (not bool(getattr(pos, "is_paper", False)) and not str(getattr(pos, "id", "")).startswith("SHADOW")
+            and (bool(getattr(pos, "is_binance_tr", False)) or bool(getattr(pos, "tr_live", False))))
+
+
+RANGE_REFRESH_S = 24 * 3600.0
+
+
+def range_reset(pos, price: float, ranges: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
+    """MENZİL STOPU (kullanıcı onayı 17 Eki): gerçek pozisyonda SL/TP günde bir varlığın KENDİ dönemsel aralığından (Davranış Atlası:
+    ADR14 + 6 sa MAE) yeniden kurulur; genişleyebilir ya da daralabilir. Kâr kilidi / iz sürücü devredeyse SL'ye dokunulmaz (kâr
+    korunur); stop fiyata yapışık konmaz; moonbag alındıysa TP'ye dokunulmaz. Dönen: değişiklik özeti ya da None."""
+    e = float(pos.entry_price or 0)
+    if e <= 0 or price <= 0 or not ranges:
+        return None
+    if now - float(getattr(pos, "range_ts", 0.0) or 0.0) < RANGE_REFRESH_S:
+        return None
+    pos.range_ts = now
+    out = {"old_sl": pos.stop_loss_price, "old_tp": pos.target_profit_price, "sl_pct": ranges["sl_pct"], "tp_pct": ranges["tp_pct"]}
+    locked = (float(pos.stop_loss_price or 0) >= e or getattr(pos, "trailing_stop_activated", False)
+              or getattr(pos, "break_even_activated", False))
+    new_sl = round(e * (1.0 - float(ranges["sl_pct"]) / 100.0), 8)
+    new_tp = round(e * (1.0 + float(ranges["tp_pct"]) / 100.0), 8)
+    changed = False
+    if not locked and new_sl < price * 0.995 and abs(new_sl - float(pos.stop_loss_price or 0)) > e * 1e-4:
+        pos.stop_loss_price = new_sl
+        pos.dx_init_sl = new_sl
+        changed = True
+    if not getattr(pos, "partial_profit_taken", False) and new_tp > price * 1.003 and abs(new_tp - float(pos.target_profit_price or 0)) > e * 1e-4:
+        pos.target_profit_price = new_tp
+        pos.dx_init_tp = new_tp
+        changed = True
+    out.update(new_sl=pos.stop_loss_price, new_tp=pos.target_profit_price, locked=locked, changed=changed)
+    return out
+
+
 import threading
 _BACKUP_STOP_LOCK = threading.RLock()   # yedek borsa stopu: zamanlayıcı thread'i ile fiyat döngüsünün kapanışı aynı anda emir kurmasın/iptal etmesin
 
@@ -2180,6 +2217,25 @@ class LiveTradeManager:
         from services.risk_engine import dynamic_exit as DX
         if not DX.ENABLED or pos.side != "BUY":
             return
+        if _is_real_pos(pos):                              # menzil stopu politika seçiminden bağımsız (FIXED/TRAIL'de de)
+            now = time.time()
+            try:
+                from services.engine.behavior_atlas import behavior_atlas as _ba
+                _rr = range_reset(pos, curr_price, _ba.ranges(pos.symbol), now)
+            except Exception as _re:
+                _rr = None
+                logger.debug(f"[MENZİL STOPU] {pos.symbol}: {_re}")
+            if _rr and _rr.get("changed"):
+                logger.warning(f"📏 [MENZİL STOPU] {pos.symbol} (gerçek): SL {_rr['old_sl']} -> {pos.stop_loss_price} | TP {_rr['old_tp']} -> "
+                               f"{pos.target_profit_price} (varlığın aralığı: SL %{_rr['sl_pct']}, TP %{_rr['tp_pct']}; kâr kilidi {'var' if _rr['locked'] else 'yok'})")
+                log = list(getattr(pos, "dx_log", []) or [])[-19:]
+                log.append({"ts": round(now), "rules": ["RANGE_RESET"], "sl": [_rr["old_sl"], pos.stop_loss_price],
+                            "tp": [_rr["old_tp"], pos.target_profit_price]})
+                pos.dx_log = log
+                try:
+                    self.save_state()
+                except Exception:
+                    pass
         # Canlı çıkış politikasını öğrenme yöneticisi arena yarışının sonucuna göre OTOMATİK seçer (varsayılan DYN_PLUS).
         try:
             from services.engine import learned_params as _lp
@@ -2230,6 +2286,7 @@ class LiveTradeManager:
             cost = float(get_profile(pos.market).round_trip_cost_pct)
         except Exception:
             cost = 0.4
+        _real = _is_real_pos(pos)
         res = DX.manage(entry=e, price=curr_price, peak=max(pos.highest_price_seen, curr_price), sl=pos.stop_loss_price,
                         tp=pos.target_profit_price, init_tp=float(pos.dx_init_tp), init_sl=float(pos.dx_init_sl), elapsed_min=elapsed,
                         max_hold_min=float(getattr(pos, "dx_hold", None) or DX.DEFAULT_HOLD_MIN.get(pos.market, 240.0)),
@@ -2237,7 +2294,7 @@ class LiveTradeManager:
                         tape_entry=getattr(pos, "dx_entry_tape", None), cost_pct=cost, partial_taken=pos.partial_profit_taken,
                         giveback=feats["giveback"], fuse=bool(feats["fuse"] and int(getattr(pos, "dx_entry_tier", 0) or 0) >= DX.FUSE_MIN_TIER),
                         macro_level=DX.macro_level() if feats["macro"] else 0,
-                        be_min_pct=LiveTradeManager._be_floor_of(pos, e))
+                        be_min_pct=LiveTradeManager._be_floor_of(pos, e), time_rules=not _real)
         pos.dx_p, pos.dx_t = res["progress"], res["time_frac"]        # fırsat-maliyeti rotasyonu 'durağan mı' kararı için
         # KADEME: +1R'de pozisyonun 1/3'ü satılır; kalan TP'de moonbag (%50) + iz sürücüyle koşar. partial bayrağı geri açılır ki moonbag çalışsın.
         if feats["ladder"] and not TP1_FRAC and not getattr(pos, "dx_rung", False) and not pos.partial_profit_taken \

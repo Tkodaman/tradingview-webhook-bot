@@ -72,8 +72,10 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
            elapsed_min: float, max_hold_min: float, atr_pct_now: Optional[float] = None, atr_pct_entry: Optional[float] = None,
            tape_now: Optional[str] = None, tape_entry: Optional[str] = None, cost_pct: float = 0.4,
            partial_taken: bool = False, giveback: Optional[float] = None, fuse: bool = False,
-           macro_level: int = 0, be_min_pct: float = 0.0) -> Dict[str, Any]:
-    """LONG pozisyon için yeni (sl, tp). Dönen: {sl, tp, sl_changed, tp_changed, rules, progress, time_frac}."""
+           macro_level: int = 0, be_min_pct: float = 0.0, time_rules: bool = True) -> Dict[str, Any]:
+    """LONG pozisyon için yeni (sl, tp). Dönen: {sl, tp, sl_changed, tp_changed, rules, progress, time_frac}.
+    time_rules=False (GERÇEK pozisyon, kullanıcı onayı 17 Eki): R3 zaman çürümesi ve R6 başarısız kırılım sigortası çalışmaz;
+    bunlar stopu zamanla daraltıp fiilen zaman stopu uyguluyordu ('canlıda zaman aşımıyla kesme yok' doktrini)."""
     out = {"sl": sl, "tp": tp, "sl_changed": False, "tp_changed": False, "rules": [], "progress": None, "time_frac": None}
     if not (entry > 0 and price > 0 and init_tp > entry > init_sl > 0 and max_hold_min > 0):
         return out
@@ -97,7 +99,7 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
             k -= K_RISK_OFF_DELTA
         dist = k * atr_abs if atr_abs else 0.6 * risk          # ATR yoksa giriş risk mesafesinin %60'ı
         cands.append(("R2_CHANDELIER", peak - dist))
-    if t >= DECAY_START and p < P_STALL:
+    if time_rules and t >= DECAY_START and p < P_STALL:
         frac = min(1.0, (t - DECAY_START) / (1.0 - DECAY_START))
         cand = entry - risk * (1.0 - (1.0 - DECAY_FLOOR) * frac)
         cands.append(("R3_TIME_DECAY", min(cand, price * (1.0 - DECAY_CAP_GAP))))
@@ -106,7 +108,7 @@ def manage(*, entry: float, price: float, peak: float, sl: float, tp: float, ini
 
     if giveback is not None and peak >= entry + LADDER_R * risk:           # R5: zirve >= 1R
         cands.append(("R5_GIVEBACK", entry + (1.0 - giveback) * (peak - entry)))
-    if fuse and t >= FUSE_AT_T and p < FUSE_MAX_P:                          # R6: hızlı beklenen aday ilerlemedi
+    if time_rules and fuse and t >= FUSE_AT_T and p < FUSE_MAX_P:                          # R6: hızlı beklenen aday ilerlemedi
         cands.append(("R6_FAILED_BREAKOUT", entry - FUSE_RISK_KEEP * risk))
     if macro_level >= MACRO_LOCK_LEVEL and price > entry * (1.0 + cost_pct / 100.0):   # R7: makro şok penceresinde kârı kilitle
         lock = price - (atr_abs if atr_abs else price * 0.01)

@@ -1769,6 +1769,26 @@ async def get_live_buy_sell_wait_matrix():
     except Exception as _cfe:
         print("Kovalama filtresi hatası:", _cfe)
 
+    # DAVRANIŞ ATLASI + OLASILIK ALANI (Darwin SS birimi): günde bir arka planda kurulur; her kripto satıra varlığın bu rejimdeki
+    # sonuç dağılımı (TP önce / SL önce / zaman aşımı) ve 'yapmadığı' hükmü eklenir. Zorlama (podyumdan eleme) yalnız
+    # kanıtlı rejimde (behavior_atlas.VETO_REGIMES = AŞAĞI; ileriye-yürüyen sınama 180 gün); diğer rejimde gözlem + kayıt.
+    try:
+        from services.engine import behavior_atlas as _BA
+        _crows = [m for m in matrix_results if m.get("market") == "CRYPTO" and not m.get("is_reversal") and m.get("symbol")]
+        _real_syms = [p.symbol for p in live_trade_manager.positions.values() if getattr(p, "market", "") == "CRYPTO"]
+        _BA.behavior_atlas.maybe_refresh([m["symbol"] for m in _crows] + _real_syms)
+        for m in _crows:
+            _pf = _BA.behavior_atlas.field(m["symbol"])
+            if not _pf:
+                continue
+            m["pfield"] = {k: _pf[k] for k in ("state", "p_tp_first", "breakeven", "p_below_be", "n", "regime", "dist", "veto")}
+            if _BA.enforced(_pf) and m.get("podium_eligible"):
+                m["podium_eligible"] = False
+                m["reason"] = (f"🐈 OLASILIK ALANI: bu varlık {_pf['regime']} rejiminde bunu yapmıyor (TP önce %{_pf['p_tp_first'] * 100:.0f} < "
+                               f"başabaş %{_pf['breakeven'] * 100:.0f}, n={_pf['n']}) | " + str(m.get("reason") or ""))
+    except Exception as _bae:
+        print("Davranış atlası hatası:", _bae)
+
     # Varlıkları market bazında ayır
     crypto_all = [m for m in matrix_results if m["market"] == "CRYPTO"]
     bist_all = [m for m in matrix_results if m["market"] == "BIST"]

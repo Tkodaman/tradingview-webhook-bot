@@ -1487,6 +1487,21 @@ class DarwinArenaRotation:
             except Exception:
                 pass
             entry = DJ.build_entry(time.time(), cycle, report, closed, prev, gov, self._regime(), sniff, extra, src_sum)
+            # DAVRANIŞ ATLASI (Darwin SS birimi): rejim, tür x rejim davranışı ve şu an 'çöken' (bu rejimde bunu yapmayan) varlıklar
+            try:
+                from services.engine.behavior_atlas import behavior_atlas
+                _as = behavior_atlas.summary()
+                entry["behavior_atlas"] = _as
+                if _as.get("collapsed_now"):
+                    entry["findings"].append({
+                        "id": "olasilik_alani", "level": "ölçüldü" if _as.get("veto_enforced") else "ipucu", "n": len(_as["collapsed_now"]),
+                        "t": None,
+                        "text": (f"Olasılık alanı ({_as.get('regime_now')}): {len(_as['collapsed_now'])} varlıkta P(TP önce) başabaşın altında "
+                                 f"(>= %90 güven): " + ", ".join(f"{v['symbol']} %{v['p_tp_first'] * 100:.0f}" for v in _as["collapsed_now"][:6])
+                                 + (" — podyumdan elendi." if _as.get("veto_enforced") else " — GÖZLEM (zorlama kapalı).")),
+                    })
+            except Exception:
+                pass
             DJ.append_entry(path, entry)
             logger.info(f"📓 [DARWIN AR-GE GÜNLÜĞÜ] {entry['time_trt']} TSİ: pencere n={entry['window'].get('n', 0)}, "
                         f"{len(entry['findings'])} bulgu, {len(entry['applied_changes'])} yapılandırma değişikliği, {len(entry['hypotheses'])} hipotez")

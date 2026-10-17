@@ -36,7 +36,10 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "band_src": (it.get("band") or {}).get("src"), "band_tape": (it.get("band") or {}).get("tape"),
             "accel_static": it.get("accel_static") or [],
             "surge": _surge(it),
-            "chase": bool(it.get("chase_block"))}   # kovalama filtresi (chase_filter): podyumdan çıkarıldı mı
+            "chase": bool(it.get("chase_block")),
+            # olasılık alanı (behavior_atlas): canlı sınama için varlığın rejimdeki P(TP önce), başabaş ve 'yapmıyor' hükmü
+            "pf_p": (it.get("pfield") or {}).get("p_tp_first"), "pf_be": (it.get("pfield") or {}).get("breakeven"),
+            "pf_veto": (it.get("pfield") or {}).get("veto"), "pf_n": (it.get("pfield") or {}).get("n")}   # kovalama filtresi (chase_filter): podyumdan çıkarıldı mı
 
 
 def _surge(it: Dict[str, Any]) -> bool:
