@@ -44,3 +44,20 @@ Bot kripto yarışında 90 sn'lik rotasyon ve 6 sn'lik önbellekle çalışıyor
 2. **NASDAQ göstergeleri (kâğıt):** Alpaca 1 dk mumlarından RSI/EMA/MACD/ATR'yi botun içinde hesaplamak. Hacim tabanlı göstergeler IEX'in küçük payı nedeniyle yalnızca oransal okunmalı. Onayını bekliyor.
 3. **Gerekirse (kripto fiyat gecikmesi ölçülürse):** Binance WebSocket `bookTicker` ile yalnızca açık gerçek pozisyonların fiyatı. Önce gecikmenin gerçekten sorun olduğunu ölçmek gerekir.
 4. **Yapılmayacaklar:** Pro çerezi/WebSocket taklidi, tarayıcı trafiği dinleme.
+
+## 5. `dovudo/tradingview-websocket` incelemesi (17 Ekim 2026)
+
+**Ne:** TradingView'in dahili WebSocket protokolünü taklit eden bir Node.js mikroservisi (mum verisini kendi WebSocket API'si, Prometheus metrikleri ve bir sağlık izleyicisiyle yayınlar). Protokol katmanı depoya kopyalanmış bir `tradingview_vendor` klasöründen geliyor.
+
+**Neden eklemedim**
+- Yeni veri getirmiyor: varsayılan kimlik misafir jetonu (`unauthorized_user_token`). Kripto için bot zaten gecikmesiz tarayıcıyı kullanıyor; NASDAQ misafir akışı 15 dk gecikmeli kalır. Gecikmeyi kaldırmanın tek yolu kütüphanenin desteklediği `sessionid` çerezi, yani bir TradingView hesabını otomasyona bağlamak; bunu önermiyorum (bkz. 3. bölüm).
+- Özel, belgelenmemiş bir protokol: TradingView değiştirince haber verilmeden bozulur. İstemci ayrıca `Origin: https://www.tradingview.com` başlığını taklit ediyor.
+- Lisans yok: depoda `LICENSE` dosyası bulunmuyor; kopyalanmış `tradingview_vendor` kodunda da yok. Kullanım hakları belirsiz.
+- Ek çalışma zamanı: Node.js süreci, 3 port (8081, 8082, 9100) ve ayrı bakım. Bot Python/HTTP üzerine kurulu.
+- Depoda `.env` dosyası commit'lenmiş (yalnızca ayar anahtarlarına baktım, değerleri doğrulamadım). Yerel `.env`'nin yanlışlıkla depoya/pakete girmesi, bizim `.env` ezilme sorunumuzla aynı türden bir tuzak.
+
+**Alınan fikir (uyarlanmış): veri akışı sağlığı**
+Sağlık izleyicisi abonelik başına son mum zamanını tutuyor, beklenen aralığın katı kadar sessizlikte "bayat" sayıyor, sınırlı sayıda kurtarma deniyor, çok kaynak bayatsa tam yeniden bağlanıyor ve bildirim veriyor. Botta karşılığı: `services/engine/feed_health.py` (kaynak başına son başarılı veri yaşı, bayatlıkta tek Telegram uyarısı, toparlanınca tek bildirim, `GET /api/engine/feed-health`). WebSocket'e özgü "abonelikleri yeniden kur / tam yeniden bağlan" kısmı alınmadı: bot oturum tutmuyor, her çekim yeni istek.
+
+**İzlemenin ilk çalıştırmada bulduğu gerçek sorun**
+`BINANCE_XRAY` bayat çıktı: WSS X-Ray daemon'u `pm2`'de "online" görünüp 15 Ekim 13:25'ten beri (≈49 saat) hiç veri yazmamıştı. Kök neden Python 3.14 altında bir **modül içe aktarma kilitlenmesi**: evren eşitleme iş parçacığı `urllib.request`, geçmiş doldurma işçileri `requests` içe aktarırken `http.client`/`email.parser` modül kilitlerinde birbirini bekliyordu (`faulthandler` ile yeniden üretildi). Düzeltme: ortak modüller iş parçacıkları başlamadan yüklenir ve daemon'a ilerleme bekçisi eklendi (300 sn ilerleme yoksa süreç sonlanır, pm2 yeniden başlatır; `recv` için 90 sn zaman aşımı). Bu iki gün boyunca X-Ray (taker alış/satış) sinyali hiç yoktu; kod bayat veriyi gizleyip nötr 1.0 uydurmadığı için yanlış sinyal üretilmedi, ama sinyal eksikti.
