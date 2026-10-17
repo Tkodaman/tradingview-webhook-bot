@@ -19,10 +19,12 @@ Hiçbir emir/ayar değiştirmez. Çıktı: data/runway_lab.json, data/runway_rad
 """
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
 import random
+import re
 import threading
 import time
 import urllib.request
@@ -31,6 +33,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from services.engine.behavior_atlas import adr_at, first_touch
 
 BASE = "https://data-api.binance.vision/api/v3"
+FUT = "https://fapi.binance.com"
+ANN = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query"
+FUT_DAYS = 29                         # Binance açık pozisyon / long-short geçmişi yalnız son ~30 gün
 LAB_PATH = os.path.join(os.getcwd(), "data", "runway_lab.json")
 RADAR_PATH = os.path.join(os.getcwd(), "data", "runway_radar.json")
 TP, SL, H = 4.0, 2.0, 24
@@ -49,13 +54,19 @@ RADAR_EVERY_S = 3600.0
 RADAR_TOP, RADAR_CTRL = 5, 5
 EVIDENCE_N, T_SIG, MIN_DAYS = 30, 2.0, 3
 STABLE = {"USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "AEUR", "USDE", "USD1", "BFUSD", "XUSD", "PAXG", "EURI", "USDS", "PYUSD"}
+# YÖN ÖNCÜLLERİ (17 Eki 3. koşu: fiyat/hacim/emir akışı hareketi buluyor, yönü değil): vadeli piyasa konumlanması ve katalizör.
+FUT_FEATS = ("fund", "fund_chg", "oi4", "oi24", "lsr", "lsr_chg24", "ftaker4")
+CAT_FEATS = ("cat_pos", "cat_neg")
 FEATS = ("ret1h", "ret4h", "ret24h", "ret72h", "off_hi24", "off_hi72", "pos24", "vol_ratio", "squeeze", "adr", "rs24", "btc4h",
-         "tbr4", "tbr24", "tbr_delta")
+         "tbr4", "tbr24", "tbr_delta") + FUT_FEATS + CAT_FEATS
 LABELS = {"ret1h": "1 sa getiri", "ret4h": "4 sa getiri", "ret24h": "24 sa getiri", "ret72h": "72 sa getiri",
           "off_hi24": "24 sa zirveden uzaklık", "off_hi72": "72 sa zirveden uzaklık", "pos24": "24 sa aralıkta konum",
           "vol_ratio": "hacim oranı (4 sa / 7 g)", "squeeze": "sıkışma (ADR3/ADR14)", "adr": "ADR14 (oynaklık)",
           "rs24": "BTC'ye göre güç (24 sa)", "btc4h": "BTC 4 sa", "regime": "BTC 7 g rejimi",
-          "tbr4": "agresif alıcı payı (4 sa)", "tbr24": "agresif alıcı payı (24 sa)", "tbr_delta": "alıcı payı değişimi (4 sa - 7 g)"}
+          "tbr4": "agresif alıcı payı (4 sa)", "tbr24": "agresif alıcı payı (24 sa)", "tbr_delta": "alıcı payı değişimi (4 sa - 7 g)",
+          "fund": "fonlama oranı (bps)", "fund_chg": "fonlama değişimi (son - 3 g ort.)", "oi4": "açık pozisyon değişimi 4 sa %",
+          "oi24": "açık pozisyon değişimi 24 sa %", "lsr": "long/short hesap oranı", "lsr_chg24": "long/short oranı değişimi 24 sa",
+          "ftaker4": "vadeli alıcı/satıcı oranı (4 sa)", "cat_pos": "olumlu duyuru ≤72 sa (listeleme)", "cat_neg": "olumsuz duyuru ≤7 g (delist/izleme)"}
 
 Bar = Sequence[float]                 # (t_ms, o, h, l, c, quote_vol, taker_buy_quote_vol)
 
@@ -113,12 +124,70 @@ def outcome(bars: Sequence[Bar], i: int, tp: float = TP, sl: float = SL, h: int 
     return o, round(g - cost, 4)
 
 
-def samples_for(sym: str, bars: Sequence[Bar], btc: Sequence[Bar], bidx: Dict[int, int], every: int = EVERY) -> List[Dict[str, Any]]:
+def _asof(series: Sequence[Tuple[int, float]], t_ms: int, max_age_ms: int) -> Optional[float]:
+    """t_ms anında bilinen SON değer (zaman damgası <= t_ms ve en çok max_age_ms eski); yoksa None."""
+    if not series:
+        return None
+    k = bisect.bisect_right(_keys(series), t_ms) - 1
+    if k < 0 or t_ms - series[k][0] > max_age_ms:
+        return None
+    return series[k][1]
+
+
+_KEYS: Dict[int, Tuple[Any, List[int]]] = {}
+
+
+def _keys(series: Sequence[Tuple[int, float]]) -> List[int]:
+    hit = _KEYS.get(id(series))
+    if hit is None or hit[0] is not series or len(hit[1]) != len(series):
+        hit = (series, [x[0] for x in series])
+        _KEYS[id(series)] = hit
+        if len(_KEYS) > 2000:
+            _KEYS.clear()
+            _KEYS[id(series)] = hit
+    return hit[1]
+
+
+def fut_features(fs: Dict[str, List[Tuple[int, float]]], t_ms: int) -> Dict[str, Optional[float]]:
+    """Vadeli konumlanma öncülleri t_ms anında (yalnız geçmiş). Varlık vadelide yoksa ya da veri yoksa None (uydurulmaz)."""
+    H1, H8 = 3600_000, 8 * 3600_000
+    fu, oi, ls, tk = fs.get("fund") or [], fs.get("oi") or [], fs.get("lsr") or [], fs.get("taker") or []
+    out: Dict[str, Optional[float]] = {k: None for k in FUT_FEATS}
+    f_now = _asof(fu, t_ms, H8 + H1)
+    if f_now is not None:
+        out["fund"] = round(f_now, 4)
+        prev = [v for ts, v in fu if t_ms - 3 * 86400_000 <= ts < t_ms - H8]
+        out["fund_chg"] = round(f_now - sum(prev) / len(prev), 4) if prev else None
+    o_now, o4, o24 = _asof(oi, t_ms, 2 * H1), _asof(oi, t_ms - 4 * H1, 2 * H1), _asof(oi, t_ms - 24 * H1, 2 * H1)
+    if o_now and o4:
+        out["oi4"] = round((o_now / o4 - 1) * 100.0, 4)
+    if o_now and o24:
+        out["oi24"] = round((o_now / o24 - 1) * 100.0, 4)
+    l_now, l24 = _asof(ls, t_ms, 2 * H1), _asof(ls, t_ms - 24 * H1, 2 * H1)
+    if l_now is not None:
+        out["lsr"] = round(l_now, 4)
+        out["lsr_chg24"] = round(l_now - l24, 4) if l24 is not None else None
+    tks = [v for ts, v in tk if t_ms - 4 * H1 < ts <= t_ms]
+    out["ftaker4"] = round(sum(tks) / len(tks), 4) if tks else None
+    return out
+
+
+def cat_features(events: Sequence[Tuple[int, str, frozenset]], base: str, t_ms: int) -> Dict[str, float]:
+    """Binance duyurusu (yalnız t_ms'den ÖNCE yayımlanan): son 72 sa olumlu (listeleme/vadeli listeleme), son 7 g olumsuz (delist/izleme)."""
+    pos = any(k == "POS" and base in toks and t_ms - 72 * 3600_000 <= ts <= t_ms for ts, k, toks in events)
+    neg = any(k == "NEG" and base in toks and t_ms - 7 * 86400_000 <= ts <= t_ms for ts, k, toks in events)
+    return {"cat_pos": 1.0 if pos else 0.0, "cat_neg": 1.0 if neg else 0.0}
+
+
+def samples_for(sym: str, bars: Sequence[Bar], btc: Sequence[Bar], bidx: Dict[int, int], every: int = EVERY,
+                ext: Optional[Callable[[int], Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     out = []
     for i in range(24 * 15, len(bars) - H - 1, every):
         f = features(bars, i, btc, bidx)
         if not f:
             continue
+        if ext:
+            f.update(ext(int(bars[i][0]) + 3600_000))              # mum KAPANIŞ anı
         lv = {}
         for tp, sl in LEVELS:
             oc = outcome(bars, i, tp, sl)
@@ -157,13 +226,15 @@ def fit(train: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             idx = lambda s: keys.index(s["f"]["regime"])
             edges: List[float] = []
         else:
-            edges = edges_of([s["f"][k] for s in train])
+            edges = edges_of([s["f"][k] for s in train if s["f"].get(k) is not None])
             if not edges:
                 continue
             keys = [str(b) for b in range(len(edges) + 1)]
             idx = lambda s, e=edges, kk=k: bucket(s["f"][kk], e)
         cnt = [[0, 0, 0.0] for _ in keys]                           # n, TP, net toplamı
         for s in train:
+            if k != "regime" and s["f"].get(k) is None:            # ölçülmemiş (vadeli yok / geçmiş yok): sayılmaz
+                continue
             c = cnt[idx(s)]
             c[0] += 1
             c[1] += s["o"] == "TP"
@@ -224,6 +295,8 @@ def evaluate(samples: Sequence[Dict[str, Any]], train_frac: float = TRAIN_FRAC, 
             te_idx = lambda s, e=m["edges"], kk=k: bucket(s["f"][kk], e)
         te = [[0, 0] for _ in m["keys"]]
         for s in test:
+            if k != "regime" and s["f"].get(k) is None:
+                continue
             c = te[te_idx(s)]
             c[0] += 1
             c[1] += s["o"] == "TP"
@@ -318,6 +391,74 @@ def klines(sym: str, start_ms: int, end_ms: Optional[int] = None, get: Callable[
     return [b for b in out if b[0] + 3600_000 <= now_ms]          # yalnız kapanmış mumlar
 
 
+def fetch_futures(sym: str, start_ms: int, get: Callable[[str], Any] = _get, end_ms: Optional[int] = None) -> Dict[str, List[Tuple[int, float]]]:
+    """Fonlama (uzun geçmiş), açık pozisyon / long-short / vadeli alıcı-satıcı oranı (son ~30 g, 1 sa). Vadelide olmayan sembol: boş."""
+    end_ms = end_ms or int(time.time() * 1000)
+    out: Dict[str, List[Tuple[int, float]]] = {"fund": [], "oi": [], "lsr": [], "taker": []}
+    try:
+        s = start_ms - 4 * 86400_000
+        while s < end_ms:
+            part = get(f"{FUT}/fapi/v1/fundingRate?symbol={sym}&startTime={s}&limit=1000")
+            if not isinstance(part, list) or not part:
+                break
+            out["fund"] += [(int(x["fundingTime"]), float(x["fundingRate"]) * 1e4) for x in part]
+            s = int(part[-1]["fundingTime"]) + 1
+            if len(part) < 1000:
+                break
+    except Exception:
+        out["fund"] = []
+    hist_start = max(start_ms, end_ms - FUT_DAYS * 86400_000)
+    for key, path, fld in (("oi", "openInterestHist", "sumOpenInterestValue"), ("lsr", "globalLongShortAccountRatio", "longShortRatio"),
+                           ("taker", "takerlongshortRatio", "buySellRatio")):
+        try:
+            s = hist_start
+            while s < end_ms:
+                part = get(f"{FUT}/futures/data/{path}?symbol={sym}&period=1h&limit=500&startTime={s}")
+                if not isinstance(part, list) or not part:
+                    break
+                out[key] += [(int(x["timestamp"]), float(x[fld])) for x in part]
+                s = int(part[-1]["timestamp"]) + 1
+                if len(part) < 500:
+                    break
+                time.sleep(0.05)
+        except Exception:
+            out[key] = []
+    for k in out:
+        out[k] = sorted(x for x in out[k] if x[0] <= end_ms)
+    return out
+
+
+NEG_WORDS = ("DELIST", "MONITORING TAG", "CEASE", "REMOVAL", "WILL REMOVE")
+
+
+def title_tokens(title: str) -> frozenset:
+    return frozenset(re.findall(r"\b[A-Z0-9]{2,12}\b", title or ""))
+
+
+def fetch_events(days: int, get: Callable[[str], Any] = _get, pages: int = 8) -> List[Tuple[int, str, frozenset]]:
+    """Binance duyuruları: 48 = yeni listeleme (olumlu; başlıkta delist/izleme geçerse olumsuz), 161 = delist (olumsuz).
+    Dönen: (yayın ms, 'POS'|'NEG', başlıktaki büyük harf kodlar). Ulaşılamazsa boş liste (öncül 0 kalır, uydurulmaz)."""
+    since = int((time.time() - days * 86400) * 1000)
+    out: List[Tuple[int, str, frozenset]] = []
+    for cat in (48, 161):
+        for page in range(1, pages + 1):
+            try:
+                d = get(f"{ANN}?type=1&catalogId={cat}&pageNo={page}&pageSize=50")
+                arts = ((((d or {}).get("data") or {}).get("catalogs") or [{}])[0] or {}).get("articles") or []
+            except Exception:
+                arts = []
+            if not arts:
+                break
+            for a in arts:
+                ts, title = int(a.get("releaseDate") or 0), str(a.get("title") or "")
+                kind = "NEG" if cat == 161 or any(w in title.upper() for w in NEG_WORDS) else "POS"
+                out.append((ts, kind, title_tokens(title)))
+            if min(int(a.get("releaseDate") or 0) for a in arts) < since:
+                break
+            time.sleep(0.1)
+    return sorted(out)
+
+
 def _save(path: str, data: Any) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
@@ -334,20 +475,48 @@ def _load(path: str, default: Any) -> Any:
         return default
 
 
+def ext_fn(fs: Dict[str, List[Tuple[int, float]]], events: Sequence[Tuple[int, str, frozenset]], base: str) -> Callable[[int], Dict[str, Any]]:
+    return lambda t_ms: {**fut_features(fs, t_ms), **cat_features(events, base, t_ms)}
+
+
+def coverage(samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    n = max(1, len(samples))
+    cov: Dict[str, Any] = {k: round(sum(1 for s in samples if s["f"].get(k) is not None) / n, 3) for k in FUT_FEATS}
+    cov.update({k: sum(1 for s in samples if s["f"].get(k)) for k in CAT_FEATS})
+    return cov
+
+
+def combine(windows: Sequence[Tuple[str, Dict[str, Any]]]) -> Dict[str, Any]:
+    """İki pencerenin (75 g spot / 29 g vadeli) çeşitleri tek tabloda; radar testte en iyi üst-dilim netini veren çeşidin modelini kullanır."""
+    ok = [(w, r) for w, r in windows if r.get("ok")]
+    if not ok:
+        return dict(windows[0][1]) if windows else {"ok": False, "error": "veri yok"}
+    best_w, best = max(ok, key=lambda wr: (wr[1].get("test_top") or {}).get("net_mean") or -99)
+    out = dict(best)
+    out["window"] = best_w
+    out["variants"] = [dict(v, window=w) for w, r in ok for v in (r.get("variants") or [])]
+    return out
+
+
 def run_lab(days: int = DAYS, n: int = UNIVERSE_N, path: str = LAB_PATH) -> Dict[str, Any]:
     start = int((time.time() - days * 86400) * 1000)
     btc = klines("BTCUSDT", start - 8 * 86400_000)
     bidx = btc_index(btc)
+    events = fetch_events(days + 3)
     samples: List[Dict[str, Any]] = []
     syms = universe(n)
     for s in syms:
         try:
-            samples += samples_for(s, klines(s, start), btc, bidx)
+            fs = fetch_futures(s, start)
+            samples += samples_for(s, klines(s, start), btc, bidx, ext=ext_fn(fs, events, s[:-4]))
         except Exception:
             continue
         time.sleep(0.05)
-    rep = evaluate_levels(samples)
-    rep.update({"ts": time.time(), "symbols": len(syms), "days": days})
+    fut_from = int(time.time()) - FUT_DAYS * 86400
+    fut_samples = [x for x in samples if x["ts"] >= fut_from]
+    rep = combine([(f"{days} g", evaluate_levels(samples)), (f"son {FUT_DAYS} g (vadeli)", evaluate_levels(fut_samples))])
+    rep.update({"ts": time.time(), "symbols": len(syms), "days": days, "coverage": coverage(samples), "events": len(events),
+                "coverage_fut_window": coverage(fut_samples)})
     _save(path, rep)
     return rep
 
@@ -375,6 +544,10 @@ class RunwayRadar:
         btc = self._klines("BTCUSDT", start - 8 * 86400_000)
         bidx = btc_index(btc)
         scored = []
+        try:
+            events = fetch_events(10, get=self._get, pages=2)
+        except Exception:
+            events = []
         for s in universe(UNIVERSE_N, get=self._get):
             try:
                 bars = self._klines(s, start)
@@ -382,6 +555,11 @@ class RunwayRadar:
                 continue
             f = features(bars, len(bars) - 1, btc, bidx) if bars else None
             if f:
+                try:
+                    t_close = int(bars[-1][0]) + 3600_000
+                    f.update(ext_fn(fetch_futures(s, t_close - 2 * 86400_000, get=self._get, end_ms=t_close), events, s[:-4])(t_close))
+                except Exception:
+                    pass
                 scored.append({"sym": s, "price": bars[-1][4], "bar_ts": int(bars[-1][0]) // 1000, "score": score(model, f), "f": f})
             time.sleep(0.03)
         if not scored:
@@ -445,7 +623,8 @@ class RunwayRadar:
         return {"radar": rad, "control": ctl, "pending": pend, "verdict": v, "last_scan": self.data.get("last_scan"),
                 "candidates": self.data.get("candidates") or [], "threshold": self.data.get("threshold"),
                 "lab": {k: lab.get(k) for k in ("ok", "ts", "n", "n_test", "symbols", "days", "base_train", "test_all", "test_top", "by_regime",
-                                                 "top_profile", "breakeven_hit", "verdict", "rule", "error", "level", "variants")}
+                                                 "top_profile", "breakeven_hit", "verdict", "rule", "error", "level", "variants",
+                                                 "window", "coverage", "coverage_fut_window", "events")}
                        | {"features": (lab.get("features") or [])[:13]}}
 
     def _maybe_lab(self) -> None:
@@ -504,7 +683,7 @@ def context_text(rep: Optional[Dict[str, Any]]) -> str:
         lines.append("- Testte de tutan öncül özellikler: " + (", ".join(good[:6]) if good else "yok"))
         for v in lab.get("variants") or []:
             a, t = v.get("test_all") or {}, v.get("test_top") or {}
-            lines.append(f"- Etiket +%{v['level'].replace('/', ' / -%')}: taban isabet %{(a.get('hit') or 0) * 100:.1f} net %{a.get('net_mean')} | "
+            lines.append(f"- [{v.get('window', '')}] Etiket +%{v['level'].replace('/', ' / -%')}: taban isabet %{(a.get('hit') or 0) * 100:.1f} net %{a.get('net_mean')} | "
                          f"üst %10 isabet %{(t.get('hit') or 0) * 100:.1f} net %{t.get('net_mean')} (t={t.get('t')}) | başabaş ~%{(v.get('breakeven_hit') or 0) * 100:.0f} | {v.get('verdict')}")
     else:
         lines.append(f"- Laboratuvar: {lab.get('error') or 'henüz koşmadı'}")

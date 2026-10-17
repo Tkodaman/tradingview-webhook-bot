@@ -224,7 +224,8 @@ class BinanceTRClient:
             params["quantity"] = str(quantity)
         if tp in ("LIMIT", "STOP_LOSS_LIMIT", "TAKE_PROFIT_LIMIT", "LIMIT_MAKER"):
             params["price"] = str(price)
-            params["timeInForce"] = self.TIF_CODE.get(str(timeInForce).upper(), 1)
+            if tp != "LIMIT_MAKER":            # LIMIT_MAKER (post-only) süre koşulu almaz (Binance standardı; gönderilirse reddedilir)
+                params["timeInForce"] = self.TIF_CODE.get(str(timeInForce).upper(), 1)
         if tp in ("STOP_LOSS", "STOP_LOSS_LIMIT", "TAKE_PROFIT", "TAKE_PROFIT_LIMIT"):
             # Tetik fiyatı olmadan stop emri borsada reddedilir (eskiden stopPrice hiç gönderilmiyordu)
             if not stopPrice or float(stopPrice) <= 0:

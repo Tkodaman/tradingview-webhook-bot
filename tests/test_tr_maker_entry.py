@@ -30,7 +30,7 @@ def ok(name, cond, extra=""):
 
 
 def mk(orders, book=(10.003, 10.05)):
-    """orders: get_order yanıtları sırasıyla (maker için önce, sonra piyasa)."""
+    """orders: liste = maker (101) emrinin durum yanıtları sırasıyla; sözlük = {emir no: yanıt listesi}. Son yanıt tekrarlanır."""
     b = BinanceBroker.__new__(BinanceBroker)
     b.is_tr, b.is_paper = True, False
     c = MagicMock(spec=BinanceTRClient)
@@ -39,8 +39,9 @@ def mk(orders, book=(10.003, 10.05)):
     c.get_book.return_value = book
     ids = iter([101, 202, 303])
     c.create_order.side_effect = lambda **kw: {"orderId": next(ids)}
-    seq = list(orders)
-    c.get_order.side_effect = lambda oid: seq.pop(0) if len(seq) > 1 else seq[0]
+    seqs = {k: list(v) for k, v in (orders.items() if isinstance(orders, dict) else [(101, orders)])}
+    c.get_order.side_effect = lambda oid: (seqs[oid].pop(0) if len(seqs[oid]) > 1 else seqs[oid][0]) if oid in seqs else {"status": 2,
+                                          "executedQty": "99.0", "executedQuoteQty": "1000"}
     b.client = c
     return b, c
 
@@ -63,8 +64,9 @@ ok("dolum günlüğü maker etiketli", logged[-1] == "maker", logged)
 
 # 2) kısmi maker + iptal + kalan piyasa: toplam miktar iki dolumun toplamı
 logged.clear()
-b, c = mk([{"status": 1, "executedQty": "40.0", "executedQuoteQty": "400.0"}, {"status": 1, "executedQty": "40.0", "executedQuoteQty": "400.0"},
-           {"status": 3, "executedQty": "40.0", "executedQuoteQty": "400.0"}, {"status": 2, "executedQty": "59.8", "executedQuoteQty": "600.0"}])
+b, c = mk({101: [{"status": 1, "executedQty": "40.0", "executedQuoteQty": "400.0"}, {"status": 1, "executedQty": "40.0", "executedQuoteQty": "400.0"},
+                 {"status": 3, "executedQty": "40.0", "executedQuoteQty": "400.0"}],
+           202: [{"status": 2, "executedQty": "59.8", "executedQuoteQty": "600.0"}]})
 r = b.place_bracket_order("NEARUSDT", "BUY", 100.0, 11, 9, limit_price=10)
 types = [x.kwargs["type"] for x in c.create_order.call_args_list]
 ok("iptal çağrıldı", c.cancel_order.called)
@@ -112,6 +114,15 @@ b, c = mk([{"status": 2, "executedQty": "5", "executedQuoteQty": "50"}])
 c.get_asset_balance = MagicMock(return_value={"free": "1000"})
 r = b.place_market_order("NEARUSDT", "SELL", 5.0)
 ok("satış piyasa emri", c.create_order.call_args.kwargs["type"] == "MARKET" and not c.get_book.called, r)
+
+# 7) istemci: LIMIT_MAKER = tip 7, fiyat var, timeInForce YOK; LIMIT'te timeInForce var
+cl = BinanceTRClient.__new__(BinanceTRClient)
+sent = []
+cl._sign_and_request = lambda m, path, params=None: (sent.append(params) or {"code": 0, "data": {"orderId": 5}})
+cl.create_order(symbol="NEAR_TRY", side="BUY", type="LIMIT_MAKER", quantity="1.0", price="10.00")
+ok("LIMIT_MAKER parametreleri", sent[-1]["type"] == 7 and sent[-1]["price"] == "10.00" and "timeInForce" not in sent[-1], sent[-1])
+cl.create_order(symbol="NEAR_TRY", side="BUY", type="LIMIT", quantity="1.0", price="10.00")
+ok("LIMIT'te timeInForce", sent[-1]["timeInForce"] == 1, sent[-1])
 
 BB.append_fill_log = _orig_log
 print(f"\nTAMAM: {n} kontrol geçti")

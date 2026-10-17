@@ -36,11 +36,49 @@ def test_features_no_lookahead():
     for b in a2[i + 1:]:
         b[2] *= 3; b[4] *= 3              # gelecek değişse de özellik değişmemeli
     assert f1 == RL.features(a2, i, btc, bidx)
-    assert set(RL.FEATS) <= set(f1) and f1["regime"] in ("YUKARI", "AŞAĞI") and f1["off_hi24"] >= 0 and 0 <= f1["pos24"] <= 1
+    assert set(RL.FEATS) - set(RL.FUT_FEATS) - set(RL.CAT_FEATS) <= set(f1) and f1["regime"] in ("YUKARI", "AŞAĞI") and f1["off_hi24"] >= 0 and 0 <= f1["pos24"] <= 1
     assert 0.4 <= f1["tbr4"] <= 0.6 and abs(f1["tbr_delta"]) < 0.2, "alıcı payı mumun taker alanından"
     short = [b[:6] for b in a]
     assert RL.features(short, i, btc, bidx)["tbr4"] == 0.5, "taker alanı yoksa nötr"
     assert RL.features(a, 10, btc, bidx) is None
+
+
+def test_futures_and_catalyst_features_past_only_and_missing_is_none():
+    t = 100 * H
+    fs = {"fund": [(t - 9 * H, 1.0), (t - 17 * H, 0.5), (t - 1 * H, 3.0), (t + 2 * H, 99.0)],
+          "oi": [(t - 24 * H, 100.0), (t - 4 * H, 110.0), (t, 121.0), (t + H, 500.0)],
+          "lsr": [(t - 24 * H, 2.0), (t, 2.5)], "taker": [(t - 2 * H, 1.2), (t - H, 1.0), (t + H, 9.0)]}
+    f = RL.fut_features(fs, t)
+    assert f["fund"] == 3.0 and abs(f["fund_chg"] - (3.0 - 0.75)) < 1e-9, f
+    assert f["oi4"] == 10.0 and f["oi24"] == 21.0 and f["lsr"] == 2.5 and f["lsr_chg24"] == 0.5 and f["ftaker4"] == 1.1, f
+    none = RL.fut_features({"fund": [], "oi": [], "lsr": [], "taker": []}, t)
+    assert all(v is None for v in none.values()), "vadelide olmayan varlık: uydurma yok"
+    stale = RL.fut_features({"oi": [(t - 30 * H, 1.0)]}, t)
+    assert stale["oi4"] is None, "bayat veri kullanılmaz"
+    ev = [(t - 10 * H, "POS", RL.title_tokens("Binance Will List Foo (FOO) with Seed Tag Applied")),
+          (t - 100 * H, "POS", RL.title_tokens("Binance Will List Bar (BAR)")),
+          (t - 50 * H, "NEG", RL.title_tokens("Binance Will Delist FOO, BAZ on 2026-10-20")),
+          (t + H, "POS", RL.title_tokens("Binance Futures Will Launch BAZUSDT Perpetual (BAZ)"))]
+    assert RL.cat_features(ev, "FOO", t) == {"cat_pos": 1.0, "cat_neg": 1.0}
+    assert RL.cat_features(ev, "BAR", t) == {"cat_pos": 0.0, "cat_neg": 0.0}, "72 sa dışında olumlu duyuru sayılmaz"
+    assert RL.cat_features(ev, "BAZ", t)["cat_pos"] == 0.0, "gelecekteki duyuru kullanılmaz"
+
+
+def test_fetch_futures_non_listed_symbol_and_fit_skips_none():
+    def bad(url):
+        raise RuntimeError("HTTP 400")
+    fs = RL.fetch_futures("NOPEUSDT", 0, get=bad, end_ms=10 * H)
+    assert fs == {"fund": [], "oi": [], "lsr": [], "taker": []}
+    rnd = random.Random(3)
+    tr = []
+    for k in range(600):
+        f = {x: rnd.gauss(0, 1) for x in RL.FEATS}
+        f["regime"] = "YUKARI"
+        f["oi24"] = None if k % 2 else f["oi24"]
+        tr.append({"f": f, "o": "TP" if rnd.random() < 0.3 else "SL", "net": 0.0})
+    m = RL.fit(tr)
+    assert sum(m["feats"]["oi24"]["n"]) == 300, "ölçülmemiş örnek dilime sayılmaz"
+    assert isinstance(RL.score(m, dict(tr[1]["f"])), float)
 
 
 def test_outcome_and_breakeven():
