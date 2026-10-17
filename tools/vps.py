@@ -9,7 +9,7 @@ def run_vps(cmd_str):
         "--tunnel-through-iap",
         f"--command={cmd_str}"
     ]
-    p = subprocess.run(full_cmd, capture_output=True, text=True, encoding="utf-8")
+    p = subprocess.run(full_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if sys.stdout.encoding and sys.stdout.encoding.lower() not in ('utf-8', 'utf8'):
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')

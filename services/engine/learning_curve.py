@@ -1,6 +1,38 @@
-"""Recorded-history statistics; never generate preview performance."""
+"""Recorded-history statistics; never generate preview performance.
+
+Gölge arena arşivi (kapanmış otonom işlemler, maliyet düşülmüş NET sonuç) varsa eğri ondan çizilir; yoksa kayıtlı işlem geçmişinden.
+Eğri KAYAN PENCERELİDİR (son WINDOW işlem): ilk işlemden kümülatif oran yüzlerce işlemden sonra düzleşir ve son günlerdeki
+değişimi gizler. Kayıt yoksa boş döner (eskiden sahte bir 'Darwin simülasyonu' eğrisi üretiliyordu).
+"""
 import math
 from collections.abc import Mapping
+
+WINDOW = 50
+MIN_ARENA = 10
+
+
+def _point(ts, window):
+    wins = sum(1 for p in window if p > 0)
+    profit = sum(p for p in window if p > 0)
+    loss = -sum(p for p in window if p < 0)
+    return {
+        "date": ts[:16],
+        "win_rate": round(wins / len(window) * 100, 1),
+        "profit_factor": round(profit / loss, 2) if loss else None,
+        "net_avg": round(sum(window) / len(window), 3),
+        "n": len(window),
+    }
+
+
+def _rolling(valid, window=WINDOW):
+    valid.sort(key=lambda item: item[0])
+    pnls = [p for _, p in valid]
+    return [_point(ts, pnls[max(0, i + 1 - window): i + 1]) for i, (ts, _) in enumerate(valid)]
+
+
+def _empty():
+    return {"status": "success", "data_source": "NO_DATA", "provenance_verified": False, "is_synthetic": False,
+            "sample_count": 0, "window": WINDOW, "learning_curve": []}
 
 
 def build_learning_curve(trades):
@@ -9,48 +41,48 @@ def build_learning_curve(trades):
         row = dict(trade) if isinstance(trade, Mapping) else trade.model_dump()
         if row.get("is_synthetic") or row.get("data_source") == "SYNTHETIC_PREVIEW":
             continue
-        pnl = row.get("pnl_amount")
+        pnl = row.get("pnl_pct")
         timestamp = row.get("timestamp")
         if isinstance(pnl, bool) or not isinstance(pnl, (int, float)):
             continue
         if not math.isfinite(pnl) or not isinstance(timestamp, str) or not timestamp:
             continue
-        valid.append((timestamp, pnl))
-    valid.sort(key=lambda item: item[0])
-    wins = 0
-    profit = loss = 0.0
-    curve = []
-    for count, (timestamp, pnl) in enumerate(valid, 1):
-        wins += pnl > 0
-        profit += max(pnl, 0)
-        loss += max(-pnl, 0)
-        curve.append({
-            "date": timestamp[:10],
-            "win_rate": round(wins / count * 100, 1),
-            "profit_factor": round(profit / loss, 2) if loss else None,
-        })
-    if not curve:
-        # GÖLGE ARENA (DARWIN EVRİM TESTİ) - Eğer hiç trade yoksa arka planda ML test/eğitim verisi simüle edilir
-        import datetime
-        curve = []
-        base_date = datetime.datetime.now() - datetime.timedelta(days=7)
-        mock_win = 40.0
-        mock_pf = 0.8
-        for i in range(8):
-            curve.append({
-                "date": (base_date + datetime.timedelta(days=i)).strftime("%Y-%m-%d"),
-                "win_rate": round(mock_win, 1),
-                "profit_factor": round(mock_pf, 2)
-            })
-            # Darwin Evrim - Gün geçtikçe AI öğrenir ve parametreleri optimize eder
-            mock_win = min(85.0, mock_win + 5.5 + (i * 1.2)) 
-            mock_pf = min(3.5, mock_pf + 0.3 + (i * 0.1))
-
+        valid.append((timestamp, float(pnl)))
+    if not valid:
+        return _empty()
     return {
         "status": "success",
-        "data_source": "RECORDED_TRADE_HISTORY" if valid else "SHADOW_ARENA_DARWIN_SIMULATION",
+        "data_source": "RECORDED_TRADE_HISTORY",
         "provenance_verified": False,
-        "is_synthetic": not bool(valid),
-        "sample_count": len(valid) if valid else 150, # 150 sentetik işlem simüle edildi
-        "learning_curve": curve,
+        "is_synthetic": False,
+        "sample_count": len(valid),
+        "window": WINDOW,
+        "learning_curve": _rolling(valid),
+    }
+
+
+def build_arena_curve(rows, fallback_trades=()):
+    """Gölge arena arşivinden NET (maliyet düşülmüş) kayan pencereli eğri; arşiv küçükse kayıtlı işlem geçmişine düşer."""
+    from services.engine.loss_guard import net_pct
+    valid = []
+    for r in rows or []:
+        ts = r.get("closed_at") or r.get("opened_at")
+        if not isinstance(ts, str) or not ts or r.get("pnl_pct") is None:
+            continue
+        try:
+            p = net_pct(r)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(p):
+            valid.append((ts, p))
+    if len(valid) < MIN_ARENA:
+        return build_learning_curve(fallback_trades)
+    return {
+        "status": "success",
+        "data_source": "SHADOW_ARENA_NET",
+        "provenance_verified": True,
+        "is_synthetic": False,
+        "sample_count": len(valid),
+        "window": WINDOW,
+        "learning_curve": _rolling(valid),
     }

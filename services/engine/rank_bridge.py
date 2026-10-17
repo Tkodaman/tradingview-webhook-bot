@@ -65,6 +65,19 @@ def get_row(symbol: str, max_age: float = 120.0, now: Optional[float] = None) ->
         return _state["rows"].get(str(symbol).upper())
 
 
+def top(n: int = 3, eligible_only: bool = True, exclude: Iterable[str] = (), max_age: float = 120.0,
+        now: Optional[float] = None) -> list:
+    """Paneldeki dinamik listenin ilk sıraları (piyasa içi rank_index'e göre). Bayatsa boş: başka sıralama uydurulmaz."""
+    if not is_fresh(max_age, now):
+        return []
+    ex = {str(s).upper() for s in exclude}
+    with _lock:
+        rows = [dict(r) for r in _state["rows"].values()]
+    rows = [r for r in rows if r.get("rank_index") and r.get("symbol") not in ex and (r.get("podium_eligible") or not eligible_only)]
+    rows.sort(key=lambda r: (int(r.get("rank_index") or 9999), -float(r.get("confidence_score") or 0)))
+    return rows[:n]
+
+
 def clear() -> None:
     with _lock:
         _state["rows"] = {}

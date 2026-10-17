@@ -34,7 +34,16 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             # dinamik bant (dynamic_bands): ölçek + kaynağı + statik kuralın hükmü -> rapor bandın etkisini ayırır
             "vol_d": it.get("vol_d"), "band_scale": (it.get("band") or {}).get("scale"), "band_k": (it.get("band") or {}).get("k_vol"),
             "band_src": (it.get("band") or {}).get("src"), "band_tape": (it.get("band") or {}).get("tape"),
-            "accel_static": it.get("accel_static") or []}
+            "accel_static": it.get("accel_static") or [],
+            "surge": _surge(it)}
+
+
+def _surge(it: Dict[str, Any]) -> bool:
+    try:
+        from services.engine.surge_radar import is_surge
+        return bool(is_surge(it)[0])
+    except Exception:
+        return False
 
 
 class BoardRecorder:
@@ -49,7 +58,14 @@ class BoardRecorder:
         for it in rows:
             if str(it.get("market")).upper() != "CRYPTO" or it.get("is_reversal") or not it.get("symbol"):
                 continue
-            if it.get("decision_gate") != "ALLOW_ENTRY" or not (it.get("price") or 0) > 0:
+            if not (it.get("price") or 0) > 0:
+                continue
+            # İlk-N dışından / kapısı kapalı (geç kilidi) hacimle sıçrayan (METIS tipi) satır da yazılır: karşı-olgusal ölçüm
+            # ('ilk tetikte binilseydi?') yoksa canlıda hiç yapılamaz. Rapor bunu 'hareketli' diliminde ayrı gösterir.
+            if _surge(it):
+                out.append(it)
+                continue
+            if it.get("decision_gate") != "ALLOW_ENTRY":
                 continue
             if it.get("podium_eligible") or (it.get("rank_index") or 9999) <= self.top_n:
                 out.append(it)

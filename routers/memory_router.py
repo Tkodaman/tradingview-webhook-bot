@@ -234,5 +234,10 @@ def get_learning_curve():
     Geçmişteki gerçek işlemlere dayanarak Otonom Makine Öğrenmesi (ML) gelişim eğrisini oluşturur.
     Gerçek kümülatif win_rate ve kümülatif profit factor hesaplanır.
     """
-    from services.engine.learning_curve import build_learning_curve
-    return build_learning_curve(experience_memory_engine.trade_history)
+    from services.engine.learning_curve import build_arena_curve
+    try:
+        from services.engine.shadow_archive_engine import shadow_archive_engine
+        rows = list(shadow_archive_engine.archive_history)
+    except Exception:
+        rows = []
+    return build_arena_curve(rows, experience_memory_engine.trade_history)

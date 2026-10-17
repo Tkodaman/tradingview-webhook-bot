@@ -1132,7 +1132,8 @@ class ExperienceMemoryEngine:
         donut_data = {"labels": donut_labels, "data": donut_data_vals}
 
         # 3. Scatter Chart: AI Güven SIRASI (yüzdelik) vs PnL — bkz. confidence_scatter
-        scatter_data = confidence_scatter(self.trade_history[-50:])
+        # Son 50 işlemin çoğunda skor kaydı yok (gölge/kâğıt kapanışlar) -> grafik 2 noktaya düşüyordu; skoru KAYITLI son 100 işlem.
+        scatter_data = confidence_scatter([t for t in self.trade_history if _score_of(t) is not None][-100:])
 
         # 4. Bar Chart: Hata Türleri / Zarar Nedenleri
         # Gerçek neden analizi: gölge arena arşivi (maliyet düşülmüş zararlı işlemler, nedenlerine ayrılmış)
@@ -1157,14 +1158,30 @@ class ExperienceMemoryEngine:
             bar_labels, bar_values, bar_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek işlem kaydı yok"]
 
         # 5. Area Chart: Risk ve Drawdown (Kronolojik Son 15 İşlem)
-        recent_trades = self.trade_history[-15:]
+        # Kaynak: gölge arena arşivinin ÖLÇÜLMÜŞ MAE'si (işlem içi en derin düşüş). İşlem geçmişinde max_drawdown_percent çoğunlukla
+        # hiç ölçülmüyor (varsayılan 0) ve zararla kapanan işlem bile 'düşüş yok' gibi çiziliyordu.
         area_labels, area_data, area_tooltips = [], [], []
-        for i, t in enumerate(recent_trades):
-            sym = getattr(t, 'symbol', 'Bilinmeyen') or "Bilinmeyen"
-            dd = abs(getattr(t, 'max_drawdown_percent', 0.0))
+        try:
+            from services.engine.shadow_archive_engine import shadow_archive_engine as _sae
+            from services.engine.loss_guard import net_pct as _net_pct
+            _arch = [r for r in list(_sae.archive_history) if (r.get("asset_behavior") or {}).get("mae_pct") is not None][-15:]
+        except Exception:
+            _arch = []
+        for i, r in enumerate(_arch):
+            sym = r.get("symbol") or "Bilinmeyen"
+            mae = min(0.0, float(r["asset_behavior"]["mae_pct"]))
+            ex = str((r.get("execution_scenario") or {}).get("exit_reason", ""))
             area_labels.append(f"İşlem {i+1} ({sym})")
-            area_data.append(-round(dd, 2))
-            area_tooltips.append(f"Sembol: {sym} | Max DD: %{-round(dd,2)}")
+            area_data.append(round(mae, 2))
+            area_tooltips.append(f"{sym} [GÖLGE] | en derin düşüş (MAE) %{mae:.2f} | net sonuç %{_net_pct(r):+.2f} | {ex}")
+        if not _arch:
+            for i, t in enumerate(self.trade_history[-15:]):
+                sym = getattr(t, 'symbol', 'Bilinmeyen') or "Bilinmeyen"
+                rec = abs(getattr(t, 'max_drawdown_percent', 0.0) or 0.0)
+                dd = max(rec, -min(getattr(t, 'pnl_pct', 0.0) or 0.0, 0.0))     # zararla kapandıysa düşüş en az zarar kadardır
+                area_labels.append(f"İşlem {i+1} ({sym})")
+                area_data.append(-round(dd, 2))
+                area_tooltips.append(f"Sembol: {sym} | düşüş en az %{-round(dd, 2)}" + ("" if rec else " (işlem içi ölçüm yok; kapanış zararından)"))
                 
         if not area_labels:
             area_labels, area_data, area_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz drawdown ölçülecek gerçek işlem yok"]

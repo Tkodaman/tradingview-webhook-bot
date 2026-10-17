@@ -5902,8 +5902,14 @@ document.addEventListener("DOMContentLoaded", function() {
             if (data.status === 'success' && data.learning_curve) {
                 const sourceEl = document.getElementById('mlLearningSource');
                 if (sourceEl) {
-                    sourceEl.innerText = data.is_synthetic ? '[ÖNİZLEME VERİSİ]' : '[GERÇEK TRADE GEÇMİŞİ]';
-                    sourceEl.style.color = data.is_synthetic ? '#facc15' : '#4ade80';
+                    const win = data.window || 50;
+                    const srcTxt = {
+                        'SHADOW_ARENA_NET': `[GÖLGE ARENA · NET · son ${win} işlem kayan · n=${data.sample_count}]`,
+                        'RECORDED_TRADE_HISTORY': `[KAYITLI İŞLEMLER · son ${win} işlem kayan · n=${data.sample_count}]`,
+                        'NO_DATA': '[DOĞRULANMIŞ VERİ YOK]'
+                    }[data.data_source] || `[${data.data_source}]`;
+                    sourceEl.innerText = srcTxt;
+                    sourceEl.style.color = data.data_source === 'NO_DATA' ? '#facc15' : '#4ade80';
                 }
                 const labels = data.learning_curve.map(c => c.date.substring(5)); // MM-DD
                 const values = data.learning_curve.map(c => c.win_rate);

@@ -410,6 +410,7 @@ class TradingViewAutoStrategyRunner:
             self._save_virtual_trades()
 
         self._current_best_candidate = {"sym": None, "score": -999, "rsi": 0, "vol": 0, "cmf": 0, "price": 0, "block_reason": ""}
+        _blocked_now: Dict[str, str] = {}      # bu turda karantinaya takılanlar: 'hedef' mesajında gösterilmez
 
         for sym, data in market_data.items():
             # === FIX-2: Duplicate guard — Aynı sembol için cooldown süresi dolmadan geçme ===
@@ -560,6 +561,7 @@ class TradingViewAutoStrategyRunner:
             if sym_paused:
                 from services.risk_engine.session_guards import warn_throttled
                 warn_throttled(logger, "KARANTİNA-LB", sym, f"🛡️ [TOKSİK KARANTİNA - LOSS BREAKER] {sym} bloklu: {sym_pause_reason}")
+                _blocked_now[sym] = "kayıp kesici"
                 continue
 
             # MEMORY SHIELD: 24 Saatlik Toksik Karantina ve Ardışık Zarar Kilidi
@@ -574,6 +576,7 @@ class TradingViewAutoStrategyRunner:
                 mem_reason = mem_check.get("reason", "Hafıza Karantinası")
                 from services.risk_engine.session_guards import warn_throttled   # karar aynı; log sembol başına 15 dk'da bir
                 warn_throttled(logger, "KARANTİNA-MEM", sym, f"🛡️ [TOKSİK KARANTİNA - MEMORY ENGINE] {sym} alım engellendi: {mem_reason}")
+                _blocked_now[sym] = "hafıza karantinası"
                 continue
 
             # (PORTFOLIO CAP KONTROLÜ AŞAĞIYA TAŞINDI - DÜŞÜNCE AKIŞI KESİLMESİN DİYE)
@@ -2172,9 +2175,29 @@ class TradingViewAutoStrategyRunner:
             if open_pos_count >= int(settings.quota_total):
                 bot_thought_stream.add_throttled("🤖 YÜCE DİVAN YZ (Portföy Dolu)", "SİSTEM", f"Portföy kapasitesi tam dolu ({open_pos_count}). Yeni sinyal aramıyorum, mevcut kârları maksimize etmeye ve yönetmeye odaklandım.", "INFO", cooldown_sec=60)
             else:
-                if 'top5_race' in locals() and top5_race:
-                    top3 = [f"{s} (RSI:{r}, Vol:{v}x)" for s, r, r15, v, v15 in top5_race[:3]]
-                    msg = f"Aday listem dinamik olarak güncelleniyor. Şu an Keskin Nişancı radarımda izlediğim Top-3 hedef: {', '.join(top3)}. Makro onay ve hacim teyidi (Breakout) gelir gelmez tetiğe basacağım, şu an pusudayım."
+                # Hedefler panelin dinamik listesinden (rank_bridge, tek kaynak) gelir; iç 'sniper' sıralaması karantinalı/endeks
+                # satırları (ör. VIX hacim 0x) gösterip listeyle çelişiyordu. Bu turda karantinaya takılanlar dışarıda.
+                from services.engine import rank_bridge as _rb
+
+                def _desc(r):
+                    s_ = r["symbol"]
+                    d_ = market_data_raw.get(s_) or {}
+                    parts_ = [f"#{r.get('rank_index')} {r.get('market')}"]
+                    if d_.get("rsi") is not None:
+                        parts_.append(f"RSI:{float(d_['rsi']):.1f}")
+                    if d_.get("volume_ratio") is not None:
+                        parts_.append(f"Vol:{float(d_['volume_ratio']):.2f}x")
+                    return f"{s_} ({', '.join(parts_)})"
+
+                _pod = _rb.top(3, eligible_only=True, exclude=_blocked_now)
+                _head = [] if _pod else _rb.top(3, eligible_only=False, exclude=_blocked_now)
+                if _pod:
+                    msg = (f"Dinamik listedeki podyum adayları (giriş kapısı açık): {', '.join(_desc(r) for r in _pod)}. "
+                           f"Son kontroller (kota, kayıp koruması, makro onay) geçerse tetiğe basacağım.")
+                    bot_thought_stream.add_throttled("🎯 YÜCE DİVAN YZ (Dinamik Hedef Takibi)", "SİSTEM", msg, "INFO", cooldown_sec=120)
+                elif _head:
+                    msg = (f"Podyum şu an boş. Dinamik listenin ilk sıraları {', '.join(_desc(r) for r in _head)} giriş kapısından geçmiyor "
+                           f"(geç kalınmış/bloklu). Uygun aday oluşana kadar bekliyorum.")
                     bot_thought_stream.add_throttled("🎯 YÜCE DİVAN YZ (Dinamik Hedef Takibi)", "SİSTEM", msg, "INFO", cooldown_sec=120)
                 else:
                     bot_thought_stream.add_throttled("🤖 YÜCE DİVAN YZ (Pusu Modu)", "SİSTEM", "Piyasayı tarıyorum. Katı filtrelerimden geçen kusursuz bir kurulum oluşmasını bekliyorum.", "INFO", cooldown_sec=120)

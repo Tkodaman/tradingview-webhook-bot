@@ -233,7 +233,20 @@ class AssetUniverseManager:
                 # Likiditeye göre önceliklendirerek tam 80 varlığa hafiflet
                 vol_map = {p["symbol"]: p["vol"] for p in valid_pairs}
                 combined.sort(key=lambda s: vol_map.get(s.replace("BINANCE:", ""), 0), reverse=True)
-                self.master_crypto_universe = combined[:80]
+                # SIÇRAMA YUVALARI: 24 sa hacme göre kesim yeni sıçrayanı (METIS tipi) tam o anda dışarıda bırakıyordu. Tüm likit
+                # çiftlerin son 1 SAATİ ölçülür; radar eşiğini geçenler (en çok 10) havuza girer ve yarışta değerlendirilir.
+                surge_syms = []
+                try:
+                    from services.data_ingestion import surge_scanner
+                    surge_syms = ["BINANCE:" + p["symbol"] for p in surge_scanner.scan(valid_pairs)]
+                except Exception as _se:
+                    logger.warning(f"[SIÇRAMA TARAYICI] {_se}")
+                head = [s for s in combined if s not in surge_syms]
+                self.master_crypto_universe = head[:80 - len(surge_syms)] + surge_syms
+                self.surge_slots = surge_syms
+                if surge_syms:
+                    logger.info(f"⚡ [SIÇRAMA YUVALARI] Son 1 saatte hacimle sıçrayan {len(surge_syms)} varlık yarış havuzuna alındı: "
+                                f"{', '.join(s.replace('BINANCE:', '') for s in surge_syms)}")
                 logger.info(f"⚡ [BİNANCE KURUMSAL HAVUZ] $5M Hacim Barajı: Meme coinler temizlendi, 700+ çift tarandı: {len(discovered_symbols)} dinamik altyapı lideri havuza eklendi! (Toplam taranan havuz: {len(self.master_crypto_universe)})")
             except Exception as e:
                 from core.logger import logger
