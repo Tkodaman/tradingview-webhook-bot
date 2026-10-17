@@ -13,7 +13,7 @@ Kontrol listesi (sıra önemli; ilk bloklayan 'eksik' olarak yazılır):
   kovalama   chase_block değil                      (son 1 sa en güçlü %20)
   yön        tape_block değil                       (piyasa yönü)
   olasılık   olasılık alanı veto değil              (varlık bu rejimde hedefe stoptan önce gitmiyor)
-  yol        runway_real >= MIN_RUNWAY (%4)         (önündeki duvara kadar yer; ölçülemediyse bilinmiyor, bloklamaz)
+  yol        runway_real >= eşik (varsayılan %4; OPPORTUNITY_RUNWAY_MIN)  (önündeki duvara kadar yer; ölçülemediyse bilinmiyor, bloklamaz)
   podyum     podium_eligible                        (yalnız yukarıdakiler geçtiyse sorulur)
   hazır      entry_ready                            (kalıcılık: sırada tutunma)
 Aşama: hepsi geçti = GİRİŞE HAZIR; tek eksik = RAMAK KALA; iki eksik = OLGUNLAŞIYOR; daha fazlası = İZLEMEDE.
@@ -42,7 +42,17 @@ def _f(x: Any) -> Optional[float]:
         return None
 
 
-def checklist(row: Dict[str, Any]) -> List[Tuple[str, Optional[bool], str]]:
+def runway_min() -> float:
+    """Yol eşiği: OPPORTUNITY_RUNWAY_MIN ayarı; okunamazsa varsayılan MIN_RUNWAY (eski davranış)."""
+    try:
+        from core.config import settings
+        v = _f(settings.opportunity_runway_min)
+        return v if v is not None and v > 0 else MIN_RUNWAY
+    except Exception:
+        return MIN_RUNWAY
+
+
+def checklist(row: Dict[str, Any], min_runway: float = MIN_RUNWAY) -> List[Tuple[str, Optional[bool], str]]:
     """(anahtar, geçti mi [None = ölçülemedi], eksikse açıklama). Sayılar satırdaki ölçümden; ölçülmeyen yazılmaz."""
     gate = str(row.get("decision_gate") or "")
     chg = _f(row.get("change_pct"))
@@ -59,8 +69,8 @@ def checklist(row: Dict[str, Any]) -> List[Tuple[str, Optional[bool], str]]:
         ("olasılık", not pf.get("veto"),
          (f"olasılık alanı: P(hedef önce) %{pf['p_tp_first'] * 100:.0f} < başabaş %{pf['breakeven'] * 100:.0f} (n={pf.get('n')})"
           if pf.get("p_tp_first") is not None and pf.get("breakeven") is not None else "olasılık alanı veto")),
-        ("yol", None if rw is None else rw >= MIN_RUNWAY,
-         (f"yol %{rw:.1f} < %{MIN_RUNWAY:g}" + (f" (direnç %{wall:.1f})" if wall is not None else "")) if rw is not None else "yol ölçülemedi"),
+        ("yol", None if rw is None else rw >= min_runway,
+         (f"yol %{rw:.1f} < %{min_runway:g}" + (f" (direnç %{wall:.1f})" if wall is not None else "")) if rw is not None else "yol ölçülemedi"),
     ]
     if all(ok is not False for _, ok, _ in out):
         out.append(("podyum", bool(row.get("podium_eligible")), "podyuma uygun değil (rütbe/güven barajı)"))
@@ -69,12 +79,12 @@ def checklist(row: Dict[str, Any]) -> List[Tuple[str, Optional[bool], str]]:
     return out
 
 
-def assess(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def assess(row: Dict[str, Any], min_runway: float = MIN_RUNWAY) -> Optional[Dict[str, Any]]:
     """Tek satırın aşaması. Kapalı piyasa, ters (dip avcısı kopyası) ya da sembolsüz satır None."""
     sym = str(row.get("symbol") or "")
     if not sym or row.get("is_reversal") or row.get("is_market_open") is False:
         return None
-    cl = checklist(row)
+    cl = checklist(row, min_runway)
     if cl[0][1] is False:
         return None                                              # veri yok: aşama uydurulmaz
     fails = [(k, why) for k, ok, why in cl if ok is False]
@@ -109,7 +119,8 @@ class OpportunityPipeline:
 
     def update(self, rows: Iterable[Dict[str, Any]], now: Optional[float] = None, radar: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         now = now or time.time()
-        items = [a for a in (assess(r) for r in rows) if a]
+        mr = runway_min()
+        items = [a for a in (assess(r, mr) for r in rows) if a]
         radar = radar or {}
         for a in items:
             if a["symbol"] in radar:
@@ -122,7 +133,7 @@ class OpportunityPipeline:
             seen = {a["symbol"] for a in items}
             for sym in [s for s in self.last if s not in seen]:
                 self.last.pop(sym, None)
-            self.snapshot = {"ts": now, "items": items[:KEEP], "counts": counts, "min_runway": MIN_RUNWAY}
+            self.snapshot = {"ts": now, "items": items[:KEEP], "counts": counts, "min_runway": mr}
             if now - self._last_summary >= SUMMARY_EVERY_S and items:
                 self._last_summary = now
                 self._say("🧭 Fırsat Hattı", "GLOBAL", summary_text(self.snapshot), "INFO")

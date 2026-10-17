@@ -68,6 +68,14 @@ def test_radar_tag_and_blocker_summary():
     assert "bayat" in OP.context_text(None)
 
 
+def test_runway_threshold_is_parameter_default_unchanged():
+    assert OP.MIN_RUNWAY == 4.0 and OP.runway_min() == 4.0, "varsayılan eşik eski davranış (%4)"
+    assert OP.assess(row(runway_real=3.2))["stage"] == "RAMAK KALA", "varsayılanda 3.2 yetmez"
+    lo = OP.assess(row(runway_real=3.2), min_runway=3.0)
+    assert lo["stage"] == "GİRİŞE HAZIR" and "yol" not in lo["missing_keys"], "eşik 3'e indirilince yol geçer"
+    assert OP.assess(row(runway_real=2.9), min_runway=3.0)["stage"] == "RAMAK KALA", "eşiğin altı hâlâ bloklar"
+
+
 if __name__ == "__main__":
     fails = 0
     for k, v in list(globals().items()):

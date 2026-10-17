@@ -67,7 +67,7 @@ DIMS = {
     "faz": lambda r: r.get("phase") or "?",
     "sıra": lambda r: bucket(r.get("rank"), (5, 11), ("1-4", "5-10", "11+")),
     "giriş-hazır": lambda r: "hazır" if r.get("entry_ready") else "değil",
-    "gerçek yol %": lambda r: bucket(r.get("runway_real"), (3, 5, 7), ("<3", "3-5", "5-7", "7+")),
+    "gerçek yol %": lambda r: bucket(r.get("runway_real"), (2, 2.5, 3, 4), ("<2", "2-2.5", "2.5-3", "3-4", "4+")),
     "günlük chg %": lambda r: bucket(r.get("chg"), (0, 1.5, 3, 6), ("<0", "0-1.5", "1.5-3", "3-6", "6+")),
     "RSI": lambda r: bucket(r.get("rsi"), (45, 55, 62), ("<45", "45-55", "55-62", "62+")),
     "4s chg %": lambda r: bucket(r.get("chg_4h"), (0, 1, 3), ("<0", "0-1", "1-3", "3+")),
