@@ -1178,9 +1178,14 @@ class LiveTradeManager:
         
         # OTONOM ÖĞRENİM KORUMASI: Piyasa kapalıyken sahte işlem (shadow trade) açmayı reddet.
         # Böylece ML motoruna, piyasa kapalıyken yaşanan yatay ve anlamsız hareketler çöp veri olarak kaydedilmez.
-        is_open, _, _ = market_hours_validator.is_market_open(symbol)
+        is_open, _, _info = market_hours_validator.is_market_open(symbol)
         if not is_open:
             logger.info(f"🛑 [SHADOW REJECTED] {symbol} piyasası kapalı. Çöp otonom veri birikimini önlemek için işlem reddedildi.")
+            return None
+        # NASDAQ ön/sonra seansı: Alpaca genişletilmiş saat ayarı seansı 'açık' sayar ama tick fiyatı donuk gelir (panelde 0.00% PnL satırları,
+        # 52 NO_MOVEMENT). Gölge test yalnız normal seansta; gerçek emir yolu (is_market_open) bu kuraldan etkilenmez.
+        if str(market).upper() in ("NASDAQ", "US_STOCK", "STOCK") and str((_info or {}).get("session", "REGULAR")) != "REGULAR":
+            logger.info(f"🛑 [SHADOW REJECTED] {symbol} ABD ön/sonra seansında (fiyat donuk): gölge test yalnız normal seansta açılır.")
             return None
 
         # Fiyat kontrolü ve güvenli tamamlama

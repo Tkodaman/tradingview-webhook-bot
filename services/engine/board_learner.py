@@ -32,6 +32,11 @@ THIN_GAP_S = 1800.0
 MAX_PER_RUN = 60
 LABEL_WINDOW = 3000
 CELL_MIN_N = 30
+# Etiketler birbirine bağlı (aynı varlık dakikalar arayla tekrar tekrar etiketlenir): satır sayısı bağımsız kanıt DEĞİLDİR.
+# Hücre ayarı için kanıt en az bu kadar FARKLI saate ve FARKLI güne yayılmalı (canlıda phase=PANIC_DUMP +2 puanı tek bir 2 saatlik
+# çöküşün 72 satırından doğmuştu: 3 saat, 1 gün; 17 Eki 2026 denetimi).
+CELL_MIN_HOURS = 8
+CELL_MIN_DAYS = 2
 ADJ_BAD, ADJ_GOOD, ADJ_MIN, ADJ_MAX = -3.0, 2.0, -6.0, 4.0
 EXIT_MIN_N, EXIT_MIN_T, EXIT_MIN_GAIN, EXIT_STEP = 60, 1.64, 0.10, 0.1
 BAD_FETCH_SHARE = 0.5
@@ -88,17 +93,25 @@ def learn_cells(labels: List[Dict[str, Any]], cost_pct: float = COST_PCT) -> Tup
     tp, sl = OL.BASE_PAIR
     be = OL.breakeven_hit_rate(tp, sl, cost_pct)
     cells: Dict[str, List[Tuple[str, float]]] = {}
+    when: Dict[str, List[float]] = {}
     for r in labels:
         g = (r.get("grid") or {}).get(OL.pair_key(tp, sl))
         if not g:
             continue
         for d in ADJ_DIMS:
-            cells.setdefault(f"{d}={(r.get('dims') or {}).get(d, '?')}", []).append((g[0], float(g[1])))
+            key = f"{d}={(r.get('dims') or {}).get(d, '?')}"
+            cells.setdefault(key, []).append((g[0], float(g[1])))
+            when.setdefault(key, []).append(float(r.get("ts") or 0.0))
     adj: Dict[str, float] = {}
-    ev: Dict[str, Any] = {"breakeven_pct": round(100 * be, 1), "cells": {}}
+    ev: Dict[str, Any] = {"breakeven_pct": round(100 * be, 1), "cells": {}, "thin_cells": {}}
     for k, lst in cells.items():
         n = len(lst)
         if n < CELL_MIN_N or k.endswith("=?"):
+            continue
+        hours = len({int(t // 3600) for t in when[k]})
+        days = len({int(t // 86400) for t in when[k]})
+        if hours < CELL_MIN_HOURS or days < CELL_MIN_DAYS:
+            ev["thin_cells"][k] = {"n": n, "hours": hours, "days": days}      # satır çok ama bağımsız kanıt az: ayar verilmez
             continue
         wins = sum(1 for o, _ in lst if o == "TP")
         avg = statistics.fmean(x for _, x in lst)
@@ -108,17 +121,34 @@ def learn_cells(labels: List[Dict[str, Any]], cost_pct: float = COST_PCT) -> Tup
             adj[k] = ADJ_BAD
         elif lo > be and avg > 0:
             adj[k] = ADJ_GOOD
-        ev["cells"][k] = {"n": n, "hit_pct": round(100.0 * wins / n, 1), "lo_pct": round(100 * lo, 1), "hi_pct": round(100 * hi, 1),
+        ev["cells"][k] = {"n": n, "hours": hours, "days": days, "hit_pct": round(100.0 * wins / n, 1), "lo_pct": round(100 * lo, 1), "hi_pct": round(100 * hi, 1),
                           "avg_net": round(avg, 3), "adj": adj.get(k, 0.0)}
     ev["n_labels"] = len(labels)
     return adj, ev
 
 
+def _clustered(diffs_by_ts: List[Tuple[float, float]]) -> Tuple[Optional[float], Optional[float], int, int]:
+    """(ort fark, t, saat sayısı, gün sayısı). t SAAT ortalamaları üzerinden: üst üste binen etiketler bağımsız sayılmaz."""
+    by: Dict[int, List[float]] = {}
+    for ts, d in diffs_by_ts:
+        by.setdefault(int(ts // 3600), []).append(d)
+    hm = [statistics.fmean(v) for v in by.values()]
+    days = len({int(ts // 86400) for ts, _ in diffs_by_ts})
+    if len(hm) < 3:
+        return None, None, len(hm), days
+    m = statistics.fmean(hm)
+    sd = statistics.stdev(hm)
+    return m, (None if sd <= 1e-12 else m / (sd / (len(hm) ** 0.5))), len(hm), days
+
+
 def learn_exit_scales(labels: List[Dict[str, Any]], cur_tp: float, cur_sl: float, bounds_tp: Tuple[float, float],
                       bounds_sl: Tuple[float, float]) -> Tuple[Optional[Tuple[float, float]], Dict[str, Any]]:
-    """Izgarada taban (4,2)'ye göre eşleştirilmiş anlamlı iyi çift varsa ölçeklere doğru küçük adım. (yeni_tp_scale, yeni_sl_scale) | None."""
+    """Izgarada taban (4,2)'ye göre SAAT-KÜMELİ anlamlı iyi çift varsa ölçeklere doğru küçük adım; anlamlı çift YOKSA ölçekler 1.0'a
+    doğru geri döner (kanıtsız karar kalıcı olmaz). (yeni_tp_scale, yeni_sl_scale) | None.
+    Neden: exit_tp_scale 1.5 / sl 1.25, 15 Eki'deki tek çöküş-toparlanmanın 3 saatlik etiketlerinden doğdu (tüm çiftler +%1.6..+2.9);
+    sonraki 30 saatte hiçbir çift tabandan farklı değildi (hepsi -%0.33) ve karar geri alınmıyordu."""
     base_k = OL.pair_key(*OL.BASE_PAIR)
-    rows = [r["grid"] for r in labels if r.get("grid") and base_k in r["grid"]]
+    rows = [(float(r.get("ts") or 0.0), r["grid"]) for r in labels if r.get("grid") and base_k in r["grid"]]
     ev: Dict[str, Any] = {"n": len(rows), "tp_scale": cur_tp, "sl_scale": cur_sl}
     if len(rows) < EXIT_MIN_N:
         ev["why"] = f"yetersiz kanıt (n={len(rows)} < {EXIT_MIN_N})"
@@ -129,27 +159,30 @@ def learn_exit_scales(labels: List[Dict[str, Any]], cur_tp: float, cur_sl: float
             k = OL.pair_key(tp, sl)
             if k == base_k:
                 continue
-            d = [g[k][1] - g[base_k][1] for g in rows if k in g]
+            d = [(ts, g[k][1] - g[base_k][1]) for ts, g in rows if k in g]
             if len(d) < EXIT_MIN_N:
                 continue
-            m = statistics.fmean(d)
-            sd = statistics.pstdev(d) if len(d) > 1 else 0.0
-            t = None if sd <= 1e-12 else m / (sd / (len(d) ** 0.5))
-            stats[k] = {"mean": round(m, 4), "t": None if t is None else round(t, 3)}
-            if t is not None and t >= EXIT_MIN_T and m >= EXIT_MIN_GAIN and m > best_mean:
+            m, t, hours, days = _clustered(d)
+            stats[k] = {"mean": None if m is None else round(m, 4), "t": None if t is None else round(t, 3), "hours": hours, "days": days}
+            if (t is not None and t >= EXIT_MIN_T and m >= EXIT_MIN_GAIN and m > best_mean
+                    and hours >= CELL_MIN_HOURS and days >= CELL_MIN_DAYS):
                 best, best_mean = (tp, sl), m
     ev["pairs"] = stats
+    step = lambda cur, tgt: round(cur + max(-EXIT_STEP, min(EXIT_STEP, tgt - cur)), 4)
     if best is None:
-        ev["why"] = "taban (4,2) çiftinden anlamlı iyi çift yok"
-        return None, ev
+        new = (step(cur_tp, 1.0), step(cur_sl, 1.0))
+        if new == (cur_tp, cur_sl):
+            ev["why"] = "taban (4,2) çiftinden anlamlı (saat-kümeli, 8+ saat/2+ gün) iyi çift yok; ölçekler zaten 1.0"
+            return None, ev
+        ev["why"] = "taban (4,2) çiftinden anlamlı (saat-kümeli, 8+ saat/2+ gün) iyi çift yok -> kanıtsız ölçekler 1.0'a dönüyor"
+        return new, ev
     tgt_tp = max(bounds_tp[0], min(bounds_tp[1], best[0] / OL.BASE_PAIR[0]))
     tgt_sl = max(bounds_sl[0], min(bounds_sl[1], best[1] / OL.BASE_PAIR[1]))
-    step = lambda cur, tgt: round(cur + max(-EXIT_STEP, min(EXIT_STEP, tgt - cur)), 4)
     new = (step(cur_tp, tgt_tp), step(cur_sl, tgt_sl))
     if new == (cur_tp, cur_sl):
         ev["why"] = "ölçekler zaten hedefte"
         return None, ev
-    ev["why"] = f"çift {best[0]:g}/{best[1]:g} tabandan +{best_mean:.3f} (t>={EXIT_MIN_T}) -> ölçek hedefi {tgt_tp:.2f}/{tgt_sl:.2f}"
+    ev["why"] = f"çift {best[0]:g}/{best[1]:g} tabandan +{best_mean:.3f} (saat-kümeli t>={EXIT_MIN_T}) -> ölçek hedefi {tgt_tp:.2f}/{tgt_sl:.2f}"
     return new, ev
 
 

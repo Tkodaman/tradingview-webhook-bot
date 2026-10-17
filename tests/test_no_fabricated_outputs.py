@@ -38,15 +38,10 @@ def test_lab_does_not_fabricate_trades():
     assert lab.last_run_result == result
 
 
-@pytest.mark.parametrize("filename,names", [
-    ("populate_memory.py", ["generate_synthetic_trades", "update_memory_file"]),
-    ("active_scanner_injector.py", ["generate_ma_message", "inject_log", "inject_simulated_trade"]),
-])
-def test_injection_helpers_fail_before_side_effects(filename, names):
-    tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in names:
-            assert isinstance(node.body[0], ast.Raise)
+@pytest.mark.parametrize("filename", ["populate_memory.py", "active_scanner_injector.py"])
+def test_injection_helpers_are_removed(filename):
+    """Sentetik işlem / sahte log enjekte eden betikler artık yok (eskiden yalnız ilk satırı raise idi). Geri eklenmesini engeller."""
+    assert not (ROOT / filename).exists()
 
 
 def test_initial_performance_is_unavailable():

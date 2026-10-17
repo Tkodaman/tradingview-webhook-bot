@@ -31,6 +31,7 @@ LABELS_TR = {
     "TEPE_VERILDI": "Kâr geri verildi",
     "DIGER": "Diğer",
 }
+CONTEXT_LABELS = ("KRIZ_REJIMI", "ACILIS_OYNAKLIGI", "TEKRAR_GIRIS")   # nedenden çok BAĞLAM: zarar sayısı tek başına neden kanıtlamaz
 PRIORITY = ["STOP_OUT", "TEPE_VERILDI", "TEKRAR_GIRIS", "KRIZ_REJIMI", "ACILIS_OYNAKLIGI", "ZAMAN_STOPU_ZARAR", "ISLEM_MALIYETI"]
 
 
@@ -121,6 +122,7 @@ def analyze(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     out = {
         "n": n,
+        "context_lift": context_lift(rows, nets),
         "gross_total_pct": round(sum(gross), 2),
         "cost_total_pct": round(sum(costs), 2),
         "net_total_pct": round(sum(nets), 2),
@@ -137,6 +139,31 @@ def analyze(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "window": [rows[0].get("closed_at"), rows[-1].get("closed_at")],
     }
     out["insights"] = insights(out)
+    return out
+
+
+def context_lift(rows: List[Dict[str, Any]], nets: List[float]) -> Dict[str, Dict[str, Any]]:
+    """Bağlam etiketleri için TABAN ORANI karşılaştırması. 'Kriz rejiminde zararların %32'si' tek başına bir şey söylemez: işlemlerin
+    %53'ü zaten kriz rejiminde açıldıysa beklenen pay budur. Karşılaştırma: etiketli işlemlerde zarar oranı vs etiketsiz (lift = oran/oran).
+    lift ~1 -> bağlam zararı artırmıyor (yalnız sık görülüyor); >1.2 anlamlı olabilir (örnek küçükse kanıt değildir)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    flags: Dict[str, List[bool]] = {k: [] for k in CONTEXT_LABELS}
+    for i, r in enumerate(rows):
+        lab = set(label_loss(r, rows[:i]))
+        for k in CONTEXT_LABELS:
+            flags[k].append(k in lab)
+    for k, fl in flags.items():
+        w = [nets[i] <= 0 for i in range(len(rows)) if fl[i]]
+        wo = [nets[i] <= 0 for i in range(len(rows)) if not fl[i]]
+        if not w or not wo:
+            continue
+        lr_w, lr_wo = sum(w) / len(w), sum(wo) / len(wo)
+        out[k] = {"label": LABELS_TR[k], "share_of_trades_pct": round(100.0 * len(w) / len(rows), 1), "n": len(w),
+                  "loss_rate_with_pct": round(100.0 * lr_w, 1), "loss_rate_without_pct": round(100.0 * lr_wo, 1),
+                  "avg_net_with": round(sum(nets[i] for i in range(len(rows)) if fl[i]) / len(w), 3),
+                  "avg_net_without": round(sum(nets[i] for i in range(len(rows)) if not fl[i]) / len(wo), 3),
+                  "lift": round(lr_w / lr_wo, 2) if lr_wo > 0 else None,
+                  "evidence": "yetersiz (n<30)" if len(w) < 30 or len(wo) < 30 else "ölçülebilir"}
     return out
 
 
@@ -159,8 +186,16 @@ def chart_series(a: Dict[str, Any], top: int = 5):
     if not a.get("n") or not a.get("loss_causes_primary"):
         return ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek zararlı işlem kaydı yok"]
     rows = a["loss_causes_primary"][:top]
-    return ([r["label"] for r in rows], [r["n"] for r in rows],
-            [f"{r['label']} | {r['n']} zararlı işlem | net %{r['net_pct']:+.2f}" for r in rows])
+    cl = a.get("context_lift") or {}
+
+    def tip(r):
+        t = f"{r['label']} | {r['n']} zararlı işlem | net %{r['net_pct']:+.2f}"
+        c = cl.get(r["key"])
+        if c:       # bağlam etiketi: taban oranıyla birlikte göster (yalnız sık görülen bir bağlam neden sayılmasın)
+            t += (f" | tüm işlemlerin %{c['share_of_trades_pct']:.0f}'inde var; zarar oranı %{c['loss_rate_with_pct']:.0f} "
+                  f"(yokken %{c['loss_rate_without_pct']:.0f}, lift {c['lift']}) - {c['evidence']}")
+        return t
+    return ([r["label"] for r in rows], [r["n"] for r in rows], [tip(r) for r in rows])
 
 
 def analyze_archive() -> Dict[str, Any]:

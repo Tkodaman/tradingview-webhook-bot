@@ -6,7 +6,7 @@ bir özetleyip Telegram'a göndermek.
 
 İlke: rapordaki HER SAYI canlı sistemden gelir (arena sonuçları, router sıralama köprüsü, makro radar, Darwin
 ağırlıkları, canlı tick). Veri yoksa "veri yok" yazılır; uydurma haber/sayı/başlık yoktur.
-`CHANGELOG` yalnız yapılan düzeltmelerin kısa özetidir (REVIZYON_RAPORU.md ile aynı); yeni tur eklenince buraya eklenir.
+`CHANGELOG` yalnız yapılan düzeltmelerin kısa özetidir (docs/REVIZYON_RAPORU.md ile aynı); yeni tur eklenince buraya eklenir.
 """
 from __future__ import annotations
 

@@ -141,9 +141,25 @@ def _get_darwin_learned_boost(symbol: str, market_name: str = "") -> float:
     regime_adaptations = weights.get("regime_group_adaptations", {})
     if market_name and market_name in regime_adaptations:
         m_adapt = regime_adaptations.get(market_name, {})
-        base_boost += float(m_adapt.get("group_score_boost", 0.0))
+        if _adaptation_fresh(m_adapt, now):
+            base_boost += float(m_adapt.get("group_score_boost", 0.0))
 
     return base_boost
+
+
+ADAPT_MAX_AGE_S = 6 * 3600
+
+
+def _adaptation_fresh(m_adapt: dict, now: float) -> bool:
+    """Grup x rejim ayarı yalnız TAZEYSE uygulanır. Bu alanın kodda yazıcısı yok (arena eski değeri kopyalar): VPS'teki 14 Ekim
+    değeri (NASDAQ/BIST -2.0, 'WinRate %0.0', rejim STABLE_TREND) 3 gün boyunca çöküş rejiminde bile her skora uygulanıyordu.
+    updated_at okunamazsa ya da eskiyse yok sayılır (sessiz kalıcı ceza yok)."""
+    try:
+        import calendar
+        ts = calendar.timegm(time.strptime(str(m_adapt.get("updated_at", ""))[:16], "%Y-%m-%d %H:%M"))
+        return 0 <= now - ts <= ADAPT_MAX_AGE_S
+    except Exception:
+        return False
 
 
 def _hysteresis_sort(items, market_name: str):

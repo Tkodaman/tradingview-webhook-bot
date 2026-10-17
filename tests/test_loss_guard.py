@@ -69,6 +69,16 @@ ok("STOP_OUT ve TEPE_VERILDI etiketleri", "STOP_OUT" in keys and "TEPE_VERILDI" 
 ok("tekrarlı giriş etiketi (aynı sembolde 2 önceki kayıp)", "Tekrarlı giriş" in a["loss_causes_multi"], str(a["loss_causes_multi"]))
 ok("içgörü metni üretilir", len(a["insights"]) >= 1)
 ok("veri yokken uydurma yok", LA.analyze([])["n"] == 0 and LA.chart_series({"n": 0})[0] == ["DOĞRULANMIŞ VERİ YOK"])
+# bağlam etiketi taban oranıyla: işlemlerin yarısı kriz rejiminde ve iki yarıda da zarar oranı aynıysa lift ~1 (kriz 'neden' değildir)
+base = ([row(f"K{i}", -1.0 if i < 8 else 3.0, regime="PANIC_CRASH", age_min=i * 400, opened_ago=i * 400 + 30) for i in range(10)]
+        + [row(f"T{i}", -1.0 if i < 8 else 3.0, regime="TRENDING_BULL", age_min=i * 400 + 5, opened_ago=i * 400 + 35) for i in range(10)])
+cl = LA.analyze(base)["context_lift"]["KRIZ_REJIMI"]
+ok("bağlam lift: eşit zarar oranında ~1", cl["share_of_trades_pct"] == 50.0 and abs(cl["lift"] - 1.0) < 0.01 and cl["evidence"].startswith("yetersiz"), str(cl))
+worse = ([row(f"K{i}", -1.0, regime="PANIC_CRASH", age_min=i * 400, opened_ago=i * 400 + 30) for i in range(10)]
+         + [row(f"T{i}", -1.0 if i < 2 else 3.0, regime="TRENDING_BULL", age_min=i * 400 + 5, opened_ago=i * 400 + 35) for i in range(10)])
+aw = LA.analyze(worse)
+ok("bağlam lift: kriz gerçekten kötüyse >1", aw["context_lift"]["KRIZ_REJIMI"]["lift"] > 1.2)
+ok("grafik ipucu taban oranını gösterir", any("lift" in t for t in LA.chart_series(aw)[2]))
 src = open("services/engine/experience_memory_engine.py", encoding="utf-8").read()
 ok("grafik kaynağında rastgele sayı üretimi kalmadı", "random.uniform(" not in src and "random.choice(" not in src and "random.randint(12" not in src)
 

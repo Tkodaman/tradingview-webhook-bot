@@ -177,11 +177,11 @@ ok("ızgara: yetersiz mum -> None", OL.label_grid(100, bars(*[(101, 99.5)] * 5))
 ok("ızgara net değerleri", g["4_2"][1] == 4.0 and g["3_1.5"][1] == 3.0)
 
 # ── hücre öğrenmesi ──
-def lab(phase, outs, persist="<2dk", runway="3-5", sess="abd", tape="NEUTRAL", podium=True):
+def lab(phase, outs, persist="<2dk", runway="3-5", sess="abd", tape="NEUTRAL", podium=True, ts0=1_760_000_000, step=5400):
     rows = []
     for i, o in enumerate(outs):
         net = {"TP": 4.0, "SL": -2.2, "TO": 0.0}[o]
-        rows.append({"ts": i, "sym": f"S{i}", "phase": phase, "podium": podium, "dims": {"phase": phase, "persist": persist, "runway": runway, "sess": sess, "tape": tape},
+        rows.append({"ts": ts0 + i * step, "sym": f"S{i}", "phase": phase, "podium": podium, "dims": {"phase": phase, "persist": persist, "runway": runway, "sess": sess, "tape": tape},
                      "grid": {"4_2": [o, net], "5_2": ["TO", net - 0.5] if o != "TP" else ["TP", 5.0]}})
     return rows
 
@@ -195,6 +195,13 @@ ok("kanıtlı kötü hücre -3", adj.get("phase=CONTINUATION") == BL.ADJ_BAD)
 ok("belirsiz hücre ayar almaz", "phase=PULLBACK" not in adj)
 adj2, _ = BL.learn_cells(lab("X", ["SL"] * 20))
 ok("n<30: ayar yok (gürültü)", adj2 == {})
+# bağımsızlık: aynı çöküşün 72 satırı (3 saat, 1 gün) kanıt sayılmaz (canlıda phase=PANIC_DUMP +2 böyle doğmuştu)
+episode = lab("PANIC_DUMP", ["TP"] * 72, step=150)                     # 72 satır, 150 sn arayla = 3 saat
+adj_e, ev_e = BL.learn_cells(episode)
+ok("tek olay hücresi (3 saat/1 gün) ayar almaz", "phase=PANIC_DUMP" not in adj_e and "phase=PANIC_DUMP" in ev_e["thin_cells"])
+spread = lab("PANIC_DUMP", ["TP"] * 72, step=3600 * 1.0)               # 72 saat, 3 gün: aynı satırlar bağımsız yayılınca geçerli
+adj_s, ev_s = BL.learn_cells(spread)
+ok("aynı kanıt 8+ saate/2+ güne yayılınca ayar alır", adj_s.get("phase=PANIC_DUMP") == BL.ADJ_GOOD and ev_s["cells"]["phase=PANIC_DUMP"]["days"] >= 2)
 adj3, _ = BL.learn_cells(lab("X", ["SL"] * 40, runway="?"))
 ok("ölçülemeyen ('?') hücre ayar almaz", not any(k.endswith("=?") for k in adj3) and "phase=X" in adj3)
 ok("hücre puanı toplamı sınırlı [-6,+4]", BL.cell_points({"phase": "A", "persist": "B", "runway": "C", "sess": "D", "tape": "E"},
@@ -208,16 +215,16 @@ DAY = 1760000000 - (1760000000 % 86400)      # 00:00 UTC = 03:00 TSİ
 ok("seans (TSİ)", BL.session_of(DAY) == "gece" and BL.session_of(DAY + 5 * 3600) == "sabah" and BL.session_of(DAY + 10 * 3600) == "öğle" and BL.session_of(DAY + 14 * 3600) == "abd")
 
 # ── çıkış çifti öğrenmesi ──
-def grid_rows(n, better_pair=None, gain=0.5, seed=3):
+def grid_rows(n, better_pair=None, gain=0.5, seed=3, step=3600.0):
     rr_ = random.Random(seed)
     out = []
-    for _ in range(n):
+    for i_ in range(n):
         base = rr_.gauss(0.0, 1.0)
         g_ = {OL.pair_key(tp, sl): ["TO", base + rr_.gauss(0.0, 0.05)] for tp in OL.GRID_TP for sl in OL.GRID_SL}
         g_["4_2"] = ["TO", base]
         if better_pair:
             g_[better_pair] = ["TP", base + gain + rr_.gauss(0.0, 0.1)]
-        out.append({"grid": g_})
+        out.append({"ts": 1_760_000_000 + i_ * step, "grid": g_})
     return out
 
 
@@ -226,11 +233,19 @@ ok("anlamlı iyi çift: ölçekler 0.1 adımla ona doğru", new == (1.1, 1.1))
 new2, _ = BL.learn_exit_scales(grid_rows(80, "5_2.5"), 1.25, 1.25, (0.7, 1.5), (0.7, 1.3))
 ok("hedefe ulaşınca durur", new2 is None)
 new3, ev3 = BL.learn_exit_scales(grid_rows(80), 1.0, 1.0, (0.7, 1.5), (0.7, 1.3))
-ok("fark yoksa değişmez", new3 is None and "anlamlı iyi çift yok" in ev3["why"])
+ok("fark yoksa ve ölçek 1.0 ise değişmez", new3 is None and "iyi çift yok" in ev3["why"])
 new4, ev4 = BL.learn_exit_scales(grid_rows(30, "5_2.5"), 1.0, 1.0, (0.7, 1.5), (0.7, 1.3))
 ok("az örnek -> değişmez", new4 is None and "yetersiz" in ev4["why"])
 new5, _ = BL.learn_exit_scales(grid_rows(80, "6_1.5", 0.8), 1.4, 0.75, (0.7, 1.5), (0.7, 1.3))
 ok("ölçek sınırları aşılmaz", new5 == (1.5, 0.7) or (new5[0] <= 1.5 and new5[1] >= 0.7))
+# kanıtsız ölçek kalıcı olmaz: anlamlı çift yoksa 1.0'a dönülür (canlıda 1.5/1.25 tek olaydan doğmuş ve geri alınmıyordu)
+new6, ev6 = BL.learn_exit_scales(grid_rows(80), 1.5, 1.25, (0.7, 1.5), (0.7, 1.3))
+ok("kanıt yoksa ölçekler 1.0'a doğru adım atar", new6 == (1.4, 1.15) and "1.0'a dönüyor" in ev6["why"])
+new7, _ = BL.learn_exit_scales(grid_rows(80), 0.8, 0.9, (0.7, 1.5), (0.7, 1.3))
+ok("1.0 altı ölçek de 1.0'a döner", new7 == (0.9, 1.0))
+# tek olay (80 satır, 3 saat): satır t'si yüksek ama bağımsız kanıt yok -> çift seçilmez, ölçek geri döner
+new8, ev8 = BL.learn_exit_scales(grid_rows(80, "6_2.5", 0.7, step=130.0), 1.5, 1.25, (0.7, 1.5), (0.7, 1.3))
+ok("tek olay (3 saat/1 gün) kanıt sayılmaz", new8 == (1.4, 1.15) and ev8["pairs"]["6_2.5"]["hours"] <= 4)
 ok("DEVAM karşılaştırma satırları yalnız podyum-uygun", len(BL.as_cont_rows(lab("A", ["TP"] * 3) + lab("B", ["SL"] * 2, podium=False))) == 3)
 
 # ── toplama (sahte Binance) ──

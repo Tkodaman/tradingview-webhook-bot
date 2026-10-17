@@ -4,7 +4,7 @@ Emir Yönlendirici (Order Router)
 Webhook (TradingView) ve otonom motor (auto_runner) sinyallerini sert risk motoruna, konseye ve
 broker köprülerine iletir.
 
-Bu sürümde giderilen başlıca mantık hataları (ayrıntı: REVIZYON_RAPORU.md):
+Bu sürümde giderilen başlıca mantık hataları (ayrıntı: docs/REVIZYON_RAPORU.md):
   1. `process_order` içindeki yerel `import` satırları `live_trade_manager`, `get_broker`, `datetime`...
      adlarını TÜM fonksiyon boyunca yerel yapıyordu -> micro-sync, portföy kotası ve kopya-alım koruması
      UnboundLocalError ile SESSİZCE devre dışıydı. Artık modül düzeyi importlar kullanılır.

@@ -36,3 +36,8 @@ scratch/
 deploy.tar
 *.tar
 data/backups/
+
+# Çalışma zamanı üretimi / geçici
+ml_training_data.json
+s'
+scratch/
