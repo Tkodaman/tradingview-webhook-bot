@@ -81,7 +81,11 @@ class ClaudeAgentService:
             slots.append(_KeySlot(base, key))
 
         add(self._base_url, os.getenv("CLAUDE_API_KEY", ""))
-        add((os.getenv("ANTHROPIC_BASE_URL") or self._base_url).rstrip("/"), os.getenv("ANTHROPIC_AUTH_TOKEN", ""))  # eski adlandırma
+        # Eski adlandırma. Aynı jeton zaten havuzdaysa EKLENMEZ: VPS'te ANTHROPIC_BASE_URL '/v1' eksik (Anthropic SDK biçimi) ve aynı
+        # tc_live_ jetonu ikinci yuvada her çağrıda 404 veriyordu (17 Eki ölçümü).
+        legacy = (os.getenv("ANTHROPIC_AUTH_TOKEN", "") or "").strip()
+        if legacy and legacy not in {s.key for s in slots}:
+            add((os.getenv("ANTHROPIC_BASE_URL") or self._base_url).rstrip("/"), legacy)
         for entry in _split_entries(os.getenv("CLAUDE_API_KEYS", "")):
             if "|" in entry:
                 b, k = entry.split("|", 1)

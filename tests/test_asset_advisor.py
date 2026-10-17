@@ -66,6 +66,10 @@ def test_decide_verdicts():
     pos = {"all": {"n": 200, "tp_pct": 50, "sl_pct": 20, "to_pct": 30, "net_mean": 0.6, "t": 3.0}, "regime": {"n": 0}}
     row = {"podium_eligible": True, "decision_gate": "ALLOW_ENTRY", "rank_index": 2}
     assert AA.decide("CRYPTO", lv, pos, {"chg_pct": 1.0, "range_pos": 0.5, "falling_knife": False}, row, None, 9.0, None, None, "YUKARI")["verdict"] == "AL"
+    weak = {"all": {"n": 53, "tp_pct": 13, "sl_pct": 41, "to_pct": 46, "net_mean": 0.07, "t": 0.14}, "regime": {"n": 0}}
+    assert AA.decide("NASDAQ", lv, weak, None, None, None, None, None, None, None)["verdict"] == "BEKLE", "zayıf kanıt AL değildir"
+    bad_hist = {"arena": {"n": 4, "net_mean": -0.8, "win_pct": 0.0}}
+    assert AA.decide("CRYPTO", lv, pos, None, row, bad_hist, 9.0, None, None, "YUKARI")["verdict"] == "BEKLE"
     mixed = AA.decide("CRYPTO", lv, pos, None, {"is_late_fomo": True}, None, 1.0, None, None, "AŞAĞI")
     assert mixed["verdict"] == "BEKLE", mixed
     assert AA.decide("CRYPTO", None, None, None, None, None, None, None, None, None)["verdict"] == "VERİ YOK"
@@ -92,11 +96,13 @@ def test_advise_end_to_end_with_fake_data():
         return hours(24 * n, amp=1.5)
 
     adv = AA.AssetAdvisor(klines=kl, hours=hrs)
-    a = adv.advise("ABC_TRY", capital=500, live_price=None, context={"row": None, "history": None, "arms": None})
-    assert a["ok"] and a["market"] == "CRYPTO" and "USDT paritesi" in a["source"], a.get("error")
-    assert a["levels"]["sl_pct"] > 0 and a["prices"]["sl"] < a["price"] < a["prices"]["tp"]
+    t = adv.advise("ABC_TRY", capital=500, live_price=None, context={"row": None, "history": None, "arms": None})
+    assert t["ok"] and t["market"] == "CRYPTO" and "USDT paritesi" in t["source"], t.get("error")
+    assert t["price"] is None and t["prices"] is None and t["price_ccy"] == "TRY", "TRY çiftine USDT fiyatı yazılmaz"
+    a = adv.advise("ABCUSDT", capital=500, live_price=None, context={"row": None, "history": None, "arms": None})
+    assert a["levels"]["sl_pct"] > 0 and a["prices"]["sl"] < a["price"] < a["prices"]["tp"] and a["price_ccy"] == "USDT"
     assert a["decision"]["verdict"] in ("AL", "BEKLE", "ALMA") and a["money"]["capital"] == 500
-    b = adv.advise("ABC_TRY", capital=500)
+    b = adv.advise("ABCUSDT", capital=500)
     assert b["age_s"] >= 0, "önbellekten"
     short = AA.AssetAdvisor(klines=lambda *a, **k: days(3), hours=lambda s, n: hours(30))
     assert short.advise("XYZUSDT")["ok"] is False

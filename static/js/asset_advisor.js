@@ -13,7 +13,7 @@
         good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', neutral: '#6b7685', series: '#3987e5' };
     const VERD = {
         'AL': { icon: '✅', color: C.good, label: 'AL — ölçülmüş veri destekliyor' },
-        'BEKLE': { icon: '⚠️', color: C.warning, label: 'BEKLE — koşullar karışık' },
+        'BEKLE': { icon: '⚠️', color: C.warning, label: 'BEKLE — kanıt zayıf ya da koşullar karışık' },
         'ALMA': { icon: '⛔', color: C.critical, label: 'ALMA — güçlü olumsuz kanıt' },
         'VERİ YOK': { icon: '⏳', color: C.neutral, label: 'VERİ YOK — bot ölçemedi' },
     };
@@ -109,16 +109,18 @@
         if (!manual && lv.tp_pct && lv.sl_pct) {
             $('newPosTp').value = lv.tp_pct; $('newPosSl').value = lv.sl_pct; setReadonly(true);
         }
-        const br = a.base_rate || {}, bs = d.basis || {}, m = a.money, cur = /TRY$/.test(a.symbol) ? '₺' : '$';
+        // Sermaye penceredeki gibi $ (Tahsis Sermaye $); fiyat seviyeleri sembolün kendi biriminde (TRY çifti Binance TR tahtasından)
+        const br = a.base_rate || {}, bs = d.basis || {}, m = a.money, cur = '$';
+        const pc = ({ TRY: ' ₺', USDT: ' USDT', USD: ' $' })[a.price_ccy] || '';
         const dw = a.daily_wick || {}, ww = a.weekly_wick || {}, t = a.today || {}, rs = a.range || {};
         const sign = (x) => (x > 0 ? '+' : '') + num(x);
         const reasons = (d.reasons || []).map((r) => { const k = KIND[r.k] || KIND.info; return `<li><span style="color:${k.color}">${k.icon}</span><span>${esc(r.t)}</span></li>`; }).join('');
         const age = a.age_s != null ? (a.age_s < 90 ? 'şimdi' : Math.round(a.age_s / 60) + ' dk önce') : '';
         box.innerHTML = `<div class="aa-head"><span class="aa-pill" style="border-color:${v.color}"><b style="background:${v.color}"></b>${v.icon} ${esc(d.verdict)}</span>
-            <span class="aa-sub">${esc(v.label)} · ${esc(a.symbol)} · fiyat ${px(a.price)} (${esc(a.price_src)}) · hesap ${esc(age)}</span></div>
+            <span class="aa-sub">${esc(v.label)} · ${esc(a.symbol)} · fiyat ${px(a.price)}${a.price != null ? pc : ''} (${esc(a.price_src)}) · hesap ${esc(age)}</span></div>
           <div class="aa-grid">
-            <div><div class="aa-k">Önerilen SL</div><div class="aa-v" style="color:#f87171">%${num(lv.sl_pct)} → ${px(a.prices && a.prices.sl)}</div></div>
-            <div><div class="aa-k">Önerilen TP</div><div class="aa-v" style="color:#4ade80">%${num(lv.tp_pct)} → ${px(a.prices && a.prices.tp)}</div></div>
+            <div><div class="aa-k">Önerilen SL</div><div class="aa-v" style="color:#f87171">%${num(lv.sl_pct)} → ${px(a.prices && a.prices.sl)}${a.prices ? pc : ''}</div></div>
+            <div><div class="aa-k">Önerilen TP</div><div class="aa-v" style="color:#4ade80">%${num(lv.tp_pct)} → ${px(a.prices && a.prices.tp)}${a.prices ? pc : ''}</div></div>
             <div><div class="aa-k">Ödül/risk · başabaş isabet</div><div class="aa-v">${num(lv.rr)} · %${num((lv.breakeven_p || 0) * 100, 0)}</div></div>
             <div><div class="aa-k">Taban oran (${esc(d.basis_label || '—')})</div><div class="aa-v">${bs && bs.n ? 'TP önce %' + bs.tp_pct + ' · n=' + bs.n : '—'}</div></div>
             <div><div class="aa-k">Beklenen net / işlem</div><div class="aa-v">${bs && bs.n ? sign(bs.net_mean) + '% (t=' + (bs.t ?? '—') + ')' : '—'}</div></div>

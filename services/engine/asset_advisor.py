@@ -59,6 +59,22 @@ def market_of(symbol: str) -> str:
     return "CRYPTO" if s.endswith(("USDT", "TRY", "USDC", "FDUSD")) else "NASDAQ"
 
 
+def is_try(symbol: str) -> bool:
+    return str(symbol).upper().endswith("TRY")
+
+
+def tr_mid(symbol: str) -> Optional[float]:
+    """Binance TR herkese açık tahtasından orta fiyat (TRY). Okunamazsa None."""
+    try:
+        s = str(symbol).upper()
+        s = s if "_" in s else s[:-3] + "_TRY"
+        d = (_http_json(f"https://www.binance.tr/open/v1/market/depth?symbol={s}&limit=5", 6.0) or {}).get("data") or {}
+        b, a = float(d["bids"][0][0]), float(d["asks"][0][0])
+        return (a + b) / 2.0 if a > 0 and b > 0 else None
+    except Exception:
+        return None
+
+
 def usdt_of(symbol: str) -> str:
     s = str(symbol).upper().replace("BINANCE:", "").replace("/", "")
     if s.endswith("_TRY"):
@@ -268,20 +284,22 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
         a = hist.get("arena") or {}
         if a.get("n"):
             k = "con" if (a.get("net_mean") or 0) < 0 else "pro"
+            if k == "con" and a["n"] >= 3:
+                soft += 1
             R.append({"k": k, "t": f"Botun arenadaki bu varlık geçmişi: {a['n']} seçim, ortalama net %{a['net_mean']:+.2f}, isabet %{a['win_pct']}."})
         tr = hist.get("trades") or {}
         if tr.get("n"):
             R.append({"k": "info", "t": f"Bu varlıkta {tr['n']} kapanmış pozisyon (brüt ort. %{tr['gross_mean']:+.2f})."})
     if arms:
         R.append({"k": "info", "t": arms_note(arms)})
+    # AL yalnız güçlü destekle: kanıtlı pozitif taban oran (2 puan) ya da pozitif taban oran + podyum; olumsuz gerekçe yok.
+    # Zayıf kanıt (t<2) tek başına AL değildir -> BEKLE ("kanıt zayıf"). Sert olumsuz kanıt -> ALMA.
     if hard:
         v = "ALMA"
-    elif soft >= 2 or (soft and pro == 0):
-        v = "BEKLE"
-    elif pro and not soft:
+    elif soft == 0 and pro >= 2:
         v = "AL"
     else:
-        v = "BEKLE" if soft else "AL"
+        v = "BEKLE"
     return {"verdict": v, "hard": hard, "soft": soft, "pro": pro, "reasons": R, "basis": sel, "basis_label": basis_label}
 
 
@@ -380,14 +398,18 @@ class AssetAdvisor:
         if not core.get("ok"):
             return core
         ctx = context or {}
-        price = live_price or core.get("last_close")
-        today = today_state(core["d1_tail"], price, core.get("daily_wick"))
+        ccy = ctx.get("price_ccy") or ("TRY" if is_try(sym_in) else ("USDT" if market == "CRYPTO" else "USD"))
+        # TRY çiftinde mumlar USDT paritesinden: son kapanış TRY fiyatı YERİNE kullanılmaz (yüzdeler aynı, fiyat değil)
+        price = live_price or (None if ccy == "TRY" else core.get("last_close"))
+        today = today_state(core["d1_tail"], None if ccy == "TRY" else price, core.get("daily_wick"))
         lv = core.get("levels")
         wall = ctx.get("wall_pct")
         dec = decide(market, lv, core.get("base_rate"), today, ctx.get("row"), ctx.get("history"), wall, ctx.get("arms"),
                      core.get("weekly_wick"), core.get("regime_now"))
         out = {k: v for k, v in core.items() if k not in ("d1_tail",)}
-        out.update({"price": price, "price_src": "canlı" if live_price else "son 1 sa kapanışı", "today": today, "wall_pct": wall,
+        out.update({"price": price, "price_ccy": ccy,
+                    "price_src": "canlı" if live_price else ("TRY fiyatı alınamadı (yalnız yüzdeler)" if price is None else "son 1 sa kapanışı"),
+                    "today": today, "wall_pct": wall,
                     "decision": dec, "money": money(capital, lv, dec.get("basis")),
                     "prices": ({"sl": round(price * (1 - lv["sl_pct"] / 100.0), 8), "tp": round(price * (1 + lv["tp_pct"] / 100.0), 8)}
                                if price and lv else None),
@@ -440,25 +462,29 @@ def live_context(symbol: str) -> Dict[str, Any]:
         closed = list(_arena.closed_picks)
     except Exception:
         pass
-    price = None
+    # Fiyat, sembolün KENDİ biriminde: TRY çiftinde USDT fiyatı kullanılmaz (17 Eki: DYDX_TRY'ye 0.1197 USDT '₺' diye yazıldı).
+    # Bot içindeki *_TRY fiyatları USDT ölçeğinde olabilir; TRY fiyatı yalnız Binance TR tahtasından (otoriter) alınır.
+    price, usd_px, ccy = None, None, ("TRY" if is_try(sym) else ("USDT" if market_of(sym) == "CRYPTO" else "USD"))
     try:
         from services.market_feed.live_stream import live_trade_manager as _ltm
         trades = list(getattr(_ltm, "trade_history", []) or [])
-        for k in (sym, u):
+        for k in ((u,) if ccy == "TRY" else (sym, u)):
             p = float((_ltm.market_prices.get(k) or {}).get("price") or 0)
             if p > 0:
-                price = p
+                usd_px = p
                 break
     except Exception:
         pass
+    price = tr_mid(sym) if ccy == "TRY" else usd_px
     out["history"] = own_history(sym, closed, trades)
     out["price"] = price
+    out["price_ccy"] = ccy
     if market_of(sym) == "CRYPTO":
         try:
             from services.engine.wall_cache import wall_cache as _wc
             _wc.request(u)
-            if price:
-                out["wall_pct"] = _wc.get(u, price)
+            if usd_px:
+                out["wall_pct"] = _wc.get(u, usd_px)          # pivotlar USDT paritesinden: USDT fiyatıyla
         except Exception:
             pass
     try:
