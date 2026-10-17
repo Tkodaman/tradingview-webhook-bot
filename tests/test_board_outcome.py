@@ -334,4 +334,19 @@ gov._learn_board(lrn4.read_labels(), gov.state["params"], decisions2, 124.0)
 ok("yönetici: kanıt aynıysa tekrar yazmaz (kararlı)", not any("cell_adj" in x for x in decisions2))
 BL.board_learner = orig_bl
 
+# ── likidite katmanı etiketi (ince $2M-$5M ayrı dilim) ──
+from services.data_ingestion.asset_universe_manager import asset_universe_manager as _aum  # noqa: E402
+from services.engine.board_recorder import row_of  # noqa: E402
+import importlib.util as _ilu  # noqa: E402
+_spec = _ilu.spec_from_file_location("board_outcome_report", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "board_outcome_report.py"))
+_rep = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_rep)
+_old_members = _aum.thin_members
+_aum.thin_members = {"BINANCE:KMNOUSDT"}
+ok("kayıt: ince katman sembolü thin=True", row_of({"symbol": "kmnousdt", "price": 1.0}, 1.0)["thin"] is True)
+ok("kayıt: ana havuz sembolü thin=False", row_of({"symbol": "BTCUSDT", "price": 1.0}, 1.0)["thin"] is False)
+_aum.thin_members = _old_members
+_dim = _rep.DIMS["likidite katmanı"]
+ok("rapor: dilim etiketleri", _dim({"thin": True}) == "ince $2-5M" and _dim({"thin": False}) == "ana $5M+" and _dim({}) == "kayıt yok")
+
 print(f"TAMAM: {N} kontrol geçti")

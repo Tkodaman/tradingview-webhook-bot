@@ -75,6 +75,8 @@ DIMS = {
                               else bucket(r.get("band_scale"), (0.85, 1.15, 1.6), ("<0.85 sakin", "0.85-1.15 tipik", "1.15-1.6 oynak", "1.6+ çok oynak"))),
     "bant etkisi": lambda r: band_effect(r),
     # hareket radarı (METIS tipi): ilk tetikte girilseydi? 'geç' kilidiyle birlikte okunur
+    # likidite katmanı: ince ($2M-$5M, denetimli) giriş sonuçları ana havuzdan ayrı okunur
+    "likidite katmanı": lambda r: ("kayıt yok" if "thin" not in r else ("ince $2-5M" if r.get("thin") else "ana $5M+")),
     "hareketli": lambda r: ("kayıt yok" if "surge" not in r else
                             ("⚡ hareketli+geç" if r.get("surge") and r.get("late") else ("⚡ hareketli" if r.get("surge") else "değil"))),
 }

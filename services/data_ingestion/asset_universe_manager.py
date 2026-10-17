@@ -41,6 +41,7 @@ class AssetUniverseManager:
         ]
         self.master_crypto_universe = list(self.base_crypto_majors)
         self.thin_tier_slots = []
+        self.thin_members = set()   # 24 sa hacmi $2M-$5M olup denetimi geçen tüm çiftler (tahta kaydında 'thin' etiketi için)
         
         self.master_bist_universe = [
             "BIST:THYAO", "BIST:ASELS", "BIST:EREGL", "BIST:TUPRS", "BIST:KCHOL",
@@ -226,6 +227,7 @@ class AssetUniverseManager:
                 # İnce likidite katmanı: en çok THIN_MAX_SLOTS yuva, ana havuzda zaten olanlar sayılmaz
                 thin_syms = ["BINANCE:" + p["symbol"] for p in liquidity_tier.pick_thin(thin_candidates)]
                 self.thin_tier_slots = thin_syms
+                self.thin_members = {"BINANCE:" + p["symbol"] for p in thin_candidates}
 
                 # Base majörlerle birleştir, sırala ve tam 80 varlığa sabitle
                 combined = list(set(self.base_crypto_majors).union(discovered_symbols))
