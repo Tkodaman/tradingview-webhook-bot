@@ -75,6 +75,28 @@ def _is_real_pos(pos) -> bool:
 
 RANGE_REFRESH_S = 24 * 3600.0
 
+TR_TIME_STOP_MAX_PROGRESS = 0.25     # zirve, hedefe giden yolun %25'ine varmadıysa 'tez işlemiyor'
+
+
+def real_time_stop_reason(pos, price: float, age_min: float, max_hours: float) -> Optional[str]:
+    """GERÇEK TR pozisyonu için güvenlik zaman stopu (kullanıcı onayı 17 Eki). Süre doldu VE tez işlemedi ise neden metni, yoksa None.
+    Dokunulmayanlar ('sağlıklı/kârdaki pozisyonu zamanla kesme' doktrini): kâr kilidi (SL girişte/üstünde), iz sürücü, moonbag alınmış,
+    hedefe yolun %25'inden fazlasına varmış. Ölçülemeyen her girdi (yaş, hedef, fiyat) -> None: belirsizlikte satılmaz."""
+    if max_hours <= 0 or not _is_real_pos(pos) or str(getattr(pos, "status", "")) != "OPEN" or getattr(pos, "side", "BUY") != "BUY":
+        return None
+    if age_min <= 0 or age_min < max_hours * 60.0:
+        return None
+    e, tp, sl = float(pos.entry_price or 0), float(pos.target_profit_price or 0), float(pos.stop_loss_price or 0)
+    if e <= 0 or price <= 0 or tp <= e:
+        return None
+    if getattr(pos, "trailing_stop_activated", False) or getattr(pos, "partial_profit_taken", False) or (sl >= e):
+        return None
+    peak = max(float(getattr(pos, "highest_price_seen", 0) or 0), price, e)
+    prog = (peak - e) / (tp - e)
+    if prog >= TR_TIME_STOP_MAX_PROGRESS:
+        return None
+    return f"{age_min / 60.0:.0f} sa doldu, zirve hedefe yolun %{prog * 100:.0f}'ine vardı (eşik %{TR_TIME_STOP_MAX_PROGRESS * 100:.0f}), kâr kilidi yok"
+
 
 def range_reset(pos, price: float, ranges: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
     """MENZİL STOPU (kullanıcı onayı 17 Eki): gerçek pozisyonda SL/TP günde bir varlığın KENDİ dönemsel aralığından (Davranış Atlası:
@@ -2236,6 +2258,17 @@ class LiveTradeManager:
                     self.save_state()
                 except Exception:
                     pass
+            # GÜVENLİK ZAMAN STOPU (gerçek TR): tez 72 sa içinde işlemediyse sermaye ölü beklemesin. Satış close_position yolundan geçer
+            # (yedek borsa stopu önce kaldırılır). Denemeler 5 dk arayla; kapatma başarısızsa her tikte tekrar satış emri gitmez.
+            try:
+                _ts_reason = real_time_stop_reason(pos, curr_price, _shadow_age_min(pos), float(getattr(settings, "tr_time_stop_hours", 0) or 0))
+            except Exception:
+                _ts_reason = None
+            if _ts_reason and now - float(getattr(pos, "time_stop_try_ts", 0.0) or 0.0) > 300.0:
+                pos.time_stop_try_ts = now
+                logger.warning(f"⏳ [TR ZAMAN STOPU] {pos.symbol} (gerçek): {_ts_reason} -> kapatılıyor")
+                self.close_position(pos.id, "CLOSED_TIME_STOP_TR")
+                return
         # Canlı çıkış politikasını öğrenme yöneticisi arena yarışının sonucuna göre OTOMATİK seçer (varsayılan DYN_PLUS).
         try:
             from services.engine import learned_params as _lp

@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     # satış emri. Bot önce kendi SL'siyle çıkar ve satmadan önce bu emri iptal eder; bot düşerse borsa korur.
     tr_backup_stop_enabled: bool = True
     tr_backup_stop_buffer_pct: float = 0.3
+    tr_time_stop_hours: float = 72.0   # gerçek TR pozisyon güvenlik zaman stopu: bu süreyi doldurup tezi işlemeyen pozisyon kapatılır (0 = kapalı)
 
     # --- Gölge otonom arena (test/öğrenme modu): varlık sınırı yüksek tutulur (örnek zenginliği; kullanıcı kararı 40) ---
     shadow_total_max: int = 40
