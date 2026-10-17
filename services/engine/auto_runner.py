@@ -1336,8 +1336,8 @@ class TradingViewAutoStrategyRunner:
                         # Puan YOK: etki zaten vektörde sayıldı (çifte sayım kaldırıldı). Yalnız bilgi/akış mesajı.
                         logger.info(f"🚀 [TAKER ALIM BASKISI] {sym} Taker alıcı payı yüksek (XR: {xray_val:.2f} >= 1.25); vektör puanı {vector_impact:+.1f}.")
                         bot_thought_stream.add_throttled(
-                            "🚀 Taker Alım Baskısı", sym,
-                            f"{sym}: taker (piyasa emri) alış hacmi satışın {xray_val:.2f} katı. Bu agresif alım baskısını gösterir; kimin (iri/küçük) aldığını göstermez.",
+                            "ℹ️ Akış bilgisi (karar değil)", sym,
+                            f"{sym}: taker (piyasa emri) alış hacmi satışın {xray_val:.2f} katı. Bu yalnız akış gözlemidir: alım kararı, podyum ve kapı DEĞİLDİR (DYL'ye bakın). Kimin (iri/küçük) aldığını göstermez.",
                             "SUCCESS", cooldown_sec=300
                         )
                     elif is_crypto and xray_val < 0.70 and not is_flash_crash:

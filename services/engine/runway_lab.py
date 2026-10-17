@@ -51,7 +51,7 @@ SHRINK = 50.0                         # dilim isabetinin tabana doğru büzülme
 BINS = 5
 LAB_REFRESH_S = 24 * 3600.0
 RADAR_EVERY_S = 3600.0
-RADAR_TOP, RADAR_CTRL = 5, 5
+RADAR_TOP, RADAR_CTRL, RADAR_RULE = 5, 5, 5
 EVIDENCE_N, T_SIG, MIN_DAYS = 30, 2.0, 3
 STABLE = {"USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "AEUR", "USDE", "USD1", "BFUSD", "XUSD", "PAXG", "EURI", "USDS", "PYUSD"}
 # YÖN ÖNCÜLLERİ (17 Eki 3. koşu: fiyat/hacim/emir akışı hareketi buluyor, yönü değil): vadeli piyasa konumlanması ve katalizör.
@@ -342,6 +342,28 @@ def _verdict(top: Dict[str, Any], allt: Dict[str, Any], by_rg: Dict[str, Any]) -
     return "NEGATİF/ayırmıyor (testte üst dilim tabandan iyi değil)"
 
 
+# TASFİYE DÖNÜŞÜ kuralı (17 Eki admin onayı; eşikler SABİT, öğrenilmiyor). Hipotez: kaldıraçlı alıcılar silinince (dip + prim düşüşü +
+# açık pozisyon düşüşü) fiyat dönebilir. Bu, modelden bağımsız ayrı bir kâğıt kuralıdır. KİMLİK: TASFIYE_V1 (eşik değişirse V2 yeni kimlik).
+KURAL_ID = "TASFIYE_V1"
+KURAL = {"off_hi24_min": 3.0, "basis_chg24_max": 0.0, "oi24_max": 0.0}
+
+
+def kural_fires(f: Dict[str, Any]) -> bool:
+    """Üç koşul da ölçülmüş olmalı (None = yok sayılır, uydurulmaz)."""
+    o, b, oi = f.get("off_hi24"), f.get("basis_chg24"), f.get("oi24")
+    if o is None or b is None or oi is None:
+        return False
+    return o >= KURAL["off_hi24_min"] and b <= KURAL["basis_chg24_max"] and oi <= KURAL["oi24_max"]
+
+
+def rule_stats(samples: Sequence[Dict[str, Any]], tp: float, sl: float) -> Dict[str, Any]:
+    key = f"{tp:g}/{sl:g}"
+    fired = [dict(s, o=s["lv"][key][0], net=s["lv"][key][1]) for s in samples if key in (s.get("lv") or {}) and kural_fires(s["f"])]
+    base = [dict(s, o=s["lv"][key][0], net=s["lv"][key][1]) for s in samples if key in (s.get("lv") or {})]
+    by_rg = {rg: _stats([s for s in fired if s["f"]["regime"] == rg]) for rg in ("YUKARI", "AŞAĞI")}
+    return {"id": KURAL_ID, "level": key, "rule": KURAL, "fired": _stats(fired), "base": _stats(base), "by_regime": by_rg}
+
+
 def usable(r: Dict[str, Any]) -> bool:
     """Radar için anlamlı model: en az bir öncül öğrenilmiş VE üst dilim testi gerçekten süzüyor (testin yarısından az).
     (Hiç isabet olmayan çeşitte model boş kalır, tüm test 'üst dilim' olur ve sabit net yanıltıcı biçimde 'en iyi' görünürdü.)"""
@@ -543,6 +565,9 @@ def run_lab(days: int = DAYS, n: int = UNIVERSE_N, path: str = LAB_PATH) -> Dict
     rep = combine([(f"{days} g", evaluate_levels(samples)), (f"son {FUT_DAYS} g (vadeli)", evaluate_levels(fut_samples))])
     rep.update({"ts": time.time(), "symbols": len(syms), "days": days, "coverage": coverage(samples), "events": len(events),
                 "coverage_fut_window": coverage(fut_samples)})
+    # Kural sonucu: kural zaten bu veriyi görerek tasarlandı -> bu yalnız ön bakış; asıl sınama radar (ileriye dönük) kayıtlarıdır
+    tp0, sl0 = float(rep.get("tp") or TP), float(rep.get("sl") or SL)
+    rep["tasfiye_kural"] = {"on_bakis": True, "fut29": rule_stats(fut_samples, tp0, sl0), "all": rule_stats(samples, tp0, sl0)}
     _save(path, rep)
     return rep
 
@@ -596,7 +621,9 @@ class RunwayRadar:
         rest = [x for x in scored if x not in picks]
         ctrl = random.Random(int(now // 3600)).sample(rest, min(RADAR_CTRL, len(rest)))
         tp, sl = float(self.lab.get("tp") or TP), float(self.lab.get("sl") or SL)
-        rows = [dict(x, kind="RADAR", ts=round(now), tp=tp, sl=sl) for x in picks] + [dict(x, kind="KONTROL", ts=round(now), tp=tp, sl=sl) for x in ctrl]
+        fired = sorted((x for x in scored if kural_fires(x["f"])), key=lambda x: -x["f"]["off_hi24"])[:RADAR_RULE]
+        rows = ([dict(x, kind="RADAR", ts=round(now), tp=tp, sl=sl) for x in picks] + [dict(x, kind="KONTROL", ts=round(now), tp=tp, sl=sl) for x in ctrl]
+                + [dict(x, kind="KURAL", ts=round(now), tp=tp, sl=sl, rule=KURAL_ID) for x in fired])
         with self._lock:
             self.data["rows"] = (self.data.get("rows") or []) + rows
             self.data["rows"] = self.data["rows"][-6000:]
@@ -635,7 +662,7 @@ class RunwayRadar:
         def st(kind):
             sel = [{"o": r["o"], "net": r["net"], "ts": r["ts"]} for r in rows if r["kind"] == kind]
             return _stats(sel)
-        rad, ctl = st("RADAR"), st("KONTROL")
+        rad, ctl, kur = st("RADAR"), st("KONTROL"), st("KURAL")
         pend = sum(1 for r in self.data.get("rows") or [] if "o" not in r)
         v = "kanıt yok"
         if rad.get("n", 0) >= EVIDENCE_N and rad.get("days", 0) >= MIN_DAYS:
@@ -646,7 +673,11 @@ class RunwayRadar:
             else:
                 v = "AYIRMIYOR"
         lab = self.lab or {}
-        return {"radar": rad, "control": ctl, "pending": pend, "verdict": v, "last_scan": self.data.get("last_scan"),
+        kv = "kanıt yok"
+        if kur.get("n", 0) >= EVIDENCE_N and kur.get("days", 0) >= MIN_DAYS:
+            kv = "POZİTİF (kâğıda bağlamaya aday)" if ((kur.get("t") or 0) >= T_SIG and kur["net_mean"] > 0) else (
+                "kontrolden iyi, kâr kanıtı yok" if kur["hit"] > ctl.get("hit", 1) else "AYIRMIYOR")
+        return {"radar": rad, "control": ctl, "rule": {**kur, "id": KURAL_ID, "verdict": kv}, "pending": pend, "verdict": v, "last_scan": self.data.get("last_scan"),
                 "candidates": self.data.get("candidates") or [], "threshold": self.data.get("threshold"),
                 "lab": {k: lab.get(k) for k in ("ok", "ts", "n", "n_test", "symbols", "days", "base_train", "test_all", "test_top", "by_regime",
                                                  "top_profile", "breakeven_hit", "verdict", "rule", "error", "level", "variants",
@@ -713,6 +744,10 @@ def context_text(rep: Optional[Dict[str, Any]]) -> str:
                          f"üst %10 isabet %{(t.get('hit') or 0) * 100:.1f} net %{t.get('net_mean')} (t={t.get('t')}) | başabaş ~%{(v.get('breakeven_hit') or 0) * 100:.0f} | {v.get('verdict')}")
     else:
         lines.append(f"- Laboratuvar: {lab.get('error') or 'henüz koşmadı'}")
+    tk = rep.get("rule") or {}
+    if tk:
+        lines.append(f"- Tasfiye kuralı {tk.get('id')} (kâğıt, sabit eşik): n={tk.get('n', 0)} isabet %{(tk.get('hit') or 0) * 100:.1f} "
+                     f"net %{tk.get('net_mean')} t={tk.get('t')} gün={tk.get('days')} | hüküm: {tk.get('verdict')}")
     lines.append(f"- Radar (ileriye dönük kâğıt): n={rad.get('n', 0)} isabet %{(rad.get('hit') or 0) * 100:.1f} net %{rad.get('net_mean')} t={rad.get('t')} gün={rad.get('days')} | "
                  f"kontrol n={ctl.get('n', 0)} isabet %{(ctl.get('hit') or 0) * 100:.1f} net %{ctl.get('net_mean')} | bekleyen {rep.get('pending')} | hüküm: {rep.get('verdict')}")
     return "\n".join(lines)

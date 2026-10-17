@@ -84,6 +84,24 @@ def test_fetch_futures_non_listed_symbol_and_fit_skips_none():
     assert isinstance(RL.score(m, dict(tr[1]["f"])), float)
 
 
+def test_tasfiye_rule_fixed_thresholds_and_no_fabrication():
+    assert RL.KURAL == {"off_hi24_min": 3.0, "basis_chg24_max": 0.0, "oi24_max": 0.0}, "eşik sabit kalmalı (değişirse yeni kimlik)"
+    ok = {"off_hi24": 4.0, "basis_chg24": -0.5, "oi24": -2.0}
+    assert RL.kural_fires(ok) is True
+    assert RL.kural_fires(dict(ok, off_hi24=2.9)) is False, "dip eşiğinin altı"
+    assert RL.kural_fires(dict(ok, basis_chg24=0.1)) is False, "prim artıyorsa tasfiye yok"
+    assert RL.kural_fires(dict(ok, oi24=None)) is False, "ölçülmeyen koşul sayılmaz (uydurma yok)"
+    samples = []
+    for k in range(120):
+        f = dict(ok if k % 3 == 0 else dict(ok, basis_chg24=1.0), regime="YUKARI")
+        hit = k % 6 == 0
+        samples.append({"ts": 1_700_000_000 + k * 3600, "sym": "X", "f": f, "o": "TP" if hit else "SL",
+                        "net": 3.6 if hit else -2.4, "lv": {"5/3": ("TP" if hit else "SL", 4.6 if hit else -3.4)}})
+    rs = RL.rule_stats(samples, 5.0, 3.0)
+    assert rs["fired"]["n"] == 40 and rs["base"]["n"] == 120 and rs["id"] == "TASFIYE_V1"
+    assert RL.rule_stats(samples, 5.0, 3.0)["fired"]["hit"] == rs["fired"]["hit"]
+
+
 def test_outcome_and_breakeven():
     bars = [[i * H, 100, 100.5, 99.5, 100, 1] for i in range(30)]
     assert RL.outcome(bars, 0) == ("TO", round(0.0 - RL.COST, 4))

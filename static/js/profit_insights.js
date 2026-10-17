@@ -536,6 +536,7 @@
             <span>Radar (en iyi 5/saat)</span><b>${st(r)}</b>
             <span>Rastgele kontrol (5/saat)</span><b>${st(k)}</b>
             <span>Sonuç bekleyen kayıt</span><b>${rw.pending ?? 0}</b>
+            <span>Tasfiye kuralı (kâğıt, sabit eşik: zirveden ≥%3 aşağı, prim ve açık pozisyon düşüyor)</span><b>${st(rw.rule)}${rw.rule && rw.rule.verdict ? ' · ' + esc(rw.rule.verdict) : ''}</b>
             <span>Radar hükmü</span><b>${esc(rw.verdict || '—')}</b></div>
           <div class="pi-note">Radar bir öneri değil, ölçüm: her saat modelin en iyi adaylarını ve aynı saatten rastgele varlıkları kâğıda yazar, 24 sa sonra gerçek mumla sonuçlar.
             Kâğıda bağlama için n≥30, |t|≥2, en az 3 gün ve kontrolden iyi olmak gerekir.</div>

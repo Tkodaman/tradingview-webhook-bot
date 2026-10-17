@@ -8157,6 +8157,8 @@ function toggleTradingMode() {
             const massiveCryptoList = cryptoItems.filter(item => {
                 const gate = String(item.decision_gate || '');
                 if (gate !== 'ALLOW_ENTRY' && !gate.includes('ALLOW')) return false;
+                // DYL ile aynı kapı: bot podyuma uygun saymalı ve geç-kalma (FOMO) işaretli olmamalı
+                if (item.podium_eligible !== true || item.is_late_fomo) return false;
 
                 const chg = parseFloat(item.change_pct || 0);
                 if (chg < 0.5 || chg > 7.5) return false;
@@ -8279,7 +8281,7 @@ function toggleTradingMode() {
                     // SADECE: Kapısı açık, gerçek hacimli (>2.5x), pozitif (+%0.5 - +%6.5) ve CMF pozitif
                     const gate = String(n.decision_gate || '');
                     const cmf = n.cmf !== undefined && n.cmf !== null ? parseFloat(n.cmf) : 0;
-                    if ((gate === 'ALLOW_ENTRY' || gate.includes('ALLOW')) && vol >= 2.5 && chg >= 0.5 && chg <= 6.5 && cmf >= 0) {
+                    if ((gate === 'ALLOW_ENTRY' || gate.includes('ALLOW')) && n.podium_eligible === true && !n.is_late_fomo && vol >= 2.5 && chg >= 0.5 && chg <= 6.5 && cmf >= 0) {
                         if (!massiveSymbols.has(n.symbol)) {
                             massiveAlerts.push(`[NASDAQ] ${n.symbol} (${vol.toFixed(1)}x | +%${chg.toFixed(1)})`);
                             massiveSymbols.add(n.symbol);
@@ -8307,7 +8309,7 @@ function toggleTradingMode() {
                     // SADECE: Piyasa açık, hacim verisi varsa (vol_ratio >= 1.5), kapı engelli değilse ve fiyat artıdaysa!
                     const vr = parseFloat(b.volume_ratio || 0);
                     const gate = String(b.decision_gate || '');
-                    if (vr >= 1.5 && chg >= 0.5 && chg <= 6.5 && (gate === 'ALLOW_ENTRY' || gate.includes('ALLOW'))) {
+                    if (vr >= 1.5 && chg >= 0.5 && chg <= 6.5 && b.podium_eligible === true && !b.is_late_fomo && (gate === 'ALLOW_ENTRY' || gate.includes('ALLOW'))) {
                         if (!massiveSymbols.has(b.symbol)) {
                             massiveAlerts.push(`[BIST] ${b.symbol} (${vr.toFixed(1)}x | CMF ${cmfStr})`);
                             massiveSymbols.add(b.symbol);
