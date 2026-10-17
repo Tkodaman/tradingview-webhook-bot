@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     tr_backup_stop_enabled: bool = True
     tr_backup_stop_buffer_pct: float = 0.3
     nasdaq_fresh_enabled: bool = True   # NASDAQ 15/60 dk RSI/MACD/EMA'yı Alpaca IEX mumlarından taze hesapla (kapalıysa TradingView aynen)
+    # Gerçek TR GİRİŞİ maker (onay kutusu 'maker_orders'): en iyi alıştan LIMIT_MAKER, tr_maker_wait_s içinde dolmayan kısım iptal +
+    # kalan piyasa emri. Çıkış/stop her zaman piyasa. Emir türü değişikliği = gerçek para: KOD HAZIR, VARSAYILAN KAPALI; admin'in açık
+    # teyidiyle TR_MAKER_ENTRY=true yapılır.
+    tr_maker_entry: bool = False
+    tr_maker_wait_s: float = 20.0
     tr_time_stop_hours: float = 72.0   # gerçek TR pozisyon güvenlik zaman stopu: bu süreyi doldurup tezi işlemeyen pozisyon kapatılır (0 = kapalı)
 
     # --- Gölge otonom arena (test/öğrenme modu): varlık sınırı yüksek tutulur (örnek zenginliği; kullanıcı kararı 40) ---

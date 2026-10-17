@@ -38,6 +38,7 @@
         'MAE/MFE dağılımına göre sorun giriş zamanlamasında mı, çıkış kuralında mı? Yüzdelerle ve n ile açıkla.',
         'Olasılık alanında başabaşın üstünde kaç aday var, veto doğru mu çalışıyor?',
         'Onay bekleyen kararları önem sırasına koy; her biri için gerekçe ve risk söyle. Gerçek parayı etkileyenleri ayrıca belirt.',
+        'Ölçek ve giriş kolları ne söylüyor? Hangi kol umut veriyor, hangisi elendi, dış örnek ve gün sayısı yeterli mi? n ve t ile açıkla.',
     ];
     let charts = [], timer = null, last = null;
 
@@ -145,6 +146,9 @@
     <section class="pi-sec"><div class="pi-sechead"><h3>Giriş/çıkış teşhisi (MAE/MFE) — hedefe yaklaşıyor mu, önce ters mi gidiyor?</h3>
       <button class="pi-ask" type="button" data-q="5">🤖 Co-Pilot'a sor</button></div>
       <div class="pi-row2"><div class="pi-scatter"><canvas id="piMaeCanvas" aria-label="MAE/MFE saçılımı"></canvas></div><div id="piMaeStats"></div></div></section>
+    <section class="pi-sec"><div class="pi-sechead"><h3>📐 Ölçek &amp; giriş kolları — arena seçimleri gerçek 5 dk mumlarla yeniden oynatıldı</h3>
+      <button class="pi-ask" type="button" data-q="8">🤖 Co-Pilot'a sor</button></div>
+      <div id="piArms"></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>Olasılık alanı — P(TP önce) ile başabaş için gereken olasılık</h3>
       <button class="pi-ask" type="button" data-q="6">🤖 Co-Pilot'a sor</button></div>
       <div class="pi-row2"><div class="pi-scatter"><canvas id="piPfCanvas" aria-label="Olasılık alanı saçılımı"></canvas></div><div id="piPfStats"></div></div></section>
@@ -289,12 +293,14 @@
     const DEC_STATUS = {
         'BEKLİYOR': { icon: '⏳', color: C.warning }, 'ERTELENDİ': { icon: '⏸️', color: C.neutral },
         'ONAYLANDI': { icon: '✅', color: C.good }, 'REDDEDİLDİ': { icon: '⛔', color: C.critical },
+        'UYGULANDI': { icon: '🛠️', color: C.good },
     };
 
     async function decide(id, action) {
         let note = '';
         if (action === 'approve' || action === 'reject') {
-            note = window.prompt(action === 'approve' ? 'Onay notu (isteğe bağlı):' : 'Ret gerekçesi (isteğe bağlı):', '') ?? null;
+            note = window.prompt((action === 'approve' ? 'Onay notu (isteğe bağlı)' : 'Ret gerekçesi (isteğe bağlı)') +
+                ' — buraya ŞİFRE YAZMAYIN, not kayda ve düşünce akışına düşer:', '') ?? null;
             if (note === null) return;                     // vazgeçti
         }
         try {
@@ -310,7 +316,7 @@
     function renderDecisions(items) {
         const el = document.getElementById('piDecisions');
         if (!items.length) { el.innerHTML = '<div class="pi-note">Bekleyen karar yok.</div>'; return; }
-        const order = { 'BEKLİYOR': 0, 'ERTELENDİ': 1, 'ONAYLANDI': 2, 'REDDEDİLDİ': 3 };
+        const order = { 'BEKLİYOR': 0, 'ERTELENDİ': 1, 'ONAYLANDI': 2, 'UYGULANDI': 3, 'REDDEDİLDİ': 4 };
         el.innerHTML = items.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9)).map((it) => {
             const st = DEC_STATUS[it.status] || DEC_STATUS['BEKLİYOR'];
             const h = (it.history || []).slice(-1)[0];
@@ -318,7 +324,8 @@
             const open = it.status === 'BEKLİYOR' || it.status === 'ERTELENDİ';
             return `<div class="pi-dec"><div><div class="t">${esc(it.title)}${it.real_money ? '<span class="pi-money">GERÇEK PARA</span>' : ''}</div>
                 <div class="w">${esc(it.why)}<br>Risk: ${esc(it.risk)}</div>
-                <div class="w"><span class="pi-badge"><b style="background:${st.color}"></b>${st.icon} ${esc(it.status)}</span>${last}</div></div>
+                <div class="w"><span class="pi-badge"><b style="background:${st.color}"></b>${st.icon} ${esc(it.status)}</span>${last}</div>
+                ${it.applied ? `<div class="w">🛠️ Yapılan: ${esc(it.applied.what)}</div>` : ''}</div>
               <div class="acts"><button type="button" data-a="why" data-id="${esc(it.id)}">🤖 Gerekçe</button>${open
                 ? `<button type="button" data-a="approve" data-id="${esc(it.id)}">✅ Onayla</button><button type="button" data-a="reject" data-id="${esc(it.id)}">⛔ Reddet</button><button type="button" data-a="defer" data-id="${esc(it.id)}">⏸️ Ertele</button>`
                 : `<button type="button" data-a="reopen" data-id="${esc(it.id)}">↩︎ Yeniden aç</button>`}</div></div>`;
@@ -470,6 +477,28 @@
           Gölgeli alan veto bölgesidir. Veto yalnız AŞAĞI rejimde zorlanır (ileriye yürüyen testte orada ayırıyordu).</div>`;
     }
 
+    // ── Ölçek & giriş kolları: tablo (hüküm = durum paleti + ikon + etiket; renk tek başına anlam taşımaz) ──
+    const ARM_V = { 'POZİTİF': 'pozitif', 'NEGATİF': 'negatif', 'belirsiz': 'belirsiz', 'kanıt yok': 'kanıt yok' };
+    function renderArms(rep) {
+        const el = document.getElementById('piArms');
+        if (!rep || !(rep.arms || []).length) { el.innerHTML = '<div class="pi-note">Rapor henüz yok (6 saatte bir yenilenir; ilk koşu kurulumdan sonra).</div>'; return; }
+        const vb = (st) => {
+            if (!st || !st.n) return '<span class="pi-sub">—</span>';
+            const v = VERDICT[ARM_V[st.verdict] || 'kanıt yok'];
+            return `${pct(st.net_mean)} <span class="pi-sub">n=${st.n}, t=${st.t ?? '—'}</span> <span class="pi-badge"><b style="background:${v.color}"></b>${v.icon} ${v.label}</span>`;
+        };
+        const rg = (r) => r && r.n ? `${pct(r.net_mean)} <span class="pi-sub">n=${r.n}</span>` : '<span class="pi-sub">—</span>';
+        const act = rep.actual_arena || {};
+        const fwd = rep.forward_from ? new Date(rep.forward_from * 1000).toLocaleString('tr-TR') : '—';
+        el.innerHTML = `<div class="pi-note">${rep.n_picks} kripto seçimi · gerçek arena sonucu ${act.n ? pct(act.net_mean) + ' (n=' + act.n + ', t=' + act.t + ')' : '—'} ·
+            maliyet %${rep.cost} · dış örnek başlangıcı ${esc(fwd)} · ${esc(rep.rule)}. Aynı saatteki seçimler birbirine bağlıdır; kabul için dış örnek en az 3 farklı gün ister.</div>
+          <table class="pi-tbl"><tr><th>Kol</th><th>Tümü (net ort)</th><th>Hedef / stop / süre doldu</th><th>BTC yukarı</th><th>BTC aşağı</th><th>Dış örnek</th><th>Gün</th><th>Hüküm</th></tr>` +
+            rep.arms.map((a) => `<tr><td><b style="color:${C.text}">${esc(a.id)}</b> ${esc(a.label)}${a.skipped ? ` <span class="pi-sub">(${a.skipped} girişsiz/süzgeçte)</span>` : ''}</td>
+              <td>${vb(a.all)}</td><td>${a.all && a.all.n ? `%${a.outcomes_pct.TP} / %${a.outcomes_pct.SL} / %${a.outcomes_pct.TO}` : '—'}</td>
+              <td>${rg(a.by_regime && a.by_regime['YUKARI'])}</td><td>${rg(a.by_regime && a.by_regime['AŞAĞI'])}</td>
+              <td>${vb(a.forward)}</td><td>${a.days ?? '—'}${a.forward_days ? ' / dış ' + a.forward_days : ''}</td><td>${esc(a.candidate)}</td></tr>`).join('') + '</table>';
+    }
+
     function render(s) {
         destroyCharts();
         const ts = s.ts ? new Date(s.ts * 1000).toLocaleTimeString('tr-TR') : '';
@@ -482,6 +511,7 @@
 
         renderDecisions(s.decisions || []);
         renderReal(s.real_positions || []);
+        renderArms(s.scale_arms);
         const wf = document.getElementById('piWaterfall'); wf.innerHTML = '';
         if (typeof window.Chart !== 'function') { wf.innerHTML = '<div class="pi-empty">Grafik kütüphanesi yüklenemedi</div>'; return; }
         waterfall(wf, 'Gölge arena (son 100)', s.waterfall_arena);

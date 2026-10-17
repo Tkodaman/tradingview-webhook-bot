@@ -181,6 +181,30 @@ def get_profit_insights():
     return {**s, "thoughts": _pi.thoughts(s)}
 
 
+@router.get("/knowledge")
+async def get_knowledge():
+    """Bilgi Merkezi: canlı özet + önemli ayarlar (canlı değer ve config açıklaması) + kavramlar (modüllerin kendi açıklamaları)."""
+    import asyncio
+    from services.engine import knowledge_hub as _kh
+    return await asyncio.to_thread(_kh.snapshot)
+
+
+@router.get("/asset-advice")
+async def get_asset_advice(symbol: str, capital: float = 0.0):
+    """Hızlı Pozisyon Aç penceresi: varlığın kendi geçmişinden (menzil, günlük/haftalık balina iğneleri, 90 g taban oran) hesaplanmış SL/TP,
+    botun canlı görüşü ve AL/BEKLE/ALMA notu (services/engine/asset_advisor). Emir VERMEZ; ölçülemeyen parça 'veri yok' döner."""
+    import asyncio
+    from services.engine import asset_advisor as _aa
+    sym = (symbol or "").strip().upper()
+    if not sym or len(sym) > 24:
+        return {"ok": False, "error": "geçersiz sembol"}
+    ctx = await asyncio.to_thread(_aa.live_context, sym)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_aa.asset_advisor.advise, sym, capital or None, ctx.get("price"), ctx), timeout=45)
+    except asyncio.TimeoutError:
+        return {"ok": False, "symbol": sym, "error": "veri kaynağı 45 sn içinde yanıt vermedi"}
+
+
 class DecisionRequest(BaseModel):
     action: str = Field(..., description="approve | reject | defer | reopen")
     note: str = Field("", max_length=300)
@@ -205,7 +229,7 @@ def post_decision(item_id: str, req: DecisionRequest):
     _pi._cache["data"] = None                      # panel ve Co-Pilot yeni durumu hemen görsün
     try:
         bot_thought_stream.add_throttled(category="🗳️ Admin Kararı", symbol="GLOBAL",
-                                         message=f"{it['title']}: {it['status']}{(' — ' + req.note) if req.note else ''} (kayıt; otomatik uygulama yok).",
+                                         message=f"{it['title']}: {it['status']}{(' — ' + _pd.scrub(req.note)) if req.note else ''} (kayıt; otomatik uygulama yok).",
                                          level="INFO", cooldown_sec=1)
     except Exception:
         pass

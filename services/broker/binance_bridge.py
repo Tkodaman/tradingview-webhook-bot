@@ -11,7 +11,8 @@ def append_fill_log(symbol: str, side: str, fill: dict, path: str = None) -> Non
         import json as _json, os as _os, time as _time
         path = path or _os.path.join(_os.getcwd(), "data", "tr_fill_log.jsonl")
         row = {"ts": round(_time.time(), 1), "symbol": symbol, "side": side, "status": fill.get("status"),
-               "executed_qty": fill.get("executed_qty"), "executed_quote": fill.get("executed_quote"), "raw": fill.get("raw")}
+               "executed_qty": fill.get("executed_qty"), "executed_quote": fill.get("executed_quote"),
+               "liquidity": fill.get("liquidity", "taker"), "raw": fill.get("raw")}
         with open(path, "a", encoding="utf-8") as f:
             f.write(_json.dumps(row, ensure_ascii=False, default=str) + "\n")
     except Exception:
@@ -147,6 +148,13 @@ class BinanceTRClient:
         except Exception as e:
             logger.error(f"[BINANCE TR TICKER ERROR] {clean_sym}: {e}")
         return {"symbol": clean_sym, "price": "0.0"}
+
+    def get_book(self, symbol: str) -> tuple:
+        """(en iyi alış, en iyi satış) — maker giriş fiyatı için. Ölçülemezse istisna (çağıran piyasa emrine düşer)."""
+        clean_sym = self._tr_symbol(symbol)
+        r = requests.get(f"{self.base_url}/open/v1/market/depth?symbol={clean_sym}&limit=5", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+        d = (r.json() or {}).get("data") or {}
+        return float(d["bids"][0][0]), float(d["asks"][0][0])
 
     def get_all_tickers(self) -> list:
         try:
@@ -475,6 +483,78 @@ class BinanceBroker(BaseBroker):
         exq = float(last.get("executedQty") or 0.0)
         return {"status": st, "executed_qty": exq, "executed_quote": float(last.get("executedQuoteQty") or 0.0), "raw": last}
 
+    def _tr_maker_buy(self, sym: str, quote: float, info: dict, min_notional: float) -> Any:
+        """GERÇEK TR ALIŞI, maker (onay kutusu 'maker_orders', admin kararı 17 Eki 2026): en iyi alış fiyatından LIMIT_MAKER (post-only).
+        settings.tr_maker_wait_s içinde dolmayan kısım iptal edilir, KALAN tutar piyasa emriyle alınır (fırsat kaçmaz; en kötü giriş gecikmesi
+        bekleme süresi kadar). Yalnız GİRİŞ; stop/çıkış her zaman piyasa emri. Dolumlar tr_fill_log'a 'maker'/'taker' etiketiyle yazılır.
+        Dönen: None = maker yolu denenmedi/borsaya emir GİTMEDİ (çağıran eski piyasa yoluna devam eder); dict = nihai sonuç.
+        Emir gittikten sonra durumu teyit edilemezse piyasa emri VERİLMEZ (çift alış riski) ve hata döner."""
+        if not getattr(settings, "tr_maker_entry", False) or not hasattr(self.client, "get_book"):
+            return None
+        try:
+            bid, ask = self.client.get_book(sym)
+            bid, ask = float(bid), float(ask)
+            if not (0 < bid < ask):
+                return None
+            tick = step = 0.0
+            for f in info.get("filters", []):
+                if f.get("filterType") == "PRICE_FILTER":
+                    tick = float(f.get("tickSize") or 0)
+                elif f.get("filterType") == "LOT_SIZE":
+                    step = float(f.get("stepSize") or 0)
+            if tick <= 0 or step <= 0:
+                return None
+            pp = max(0, int(round(-math.log10(tick)))) if tick < 1 else 0
+            qp = max(0, int(round(-math.log10(step)))) if step < 1 else 0
+            px = float((Decimal(str(bid)) / Decimal(str(tick))).to_integral_value(rounding=ROUND_DOWN) * Decimal(str(tick)))
+            qty = _floor_step(quote / px, step, qp)
+            if px <= 0 or qty <= 0 or qty * px < min_notional:
+                return None
+            fmt_px, fmt_q = f"{px:.{pp}f}", (f"{qty:.{qp}f}" if qp > 0 else f"{int(qty)}")
+        except Exception as e:
+            logger.info(f"[BINANCE TR MAKER] {sym} tahta okunamadı, piyasa emrine geçiliyor: {e}")
+            return None
+        try:
+            order = self.client.create_order(symbol=sym, side="BUY", type="LIMIT_MAKER", quantity=fmt_q, price=fmt_px)
+        except Exception as e:
+            logger.info(f"[BINANCE TR MAKER] {sym} post-only reddedildi ({e}); piyasa emrine geçiliyor.")
+            return None
+        oid = order.get("orderId") or order.get("id")
+        logger.info(f"[BINANCE TR MAKER] ALIŞ {sym} {fmt_q} @ {fmt_px} (alış {bid} / satış {ask}), emir {oid}; en çok "
+                    f"{getattr(settings, 'tr_maker_wait_s', 20.0):g} sn beklenir.")
+        fill = self._confirm_fill(oid, wait_s=float(getattr(settings, "tr_maker_wait_s", 20.0) or 20.0))
+        if fill["status"] != "FILLED":
+            try:
+                self.client.cancel_order(sym, oid)
+            except Exception as e:
+                logger.warning(f"[BINANCE TR MAKER] {sym} iptal isteği hata verdi ({e}); son durum sorgulanıyor.")
+            fill = self._confirm_fill(oid, wait_s=3.0)
+            if fill["status"] not in ("FILLED", "CANCELED", "EXPIRED", "REJECTED"):
+                logger.error(f"[BINANCE TR MAKER] {sym} emir {oid} son durumu teyit edilemedi ({fill['status']}): çift alış riskine karşı "
+                             f"piyasa emri VERİLMEDİ. Borsa kontrol edilmeli: {fill.get('raw')}")
+                return {"status": "error", "message": f"maker emir {oid} durumu teyit edilemedi ({fill['status']})", "order_id": oid}
+        append_fill_log(sym, "BUY", dict(fill, liquidity="maker"))
+        mq = float(fill.get("executed_qty") or 0.0)
+        mquote = float(fill.get("executed_quote") or 0.0) or mq * px
+        total, last_id, status = mq, oid, ("FILLED" if mq > 0 else fill["status"])
+        rest = float(Decimal(str(quote - mquote)).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
+        if rest >= max(min_notional, 0.01) and rest > quote * 0.02:
+            try:
+                o2 = self.client.create_order(symbol=sym, side="BUY", type="MARKET", quoteOrderQty=f"{rest:.2f}")
+                last_id = o2.get("orderId") or o2.get("id")
+                f2 = self._confirm_fill(last_id)
+                append_fill_log(sym, "BUY", dict(f2, liquidity="taker"))
+                if f2["status"] in ("FILLED", "PARTIALLY_FILLED"):
+                    total += float(f2.get("executed_qty") or 0.0)
+                    status = f2["status"]
+                logger.info(f"[BINANCE TR MAKER] {sym} maker {mq} + piyasa {f2.get('executed_qty')} (kalan {rest:.2f} TRY)")
+            except Exception as e:
+                logger.error(f"[BINANCE TR MAKER] {sym} kalan {rest:.2f} TRY piyasa alışı başarısız: {e}")
+        if total <= 0:
+            return {"status": "error", "message": f"emir dolmadı (maker {fill['status']})", "order_id": oid}
+        return {"status": "success", "order_id": f"{oid},{last_id}" if last_id != oid else oid, "details": order, "executed_qty": total,
+                "fill_status": status, "protected": False, "maker_qty": mq, "maker_price": px}
+
     def _tr_market_order(self, sym: str, bside: str, qty: float, fmt_qty: str, info: dict) -> Dict[str, Any]:
         """Binance TR piyasa emri. BUY: quoteOrderQty (harcanacak TRY, canlı orta fiyattan; borsa adetle alışı reddeder),
         SELL: quantity. Her ikisinde dolum borsadan teyit edilir; dönen executed_qty GERÇEK dolumdur."""
@@ -490,6 +570,9 @@ class BinanceBroker(BaseBroker):
                     break
             if quote <= 0 or quote < min_notional:
                 return {"status": "error", "message": f"{sym} alış tutarı {quote} TRY asgari işlem tutarının ({min_notional}) altında"}
+            maker = self._tr_maker_buy(sym, quote, info, min_notional)
+            if maker is not None:
+                return maker
             logger.info(f"[BINANCE TR] Piyasa ALIŞ: {sym} ~{fmt_qty} adet, harcanacak {quote:.2f} TRY (fiyat {live})")
             order = self.client.create_order(symbol=sym, side="BUY", type="MARKET", quoteOrderQty=f"{quote:.2f}")
         else:

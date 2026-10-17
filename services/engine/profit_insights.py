@@ -324,6 +324,12 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
         out["decisions"] = []
     out["cost_source"] = _cost_source()
     try:
+        from services.engine.scale_arms import scale_arms as _sa
+        _sa.maybe_refresh()                        # 6 saatte bir arka planda; panel yolunu bekletmez
+        out["scale_arms"] = _sa.report()
+    except Exception:
+        out["scale_arms"] = None
+    try:
         from services.engine.feed_health import feed_health
         fh = feed_health.status(now)
         out["feed_health"] = {"ok": fh["ok"], "bad": fh["bad"], "states": {k: v["state"] for k, v in fh["sources"].items()}}
@@ -374,6 +380,13 @@ def thoughts(s: Dict[str, Any]) -> List[Dict[str, str]]:
                     "message": f"Son {w['n']} gölge işlem: brüt ort %{w['gross_avg_pct']:+.2f}, maliyet %{w['cost_avg_pct']:.2f}, net %{w['net_avg_pct']:+.2f}; "
                                f"{w['eaten_by_cost']} işlem brütte kârlıyken maliyetle zarara döndü ({s.get('cost_source', {}).get('kind', 'varsayım')}).",
                     "level": "WARNING" if w["net_avg_pct"] < 0 else "INFO"})
+    sa = s.get("scale_arms") or {}
+    acc = [a for a in sa.get("arms") or [] if str(a.get("candidate", "")).startswith("KABUL")]
+    if acc:
+        out.append({"category": "📐 Ölçek Kolları",
+                    "message": "Dış örnekte ve kabul kuralında POZİTİF kol: " + ", ".join(
+                        f"{a['id']} ({a['label']}; n={a['forward']['n']}, net %{a['forward']['net_mean']:+.2f}, t={a['forward']['t']})" for a in acc)
+                               + ". Kâğıda bağlama admin onayı bekliyor.", "level": "WARNING"})
     return out
 
 
@@ -436,6 +449,11 @@ def context_text(s: Dict[str, Any]) -> str:
     lines.append("GERÇEK TR POZİSYONLARI: " + ("yok" if not rp else "; ".join(
         f"{c['symbol']} giriş {c['entry']:g} stop {c['sl']:g} hedef {c['tp']:g} fiyat {c['price']} (%{c['pnl_pct']}) yedek stop {c['backup_stop']} "
         f"zaman stopu {'uygulanmaz (kâr kilidi)' if not c['time_stop_applies'] else str(c['time_stop_left_h']) + ' sa kaldı'}" for c in rp)))
+    try:
+        from services.engine import scale_arms as _SA
+        lines += ["", _SA.context_text(s.get("scale_arms"))]
+    except Exception:
+        pass
     try:
         from services.engine import pending_decisions as _pd
         lines += ["", "ONAY BEKLEYEN KARARLAR (onay yalnız kaydedilir, otomatik uygulanmaz):", _pd.context_text()]

@@ -54,6 +54,25 @@ def test_endpoint_records_and_invalidates_cache():
     assert any(i["id"] == "claude_key_rotate" for i in AR.get_decisions()["items"])
 
 
+def test_secret_in_note_is_scrubbed_and_applied_recorded():
+    os.environ["PANEL_PASSWORD"] = "Gizli.1234"
+    it = PD.decide("env_overwrite_source", "approve", "Gizli.1234")
+    assert it["history"][-1]["note"] == "[gizlendi]", it["history"][-1]
+    d = json.load(open(PD.PATH, encoding="utf-8"))
+    d["items"][0].setdefault("history", []).append({"ts": 1, "action": "approve", "note": "x Gizli.1234"})
+    json.dump(d, open(PD.PATH, "w", encoding="utf-8"))
+    assert PD.scrub_history() == 1 and "Gizli" not in open(PD.PATH, encoding="utf-8").read()
+    a = PD.mark_applied("pm2_kill_timeout", "kill_timeout 10 sn")
+    assert a["status"] == "UYGULANDI" and a["applied"]["what"] == "kill_timeout 10 sn"
+    assert "pm2 kill_timeout" not in PD.context_text(), "uygulanan bekleyenlerden çıkar"
+    try:
+        PD.decide("pm2_kill_timeout", "applied")
+        raise AssertionError("panel 'uygulandı' diyemez")
+    except ValueError:
+        pass
+    del os.environ["PANEL_PASSWORD"]
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

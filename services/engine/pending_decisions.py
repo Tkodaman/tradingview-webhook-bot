@@ -41,16 +41,77 @@ DEFAULT_ITEMS: List[Dict[str, Any]] = [
 ]
 
 
+APPLIED = "UYGULANDI"
+
+
 def _load() -> Dict[str, Any]:
     if os.path.exists(PATH):
         try:
             with open(PATH, encoding="utf-8") as f:
                 d = json.load(f)
             if isinstance(d, dict) and isinstance(d.get("items"), list):
+                have = {i.get("id") for i in d["items"]}
+                d["items"] += [dict(it, status="BEKLİYOR", history=[]) for it in DEFAULT_ITEMS if it["id"] not in have]
                 return d
         except (OSError, ValueError):
             pass
     return {"items": [dict(it, status="BEKLİYOR", history=[]) for it in DEFAULT_ITEMS]}
+
+
+def _secrets() -> List[str]:
+    return [v for v in (os.getenv("PASSPHRASE", ""), os.getenv("PANEL_PASSWORD", "")) if v and len(v) >= 4]
+
+
+def scrub(note: str) -> str:
+    """Not alanına yanlışlıkla yazılan şifre kaydedilmez (17 Eki: onay notuna panel şifresi yazıldı; dosyaya ve düşünce akışına düştü)."""
+    s = str(note or "")[:300]
+    for sec in _secrets():
+        if sec in s:
+            s = s.replace(sec, "[gizlendi]")
+    return s
+
+
+def mark_applied(item_id: str, what: str, now: Optional[float] = None, status: str = APPLIED) -> Dict[str, Any]:
+    """Kararın UYGULANDIĞINI kaydeder (oturumda/kodda bilinçli uygulama sonrası; panel düğmesi bunu yapamaz). 'what' = ne yapıldı."""
+    with _lock:
+        d = _load()
+        for it in d["items"]:
+            if it["id"] == item_id:
+                it["status"] = status
+                it["applied"] = {"ts": round(now or time.time()), "what": str(what)[:600]}
+                it.setdefault("history", []).append({"ts": round(now or time.time()), "action": "applied", "note": str(what)[:300]})
+                it["history"] = it["history"][-20:]
+                _save(d)
+                return it
+    raise ValueError(f"bilinmeyen karar: {item_id}")
+
+
+def update_item(item_id: str, **fields: Any) -> Dict[str, Any]:
+    """Başlık/gerekçe/risk metnini günceller (durum ve geçmiş korunur)."""
+    with _lock:
+        d = _load()
+        for it in d["items"]:
+            if it["id"] == item_id:
+                it.update({k: v for k, v in fields.items() if k in ("title", "why", "risk", "real_money")})
+                _save(d)
+                return it
+    raise ValueError(f"bilinmeyen karar: {item_id}")
+
+
+def scrub_history() -> int:
+    """Kayıtlı geçmiş notlarındaki şifreleri gizler. Dönen: değişen not sayısı."""
+    n = 0
+    with _lock:
+        d = _load()
+        for it in d["items"]:
+            for h in it.get("history") or []:
+                c = scrub(h.get("note", ""))
+                if c != h.get("note", ""):
+                    h["note"] = c
+                    n += 1
+        if n:
+            _save(d)
+    return n
 
 
 def _save(d: Dict[str, Any]) -> None:
@@ -75,7 +136,7 @@ def decide(item_id: str, action: str, note: str = "", now: Optional[float] = Non
         for it in d["items"]:
             if it["id"] == item_id:
                 it["status"] = ACTIONS[action]
-                it.setdefault("history", []).append({"ts": round(now or time.time()), "action": action, "note": str(note)[:300]})
+                it.setdefault("history", []).append({"ts": round(now or time.time()), "action": action, "note": scrub(note)})
                 it["history"] = it["history"][-20:]
                 _save(d)
                 return it

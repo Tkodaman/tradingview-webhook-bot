@@ -6,6 +6,8 @@ sys.path.insert(0, ROOT); os.chdir(ROOT)
 os.environ["USE_POSTGRES"] = "false"   # yerel .env canlı Postgres'e bağlı; test canlı DB'ye dokunmaz
 
 from services.broker.binance_bridge import BinanceBroker, BinanceTRClient
+import services.broker.binance_bridge as _BB
+_BB.append_fill_log = lambda *a, **k: None   # sahte dolumlar gerçek ölçüm dosyasına (data/tr_fill_log.jsonl) yazılmasın
 
 n = 0
 

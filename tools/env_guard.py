@@ -101,6 +101,38 @@ def init_gold(env_path: str, gold_path: str) -> List[str]:
     return got
 
 
+def forensics(env_path: str, window_s: float = 120.0) -> str:
+    """Ezilme anının izi (kaynağı bulmak için; DEĞER YAZILMAZ): .env değişme zamanı, Windows satır sonu (CRLF = yerel kopyadan gelmiş),
+    anahtar sayısı, aynı ±window_s içinde değişen depo dosyaları (paket açılımı mı tek dosya mı), bağlı oturumlar, son tar/scp süreçleri."""
+    parts = []
+    try:
+        st = os.stat(env_path)
+        crlf = b"\r\n" in open(env_path, "rb").read()
+        parts.append(f"mtime={datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime('%H:%M:%S')} crlf={crlf} "
+                     f"anahtar={len(parse(env_path))}")
+        root = os.path.dirname(env_path)
+        near = []
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d not in (".venv", ".git", "__pycache__", "logs", "node_modules")]
+            for fn in fns:
+                p = os.path.join(dp, fn)
+                try:
+                    if abs(os.path.getmtime(p) - st.st_mtime) <= window_s and p != env_path:
+                        near.append(os.path.relpath(p, root))
+                except OSError:
+                    pass
+        parts.append(f"yakın_değişen={len(near)} örnek={sorted(near)[:6]}")
+    except Exception as e:
+        parts.append(f"stat hata {type(e).__name__}")
+    for cmd in (["who"], ["pgrep", "-af", "tar |scp|sftp-server"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip().replace("\n", " | ")
+            parts.append(f"{cmd[0]}: {out[:300] or '-'}")
+        except Exception:
+            pass
+    return " ; ".join(parts)
+
+
 def _log(msg: str) -> None:
     with open(LOG_PATH, "a", encoding="utf-8") as f:
         f.write(f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC {msg}\n")
@@ -116,6 +148,9 @@ def main() -> None:
         try:
             now = time.time()
             if now - last_act >= COOLDOWN_S:
+                trace = forensics(ENV_PATH) if needed_fixes(parse(ENV_PATH), parse(GOLD_PATH)) else ""
+                if trace:
+                    _log(f"İZ {trace}")
                 fixed = repair(ENV_PATH, GOLD_PATH, now)
                 if fixed:
                     last_act = now
