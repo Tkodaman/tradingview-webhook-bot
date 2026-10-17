@@ -61,6 +61,16 @@ def test_voice_engine_offline_is_quiet_and_json_is_extracted():
                                       error=lambda m: logs.append(("e", m)))
     v = VE.AIVoiceEngine()
     from services.ai import llm_master_agent as mod
+    from services.engine import opportunity_pipeline as OP
+    calls = []
+    mod.llm_master_agent.chat = lambda *a, **k: calls.append(a) or "[LLM_OFFLINE]"
+    OP.opportunity_pipeline.snapshot = {"ts": 0.0, "items": [], "counts": {}}
+    asyncio.run(v.generate_voice())
+    assert not calls, "hatta alıma yakın varlık yoksa LLM çağrılmaz (sıfır veriden yorum üretilmez)"
+    import time as _t
+    OP.opportunity_pipeline.snapshot = {"ts": _t.time(), "counts": {}, "items": [
+        {"symbol": "SOLUSDT", "stage": "RAMAK KALA", "proximity": 88, "runway": 5.2, "confidence": 61.0, "change_pct": 1.2,
+         "missing": ["sırada tutunma (kalıcılık) bekleniyor"], "missing_keys": ["hazır"]}]}
     seq = iter(["[LLM_OFFLINE]", "[LLM_OFFLINE]", 'Tabii!\n```json\n{"alarm":"A","thought":"T"}\n```', 'önsöz {"alarm":"B","thought":"U"} sonsöz'])
     mod.llm_master_agent.chat = lambda *a, **k: next(seq)
     for _ in range(2):

@@ -1853,6 +1853,18 @@ async def get_live_buy_sell_wait_matrix():
         except Exception:
             pass
         rank_bridge.publish(matrix_results)
+        # FIRSAT OLGUNLAŞMA HATTI: DYL ile AYNI satırlar -> aşama (izlemede/olgunlaşıyor/ramak kala/hazır) + eksik koşul; akışa yalnız değişim
+        try:
+            from services.engine.opportunity_pipeline import opportunity_pipeline as _op
+            _radar = {}
+            try:
+                from services.engine.runway_lab import runway_radar as _rwr
+                _radar = {c_["sym"]: c_["score"] for c_ in (_rwr.data.get("candidates") or []) if c_.get("sym")}
+            except Exception:
+                _radar = {}
+            _op.update(matrix_results, radar=_radar)
+        except Exception as _ope:
+            print("Fırsat hattı hatası:", _ope)
         try:
             from services.engine.board_recorder import board_recorder as _br_
             _br_.maybe_record(matrix_results)           # etiketleme raporu için tahta anlık görüntüsü (5 dk'da bir, jsonl)

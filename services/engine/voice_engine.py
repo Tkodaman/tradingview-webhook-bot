@@ -15,6 +15,7 @@ class AIVoiceEngine:
         self.current_thought = "[Zeka Motoru]: Admin ile senkronizasyon sağlandı. Piyasa verileri taranıyor, ML modeli aktif."
         self.last_update = datetime.now()
         self._last_offline_log = 0.0       # LLM yanıtsızlık uyarısı saatte bir
+        self._last_empty_log = 0.0         # 'hatta alıma yakın varlık yok' bilgisi saatte bir (ayrı sayaç)
 
     async def generate_voice(self):
         """Piyasa verilerini alıp LLM'e sorarak dış ses üretir"""
@@ -34,25 +35,25 @@ class AIVoiceEngine:
             port_status = f"Açık Pozisyon: {open_positions} (Max Kapasite: 14)"
             is_full = open_positions >= 14
             
-            # Otonom motorun şu anki radarı (Piyasadaki en potansiyelli 3 hedefi bul)
-            top_targets = []
-            for sym, d in live_trade_manager.market_prices.items():
-                vol = d.get("hacim_carpani", 0)
-                xr = d.get("x_ray_ratio", 0)
-                cmf = d.get("cmf", 0)
-                change = d.get("24h_change", 0)
-                # En azından hacim veya xr açısından dikkate değer olanları topla
-                if vol > 1.2 or xr > 1.2 or xr < 0.5:
-                    top_targets.append({"sym": sym, "hacim": vol, "xr": xr, "cmf": cmf, "change": change})
-                    
-            # Hacme göre en yüksek ilk 3'ü al
-            top_targets = sorted(top_targets, key=lambda x: x["hacim"], reverse=True)[:3]
-            
-            radar_info = "Piyasada agresif kurumsal hareketlilik tespit edilmedi."
-            if top_targets:
-                radar_info = "CANLI RADAR HEDEFLERİ:\n"
-                for t in top_targets:
-                    radar_info += f"- {t['sym']} -> Hacim: {t['hacim']:.2f}x | XR(Taker): {t['xr']:.2f} | CMF: {t['cmf']:.2f} | Değişim: %{t['change']:.2f}\n"
+            # RADAR = FIRSAT OLGUNLAŞMA HATTI (DYL ile aynı satırlar, yalnız açık piyasa ve ölçülmüş veri).
+            # Eskiden market_prices'tan 'xr < 0.5' ile seçiliyordu: ölçülmemiş XR=0 olan KAPALI NASDAQ hisseleri (NVDA/AAPL/MSFT,
+            # hacim 0.00x, değişim %0.00) 'hedef' sayılıp LLM'e sıfırlar yorumlatılıyordu (18 Eki ekranı).
+            from services.engine import opportunity_pipeline as _opm
+            snap = _opm.opportunity_pipeline.get()
+            fresh = bool(snap.get("ts")) and time.time() - float(snap["ts"]) < 600
+            near = [a for a in (snap.get("items") or []) if a["stage"] != "İZLEMEDE"][:3] if fresh else []
+            if not near:
+                now_ts = time.time()
+                if now_ts - self._last_empty_log > 3600:
+                    self._last_empty_log = now_ts
+                    logger.info("[Voice Engine] Hatta alıma yakın varlık yok ya da matris bayat; LLM yorumu üretilmedi (uydurma yok).")
+                return
+            radar_info = "FIRSAT HATTI (botun kendi giriş kapıları; yalnız ölçülmüş veri):\n" + "\n".join(
+                f"- {a['symbol']} [{a['stage']}] alıma yakınlık %{a['proximity']} | yol (dirence kadar) "
+                f"{('%' + str(a['runway'])) if a['runway'] is not None else 'ölçülemedi'} | güven "
+                f"{('%' + format(a['confidence'], '.0f')) if a['confidence'] is not None else '-'} | gün "
+                f"{('%' + format(a['change_pct'], '+.2f')) if a['change_pct'] is not None else '-'} | eksik: {'; '.join(a['missing']) or 'yok'}"
+                for a in near)
                 
             # Sanal İzleme Listesi (Özgüven verisi)
             virtuals = getattr(tv_auto_runner, "virtual_paper_trades", {})
@@ -62,32 +63,27 @@ class AIVoiceEngine:
             last_thought = bot_thought_stream._log[0]["message"] if bot_thought_stream._log else "Yok"
 
             prompt = f"""
-Sen 'Yüce Divan', Kodaman Studio'nun geliştirdiği, 7/24 piyasaları tarayan elit bir Otonom Karargah'sın.
-Admin senden artık sadece düzyazı değil, satır satır akan, aktif, dinamik ve hiper-teknik bir "VARLIK ANALİZİ BİLDİRİMİ" istiyor.
+Sen 'Yüce Divan', bu botun piyasa yorumcususun. Admin, bir varlığın ALIMA ne kadar yakın olduğunu ve ne eksik olduğunu bilmek istiyor.
 
-ŞU ANKİ GERÇEK SİSTEM VERİLERİ:
+GERÇEK SİSTEM VERİLERİ (yalnız bunlar; başka sayı yok):
 {radar_info}
 Portföy: {port_status}
 
-Görev: "thought" alanını kesinlikle aşağıdaki şablonu (Kullanıcının İstediği Şablon) kullanarak dolduracaksın. Eğer radarda 2 varlık varsa ikisini de bu şablonla peş peşe yaz.
+Görev: "thought" alanında, yukarıdaki her varlık için şu biçimde yaz:
+🎯 [SEMBOL] — [AŞAMA] (alıma yakınlık %X)
+• Ne hazır: geçen koşulları tek cümleyle.
+• Ne eksik: eksik koşul(lar) ve hangi sayının değişmesi gerektiği (örn. "geri çekilme", "yol %4'ün üstüne çıkmalı").
+• Ne izlenmeli: bu eksik giderilirse ne olur; giderilmezse neden beklenir.
 
-ÖRNEK ŞABLON (Bunu kendi jargonuyla ve CANLI RADAR HEDEFLERİ verileriyle doldur):
-🎯 1. Hedef: [COİN ADI] (Kusursuz Fırtına / Kanama Başladı vb. Yorum)
-* Hacim: [Değer]x (Yorumun, örn: Muazzam bir patlama, içeride savaş var)
-* XR (Taker): [Değer] (Yorumun, örn: Ekran kıpkırmızı, perakende satışı var veya Balinalar marketten siliyor)
-* CMF (İç Akış): [Değer] (Yorumun, örn: Kurumsal para girişi pozitif)
-* Fiyat Değişimi: %[Değer] (Yorumun, örn: Fiyat inatla düşmüyor)
-Analiz: (Buraya 2-3 cümlelik çok sert, net ve karar bildiren infaz emrin veya veto kararın).
-
-Kurallar: 
-1. Markdown kalitesinde zengin, emojili ve askeri bir dil kullan.
-2. SADECE sana yukarıda verdiğim CANLI RADAR HEDEFLERİ verilerini (Rakamları) kullan. Uydurma!
-3. Şablonun dışına çıkma, satır satır akıcı olsun.
+Kurallar:
+1. YALNIZ verilen sayıları kullan; verilmeyen (hacim, XR, CMF vb.) hiçbir değeri yazma, tahmin etme.
+2. Sakin, net ve kanıta dayalı yaz; abartı, askeri dil ve "infaz/kesin/muazzam" gibi kesinlik iddiası yok.
+3. Al-sat emri verme: aşamayı ve eksiği anlat. Gerçek Binance TR alımı kanıt kapısıyla kapalıdır.
 
 Lütfen tam olarak aşağıdaki JSON formatında cevap ver:
 {{
-    "alarm": "1-2 cümlelik çarpıcı pop-up tarzı UYARI bildirimi.",
-    "thought": "Yukarıdaki şablona harfiyen uyarak yazdığın, canlı radar hedeflerinin hiper-teknik ve satır satır analizini içeren dinamik akış metni."
+    "alarm": "En yakın varlığı ve tek eksiğini söyleyen 1 cümle.",
+    "thought": "Yukarıdaki biçimde, her varlık için 3 madde."
 }}
 """
             # LLM zinciri (Claude -> Gemini) llm_master_agent üzerinden

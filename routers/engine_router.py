@@ -439,6 +439,13 @@ def system_truth():
     import json, os, time
     out = {"ts": int(time.time())}
     try:
+        from services.engine import opportunity_pipeline as _opm
+        _snap = _opm.opportunity_pipeline.get()
+        out["pipeline"] = ({"summary": _opm.summary_text(_snap), "counts": _snap.get("counts"), "age_s": int(time.time() - _snap["ts"])}
+                           if _snap.get("ts") else None)
+    except Exception:
+        out["pipeline"] = None
+    try:
         from services.engine import fair_rank as _fr
         p = os.path.join(os.getcwd(), "data", "darwin_learned_weights.json")
         w = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
@@ -452,7 +459,14 @@ def system_truth():
         last3 = real[:3]
         cold = len(real) >= 5 and len(last3) == 3 and all(float(t.get("net_pnl", 0.0)) < 0 for t in last3)
         opened = [p_ for p_ in _ltm.positions.values() if p_.status == "OPEN"]
-        out["risk"] = {"lot_mult_cooldown": 0.25 if cold else None, "last3_real_losses": bool(cold), "open_real": len(opened),
+        try:
+            from services.market_feed import live_stream as _ls_
+            n_real = sum(1 for p_ in opened if _ls_._is_real_pos(p_))
+        except Exception:
+            n_real = None
+        # 'open_real' eskiden kâğıt dahil TÜM açık pozisyonlardı (panel 'Açık gerçek pozisyon: 2' diyordu, gerçek TR pozisyonu yokken)
+        out["risk"] = {"lot_mult_cooldown": 0.25 if cold else None, "last3_real_losses": bool(cold), "open_real": n_real,
+                       "open_paper": (len(opened) - n_real) if n_real is not None else None,
                        "trailing_active": sum(1 for p_ in opened if p_.trailing_stop_activated),
                        "break_even": sum(1 for p_ in opened if p_.break_even_activated)}
     except Exception:

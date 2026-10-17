@@ -335,6 +335,11 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
     except Exception:
         out["runway"] = None
     try:
+        from services.engine.opportunity_pipeline import opportunity_pipeline as _op
+        out["pipeline"] = _op.get()
+    except Exception:
+        out["pipeline"] = None
+    try:
         from services.engine.feed_health import feed_health
         fh = feed_health.status(now)
         out["feed_health"] = {"ok": fh["ok"], "bad": fh["bad"], "states": {k: v["state"] for k, v in fh["sources"].items()}}
@@ -471,6 +476,11 @@ def context_text(s: Dict[str, Any]) -> str:
     try:
         from services.engine import runway_lab as _RL
         lines += ["", _RL.context_text(s.get("runway"))]
+    except Exception:
+        pass
+    try:
+        from services.engine import opportunity_pipeline as _OP
+        lines += ["", _OP.context_text(s.get("pipeline"))]
     except Exception:
         pass
     try:

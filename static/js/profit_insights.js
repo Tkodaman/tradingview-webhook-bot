@@ -39,6 +39,7 @@
         'Olasılık alanında başabaşın üstünde kaç aday var, veto doğru mu çalışıyor?',
         'Onay bekleyen kararları önem sırasına koy; her biri için gerekçe ve risk söyle. Gerçek parayı etkileyenleri ayrıca belirt.',
         'Ölçek ve giriş kolları ne söylüyor? Hangi kol umut veriyor, hangisi elendi, dış örnek ve gün sayısı yeterli mi? n ve t ile açıkla.',
+        'Fırsat hattında alıma en yakın varlıklar hangileri, her birinde tek eksik ne ve hangi sayı değişirse hazır olur? Sayılarla söyle.',
         'Yol radarı ve laboratuvarı ne diyor? ≥%4 yükselişten önce hangi öncüller testte de tuttu, radar kontrolden iyi mi? n, t ve gün ile söyle.',
     ];
     let charts = [], timer = null, last = null;
@@ -133,6 +134,9 @@
   <div class="pi-feed" id="piFeed"></div>
   <div class="pi-chips" id="piQuick"></div>
   <div class="pi-grid">
+    <section class="pi-sec"><div class="pi-sechead"><h3>🧭 Fırsat hattı — alıma ne kadar yakın, ne eksik? (DYL ile aynı kaynak)</h3>
+      <button class="pi-ask" type="button" data-q="9">🤖 Co-Pilot'a sor</button></div>
+      <div id="piPipeline"></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>🗳️ Onay bekleyen kararlar — onay yalnız kaydedilir, otomatik uygulanmaz</h3>
       <button class="pi-ask" type="button" data-q="7">🤖 Co-Pilot'a sor</button></div>
       <div id="piDecisions"></div></section>
@@ -503,6 +507,28 @@
               <td>${vb(a.forward)}</td><td>${a.days ?? '—'}${a.forward_days ? ' / dış ' + a.forward_days : ''}</td><td>${esc(a.candidate)}</td></tr>`).join('') + '</table>';
     }
 
+    // ── Fırsat hattı: aşama = durum paleti + ikon + etiket; eksik koşul metinle (renk tek başına anlam taşımaz) ──
+    const STAGE = {
+        'GİRİŞE HAZIR': { icon: '✅', color: C.good }, 'RAMAK KALA': { icon: '⏳', color: C.warning },
+        'OLGUNLAŞIYOR': { icon: '🌱', color: C.series }, 'İZLEMEDE': { icon: '👁️', color: C.neutral },
+    };
+    function renderPipeline(p) {
+        const el = document.getElementById('piPipeline');
+        if (!p || !p.ts || !(p.items || []).length) { el.innerHTML = '<div class="pi-note">Canlı matris yok ya da bayat (hat yalnız açık piyasada ve ölçülmüş veriyle çalışır).</div>'; return; }
+        const c = p.counts || {};
+        const age = Math.round(Date.now() / 1000 - p.ts);
+        const rows = p.items.filter((a) => a.stage !== 'İZLEMEDE').slice(0, 12);
+        el.innerHTML = `<div class="pi-note">Hazır ${c['GİRİŞE HAZIR'] || 0} · ramak kala ${c['RAMAK KALA'] || 0} · olgunlaşan ${c['OLGUNLAŞIYOR'] || 0} · izlemede ${c['İZLEMEDE'] || 0}
+            · ${age < 90 ? 'şimdi' : Math.round(age / 60) + ' dk önce'} · yol hedefi ≥%${p.min_runway}. Gerçek TR alımı kanıt kapısıyla kapalı; "hazır" kâğıt girişidir.</div>` +
+            (rows.length ? `<table class="pi-tbl"><tr><th>Varlık</th><th>Aşama</th><th>Yakınlık</th><th>Yol</th><th>Eksik</th></tr>` + rows.map((a) => {
+                const s = STAGE[a.stage] || STAGE['İZLEMEDE'];
+                return `<tr><td><b style="color:${C.text}">${esc(a.symbol)}</b>${a.radar_score != null ? ' <span class="pi-sub">radar</span>' : ''}</td>
+                  <td><span class="pi-badge"><b style="background:${s.color}"></b>${s.icon} ${esc(a.stage)}</span></td>
+                  <td>%${a.proximity ?? '—'}</td><td>${a.runway != null ? '%' + a.runway : '<span class="pi-sub">ölçülemedi</span>'}</td>
+                  <td>${esc((a.missing || []).join('; ')) || '—'}</td></tr>`;
+            }).join('') + '</table>' : '<div class="pi-note">Alıma yakın (ramak kala / olgunlaşan) varlık yok.</div>');
+    }
+
     // ── Yol (≥%4) Ar-Ge ──
     function renderRunway(rw) {
         const el = document.getElementById('piRunway');
@@ -556,6 +582,7 @@
         renderDecisions(s.decisions || []);
         renderReal(s.real_positions || []);
         renderArms(s.scale_arms);
+        renderPipeline(s.pipeline);
         renderRunway(s.runway);
         const wf = document.getElementById('piWaterfall'); wf.innerHTML = '';
         if (typeof window.Chart !== 'function') { wf.innerHTML = '<div class="pi-empty">Grafik kütüphanesi yüklenemedi</div>'; return; }

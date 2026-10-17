@@ -8325,7 +8325,7 @@ function toggleTradingMode() {
         if (st) {
             if (st.quota) {
                 const q = st.quota.per_market || {};
-                pools.risk.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[Pozisyon Kotası]</span> Gölge arena: kripto ${q.CRYPTO}, NASDAQ ${q.NASDAQ}, BIST ${q.BIST} (toplam ${st.quota.total_max}).${st.risk ? ` Açık gerçek pozisyon: ${st.risk.open_real}.` : ''}`);
+                pools.risk.push(`> 🛡️ <span style='color:#38bdf8; font-weight:700;'>[Pozisyon Kotası]</span> Gölge arena: kripto ${q.CRYPTO}, NASDAQ ${q.NASDAQ}, BIST ${q.BIST} (toplam ${st.quota.total_max}).${st.risk && st.risk.open_real != null ? ` Açık pozisyon: gerçek ${st.risk.open_real}, kâğıt ${st.risk.open_paper ?? '—'}.` : ''}`);
             }
             if (st.risk && st.risk.last3_real_losses) {
                 pools.risk.push(`> 🛑 <span class='alert'>[Kasa Kalkanı]</span> Son 3 gerçek işlem zarar: yeni pozisyon lot çarpanı ${st.risk.lot_mult_cooldown}x.`);
@@ -8364,6 +8364,10 @@ function toggleTradingMode() {
                     `${k} ${s.n ? 'n=' + s.n + ' isabet %' + s['isabet_%'] + ' net %' + s['ort_net_%'] : 'veri yok'}${s.terfi && s.terfi !== 'taban' ? ' (' + _escHtml(s.terfi) + ')' : ''}`).join(' | ');
                 const scope = (pick === rv.ileri) ? 'ileri kovalar' : 'geriye dönük (örneklem içi, karar için sayılmaz)';
                 pools.council.push(`> 🏎️ <span style='color:#fb923c; font-weight:700;'>[Sıralama Turnuvası]</span> ${scope}: ${txt}. ${_escHtml(rv.mode || '')}.`);
+            }
+            if (st.pipeline && st.pipeline.summary && st.pipeline.age_s < 600) {
+                // Fırsat olgunlaşma hattı: DYL ile aynı satırlardan; varlık alıma ne kadar yakın, ne eksik (services/engine/opportunity_pipeline)
+                pools.council.push(`> 🧭 <span style='color:#5eead4; font-weight:700;'>[Fırsat Hattı]</span> ${_escHtml(st.pipeline.summary)}`);
             }
             if (st.tape) {
                 pools.council.push(`> 🌊 <span style='color:#93c5fd; font-weight:700;'>[Piyasa Yönü]</span> ${Object.entries(st.tape).map(([k, v]) => k + ': ' + _escHtml(v)).join(' | ')}.`);
