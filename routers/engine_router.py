@@ -185,32 +185,43 @@ def get_shadow_cache():
     from services.analyzer.agent import analyzer_agent
     return {"status": "success", "shadow_cache": analyzer_agent.shadow_analysis_cache}
 
+@router.get("/engine/darwin-journal")
+def get_darwin_journal(limit: int = 4):
+    """Darwin Ar-Ge günlüğü: her 2 saatlik dalgada arenanın bulguları, teşhisleri ve bota yapılandırdıkları (en yeni önce).
+    'Son 4 raporda ne buldu / ne yapılandırdı?' sorusunun cevabı. Kanıt düzeyi (ölçüldü/ipucu/yetersiz) her bulguda yazılıdır."""
+    import os
+    from services.engine import darwin_journal as DJ
+    rows = DJ.read_journal(os.path.join(os.getcwd(), "data", "darwin_journal.json"), max(1, min(int(limit), 60)))
+    return {"count": len(rows), "entries": list(reversed(rows))}
+
+
 class AiModelRequest(BaseModel):
-    provider: str = Field(..., description="LLM Provider: 'openai' veya 'gemini'")
-    model_name: str = Field("gpt-6-astra", description="Model ismi (örn: gpt-6-astra, gemini-2.5-pro)")
+    provider: str = Field(..., description="LLM sağlayıcı: 'claude' (birincil) veya 'gemini' (yedek)")
+    model_name: str = Field("gemini-pro-latest", description="Model ismi (örn: gemini-pro-latest, claude-sonnet-5)")
 
 @router.post("/engine/ai-model")
 def set_ai_model(req: AiModelRequest):
+    """Sağlayıcı modelini .env'e yazar (yeniden başlatmada geçerli). Astra/OpenAI kaldırıldı; model adı kabul listesi dışındaysa reddedilir."""
     import os
+    import re
     import dotenv
     from pathlib import Path
+    prov = req.provider.strip().lower()
+    key = {"claude": "CLAUDE_MODEL_NAME", "gemini": "GEMINI_MODEL_NAME"}.get(prov)
+    if not key:
+        return {"status": "error", "message": "Desteklenen sağlayıcılar: claude, gemini (Astra/OpenAI kaldırıldı)."}
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{3,64}", req.model_name or ""):
+        return {"status": "error", "message": "Geçersiz model adı."}
     try:
-        # Bellekte güncelle
-        os.environ["LLM_PROVIDER"] = req.provider
-        os.environ["OPENAI_MODEL_NAME"] = req.model_name
-        
-        # Kalıcı olması için .env dosyasına yaz
+        os.environ[key] = req.model_name
         env_path = Path(".env")
         if not env_path.exists():
             env_path.touch()
-            
-        dotenv.set_key(str(env_path), "LLM_PROVIDER", req.provider)
-        dotenv.set_key(str(env_path), "OPENAI_MODEL_NAME", req.model_name)
-        
+        dotenv.set_key(str(env_path), key, req.model_name)
         return {
             "status": "success",
-            "message": f"Yapay Zeka Motoru başarıyla güncellendi: {req.provider.upper()} ({req.model_name})",
-            "provider": req.provider,
+            "message": f"{prov.upper()} modeli güncellendi: {req.model_name} (yeniden başlatmada geçerli)",
+            "provider": prov,
             "model_name": req.model_name
         }
     except Exception as e:

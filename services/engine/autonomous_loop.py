@@ -6,12 +6,60 @@ from services.data_ingestion.tradingview_live_client import tradingview_live_cli
 from services.market_feed.live_stream import live_trade_manager
 import ccxt.async_support as ccxt_async
 
+FUNDING_TTL_S = 900.0           # fonlama oranı 15 dk önbellek: eskiden her 60 sn'de yüzlerce vadeli sorgusu atılıyordu
+PACING_MIN = 2.0                # aşamalı alım: iki kripto girişi arası en az bu kadar dakika
+PODIUM_PER_MARKET = 4           # yalnız router podyumu: market başına ilk 4 (dinamik hedef listesi)
+ALLOWED_MARKETS = ("CRYPTO", "NASDAQ")      # BIST ve Binance TR (elle alınan, bot sahiplenir) bu motorun kapsamı DIŞINDA
+
+
+def futures_symbol(symbol: str) -> str:
+    """BTCUSDT -> BTC/USDT:USDT (ccxt doğrusal vadeli sembolü). Eskiden 'BTC/USDT' (spot) gönderiliyordu: fetchFundingRate NotSupported
+    verip sessizce yutuluyordu, short-squeeze radarı hiç çalışmıyordu."""
+    s = str(symbol).upper()
+    return f"{s[:-4]}/USDT:USDT" if s.endswith("USDT") else s
+
+
+def is_engine_scope(symbol: str, market: str) -> bool:
+    """Motor yalnız global kripto (kâğıt defter) ve NASDAQ hissesi (Alpaca kâğıt) alır. TRY çiftleri (Binance TR) ve BIST hariç."""
+    s = str(symbol).upper()
+    if s.endswith("TRY") or "_TRY" in s or s.endswith(".IS"):
+        return False
+    return str(market).upper() in ALLOWED_MARKETS
+
+
+def podium_candidates(matrix_results, per_market: int = PODIUM_PER_MARKET):
+    """Router satırlarından podyum-uygun ilk N/market (rank_index sırasıyla). Podyum dışı sembol bu motorun adayı değildir."""
+    by = {}
+    for it in matrix_results or []:
+        if not isinstance(it, dict) or not it.get("symbol") or not it.get("podium_eligible"):
+            continue
+        m = str(it.get("market") or "").upper()
+        if not is_engine_scope(it["symbol"], m):          # kapsam ÖNCE: TRY/BIST satırı ilk-N kontenjanını işgal etmesin
+            continue
+        by.setdefault(m, []).append(it)
+    out = []
+    for m, rows in by.items():
+        rows.sort(key=lambda r: (r.get("rank_index") if r.get("rank_index") is not None else 9999))
+        out.extend(r["symbol"] for r in rows[:per_market])
+    return out
+
+
+def minutes_since_last_open(positions, market: str = "CRYPTO"):
+    """Aynı marketteki en son OPEN pozisyonun yaşı (dk) ya da None. ActivePosition'da created_at YOK, opened_at var:
+    eskiden alan hiç bulunmadığı için aşamalı alım kapısı hiç çalışmıyordu (ilk başlatmada hepsi birden dolabiliyordu)."""
+    from services.market_feed.live_stream import _shadow_age_min
+    ages = [_shadow_age_min(p) for p in positions.values()
+            if getattr(p, "market", "") == market and getattr(p, "status", "") in ("OPEN", "PENDING_BROKER") and getattr(p, "opened_at", None)]
+    return float(min(ages)) if ages else None
+
+
 class AutonomousEngine:
     def __init__(self):
         self.is_running = False
         self.polling_interval = 60  # Her 60 saniyede bir calis
-        self.binance_futures = ccxt_async.binance({'enableRateLimit': True})
+        self.binance_futures = ccxt_async.binance({'enableRateLimit': True, 'options': {'defaultType': 'future'}})
         self.signal_cooldown = {}
+        self._funding = {}          # sembol -> (ts, oran | None)
         
     async def start(self):
         """Otonom motoru baslatir."""
@@ -72,6 +120,10 @@ class AutonomousEngine:
 
     async def _run_cycle(self):
         """Karar Alma Hiyerarşisini (7 Aşamalı SOTA Zırhı) işletir."""
+        # Motor YALNIZ kâğıt modda çalışır (kullanıcı kararı 17 Eki 2026): gerçek para modunda hiç emir üretmez.
+        if str(settings.trading_mode).upper() != "PAPER":
+            logger.warning("[OTONOM MOTOR] trading_mode PAPER değil: bu motor yalnız kâğıt modda çalışır, döngü atlandı.")
+            return
         # AŞAMA 1: Otonom Veri Toplama (1h, 4h, 1D Taraması)
         live_data = await asyncio.to_thread(tradingview_live_client.fetch_live_market_data)
         
@@ -79,10 +131,15 @@ class AutonomousEngine:
         try:
             from services.risk_engine.hedge_manager import hedge_manager
             from services.market_feed.live_stream import live_trade_manager
-            btc_data = live_data.get("BTCUSDT", {})
-            # Basit bir düşüş metrik simülasyonu (Gerçek RSI ve EMA'dan)
-            btc_rsi = btc_data.get("RSI", 50)
-            btc_drop_pct = -3.5 if btc_rsi < 25 else 0.0 # Aşırı satım varsa drop simülasyonu
+            # GERÇEK BTC 1 saatlik değişimi (eskiden 'RSI<25 ise %-3.5 düştü' diye UYDURULUYORDU); veri yoksa 0 (kalkan açılmaz)
+            btc_drop_pct = 0.0
+            try:
+                from services.engine.darwin_arena_rotation import entry_context
+                _bt = (getattr(live_trade_manager, "market_ticks", {}) or {}).get("BTCUSDT")
+                _c1 = entry_context(_bt).get("chg_1h") if isinstance(_bt, dict) else None
+                btc_drop_pct = float(_c1) if _c1 is not None else 0.0
+            except Exception:
+                btc_drop_pct = 0.0
             
             # --- TIER-1 MAKRO KALKANI (VIX KORKU ENDEKSİ) ---
             # CBOE:VIX artık TradingViewScanner tarafından canlı çekiliyor.
@@ -101,13 +158,12 @@ class AutonomousEngine:
             from routers.market_router import get_live_buy_sell_wait_matrix
             matrix_results = await get_live_buy_sell_wait_matrix()
             # Konseyin en yüksek puan (WMA) verdigi siralamayi cikar
-            ranked_symbols = [item["symbol"] for item in matrix_results if "symbol" in item]
-            for sym in list(live_data.keys()):
-                if sym not in ranked_symbols:
-                    ranked_symbols.append(sym)
+            # Adaylar YALNIZ router podyumu (dinamik hedef listesi: market başına ilk 4). Eskiden tüm evren sırayla taranıyordu ve
+            # filtreyi geçen her sembol kâğıt kotasını dolduruyordu (podyum kalitesini atlayarak).
+            ranked_symbols = podium_candidates(matrix_results)
         except Exception as e:
             logger.error(f"[KONSEY YÖNLENDİRME HATASI] {e}")
-            ranked_symbols = list(live_data.keys())
+            ranked_symbols = []
 
         for symbol in ranked_symbols:
             data = live_data.get(symbol)
@@ -115,16 +171,27 @@ class AutonomousEngine:
                 continue
                 
             try:
+                # NASDAQ hissesi yalnız normal ABD seansında (ön/sonra seansta fiyat donuk; 17 Eki denetimi). Kripto 7/24.
+                if "USDT" not in symbol:
+                    try:
+                        from services.risk_engine.market_hours import market_hours_validator as _mhv
+                        _ok, _m, _info = _mhv.is_market_open(symbol)
+                        if not _ok or str((_info or {}).get("session", "REGULAR")) != "REGULAR":
+                            continue
+                    except Exception:
+                        continue
                 # --- ENSTRÜMAN 1: Açık Pozisyon & Fonlama Oranı (Short Squeeze Radarı) ---
                 is_short_squeeze_setup = False
                 if "USDT" in symbol:
-                    try:
-                        funding_info = await self.binance_futures.fetch_funding_rate(symbol.replace("USDT", "/USDT"))
-                        funding_rate = funding_info.get('fundingRate', 0)
-                        is_short_squeeze_setup = funding_rate < -0.001  # Fonlama aşırı negatifse
-                    except Exception as e:
-                        # Funding rate bulunamazsa veya hata olursa döngüyü kırma
-                        pass
+                    _fc = self._funding.get(symbol)
+                    if _fc is None or time.time() - _fc[0] > FUNDING_TTL_S:
+                        try:
+                            funding_info = await self.binance_futures.fetch_funding_rate(futures_symbol(symbol))
+                            _fc = (time.time(), funding_info.get('fundingRate', 0))
+                        except Exception:
+                            _fc = (time.time(), None)          # bulunamazsa (vadelisi yok / bölge engeli) 15 dk tekrar sorma
+                        self._funding[symbol] = _fc
+                    is_short_squeeze_setup = _fc[1] is not None and _fc[1] < -0.001  # Fonlama aşırı negatifse
                 
                 # --- ENSTRÜMAN 2: Fraktal Zaman Uyum Filtresi (Multi-Timeframe) ---
                 ema200_1h = data.get("EMA200|60", 0)
@@ -213,7 +280,6 @@ class AutonomousEngine:
                     logger.info(f"🛡️ [KORELASYON KALKANI] ETH zaten açık, {symbol} reddedildi.")
                     continue
 
-                from core.config import settings
                 max_allowed_positions = int(settings.max_positions_for("CRYPTO"))   # tek kaynak: PAPER'da kâğıt kotası (8), LIVE'da borsa kotası
 
                 if open_pos_count >= max_allowed_positions:
@@ -222,24 +288,10 @@ class AutonomousEngine:
                     
                 # --- AŞAMALI ALIM (STAGGERED ENTRY / GLOBAL PACING) ZIRHI ---
                 # Kullanıcı Talebi: "İlk startta tüm pozisyonları anında doldurmak yerine izleyerek, gölge testinden süzerek sıralı alım yap"
-                last_crypto_open_time = None
-                from datetime import datetime
-                for p in open_positions.values():
-                    if getattr(p, "market", "") == "CRYPTO":
-                        p_ts = getattr(p, "created_at", None)
-                        if p_ts:
-                            try:
-                                p_dt = datetime.strptime(p_ts, "%Y-%m-%d %H:%M:%S")
-                                if last_crypto_open_time is None or p_dt > last_crypto_open_time:
-                                    last_crypto_open_time = p_dt
-                            except:
-                                pass
-                
-                if last_crypto_open_time is not None:
-                    minutes_since_last = (datetime.now() - last_crypto_open_time).total_seconds() / 60.0
-                    # Aşamalı Alım Eşiği: 2 Dakika (Kullanıcının talep ettiği agresif doktrin)
-                    if minutes_since_last < 2.0:
-                        logger.info(f"⏳ [AŞAMALI ALIM] {symbol} izlemede. Son işlemden bu yana 2 dk geçmesi bekleniyor (Mevcut: {minutes_since_last:.2f} dk).")
+                if is_crypto:
+                    minutes_since_last = minutes_since_last_open(open_positions, "CRYPTO")
+                    if minutes_since_last is not None and minutes_since_last < PACING_MIN:
+                        logger.info(f"⏳ [AŞAMALI ALIM] {symbol} izlemede. Son işlemden bu yana {PACING_MIN:g} dk geçmesi bekleniyor (Mevcut: {minutes_since_last:.2f} dk).")
                         continue
 
                 # COOLDOWN (Bekleme Süresi) Koruması: Aynı coini art arda yapay zekaya sormamak için

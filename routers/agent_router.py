@@ -152,7 +152,7 @@ async def agent_custom_stream(prompt: str):
     def event_generator():
         try:
             # Sadece LLM kısmını stream et.
-            for chunk in financial_agent._query_openai_stream(prompt=prompt):
+            for chunk in financial_agent._query_llm_stream(prompt=prompt):
                 # SSE format: data: {text}
 
 

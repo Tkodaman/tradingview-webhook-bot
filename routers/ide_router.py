@@ -2,7 +2,6 @@ import os
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-import google.generativeai as genai
 from core.logger import logger
 from services.market_feed.live_stream import live_trade_manager
 
@@ -11,44 +10,12 @@ load_dotenv()
 router = APIRouter(prefix="/api/ide", tags=["ide"])
 
 import asyncio
-from google.api_core.exceptions import ResourceExhausted, TooManyRequests
-from openai import AsyncOpenAI
 
-async def _call_gemini_with_retry(model, prompt, max_retries=3):
-    for attempt in range(max_retries):
-        try:
-            return await model.generate_content_async(prompt)
-        except Exception as e:
-            if "429" in str(e) or isinstance(e, (ResourceExhausted, TooManyRequests)):
-                if attempt == max_retries - 1:
-                    raise e
-                wait_time = 4 + (attempt * 2)
-                logger.warning(f"Gemini API Quota Exceeded (429). Retrying in {wait_time}s... (Attempt {attempt+1}/{max_retries})")
-                await asyncio.sleep(wait_time)
-            else:
-                raise e
 
-async def _call_openai_with_retry(client, model_name, prompt, max_retries=3):
-    for attempt in range(max_retries):
-        try:
-            response = await client.chat.completions.create(
-                model=model_name,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.7
-            )
-            print(f"AI Model Executed: {response.model}")
-            print(f"Token Usage: {response.usage}")
-            return response.choices[0].message.content
-        except Exception as e:
-            if "429" in str(e):
-                if attempt == max_retries - 1:
-                    raise e
-                wait_time = 4 + (attempt * 2)
-                logger.warning(f"OpenAI API Quota Exceeded (429). Retrying in {wait_time}s... (Attempt {attempt+1}/{max_retries})")
-                await asyncio.sleep(wait_time)
-            else:
-                raise e
-
+async def _llm(prompt: str, max_tokens: int = 2000) -> str:
+    """Tek LLM zinciri: Claude anahtar havuzu -> Gemini Pro/Flash (Astra/OpenAI ve eski Gemini SDK kaldırıldı)."""
+    from services.ai.llm_gateway import llm_chat
+    return await asyncio.to_thread(llm_chat, [{"role": "user", "content": prompt}], max_tokens)
 
 
 class IDETriggerRequest(BaseModel):
@@ -75,28 +42,6 @@ async def trigger_ide_model(req: IDETriggerRequest):
     live_trade_manager.user_credits -= cost
     
     try:
-        llm_provider = os.getenv("LLM_PROVIDER", "openai").lower()
-        
-        gemini_model = None
-        openai_client = None
-        openai_model_name = os.getenv("OPENAI_MODEL_NAME", "gpt-6-astra")
-        
-        if llm_provider == "openai":
-            if openai_model_name == "gpt-6-astra":
-                api_key = os.getenv("OPENAI_API_KEY_SECONDARY") or os.getenv("OPENAI_API_KEY")
-            else:
-                api_key = os.getenv("OPENAI_API_KEY")
-            if not api_key:
-                raise Exception("OPENAI_API_KEY eksik.")
-            base_url = os.getenv("OPENAI_BASE_URL")
-            openai_client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-        else:
-            api_key = os.getenv("GEMINI_API_KEY")
-            if not api_key:
-                raise Exception("GEMINI_API_KEY eksik.")
-            genai.configure(api_key=api_key)
-            gemini_model = genai.GenerativeModel("gemini-3.8-flash")
-        
         if req.model_id == "gemini-3.1-pro-low":
             prompt = f"""
 Sen bu sistemin YÜCE YÖNETİCİSİ (Admin) olan kullanıcıya hizmet eden "Gemini 3.1 Pro Low" (Admin Özel) danışmanısın.
@@ -161,12 +106,7 @@ Verileri kendi içinde sentezle ve Çıktını SADECE aşağıdaki JSON formatı
   "anlik_ozet": "Maliyet={cost} Anlık varlık takibi sağ panelde aktif."
 }}
 """
-        if llm_provider == "openai":
-            ai_text = await _call_openai_with_retry(openai_client, openai_model_name, prompt)
-            ai_text = ai_text.strip()
-        else:
-            response = await _call_gemini_with_retry(gemini_model, prompt)
-            ai_text = response.text.strip()
+        ai_text = (await _llm(prompt)).strip()
         
         import json
         import re
@@ -241,37 +181,7 @@ async def trigger_analyst_custom(req: CustomPromptRequest):
     try:
         final_prompt = req.prompt
         
-        llm_provider = os.getenv("LLM_PROVIDER", "openai").lower()
-        if llm_provider == "openai":
-            openai_model_name = os.getenv("OPENAI_MODEL_NAME", "gpt-6-astra")
-            if openai_model_name == "gpt-6-astra":
-                api_key = os.getenv("OPENAI_API_KEY_SECONDARY") or os.getenv("OPENAI_API_KEY")
-            else:
-                api_key = os.getenv("OPENAI_API_KEY")
-            if not api_key:
-                raise Exception("OPENAI_API_KEY eksik.")
-            base_url = os.getenv("OPENAI_BASE_URL")
-            openai_client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-            openai_model_name = os.getenv("OPENAI_MODEL_NAME", "gpt-6-astra")
-            try:
-                ai_text = await _call_openai_with_retry(openai_client, openai_model_name, final_prompt)
-            except Exception as e:
-                logger.warning(f"[FALLBACK] OpenAI/Codex hatası ({e}). Gemini modeline geçiliyor...")
-                gemini_api_key = os.getenv("GEMINI_API_KEY")
-                if not gemini_api_key:
-                    raise Exception("OpenAI başarısız oldu ve GEMINI_API_KEY bulunamadı.")
-                genai.configure(api_key=gemini_api_key)
-                model = genai.GenerativeModel("gemini-3.8-flash")
-                response = await _call_gemini_with_retry(model, final_prompt)
-                ai_text = response.text
-        else:
-            api_key = os.getenv("GEMINI_API_KEY")
-            if not api_key:
-                raise Exception("GEMINI_API_KEY eksik.")
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-3.8-flash")
-            response = await _call_gemini_with_retry(model, final_prompt)
-            ai_text = response.text.strip()
+        ai_text = (await _llm(final_prompt)).strip()
         
         return {"response": ai_text}
     except Exception as e:

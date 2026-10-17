@@ -173,6 +173,10 @@ async def _claude_fallback(prompt: str):
 
 
 async def ask_gemini(prompt: str) -> str:
+    # Öncelik Claude (darkapi anahtar havuzu); yanıt yoksa aşağıdaki Gemini komitesi (Pro -> Flash) devreye girer.
+    _cl0 = await _claude_fallback(prompt)
+    if _cl0:
+        return _cl0
     # Dinamik API Havuzu (Rotary Pool)
     api_pool = []
     if os.getenv("GEMINI_API_KEY"): api_pool.append(os.getenv("GEMINI_API_KEY"))
@@ -226,9 +230,9 @@ async def ask_gemini(prompt: str) -> str:
     
     # Kendi Hatalarını Bul, Revize Et, Mükemmel Olana Kadar Tekrarla (Komite Modeli)
     komite_ajanlari = [
-        "gemini-3.8-flash",         # Ajan 1 (En güçlü/hızlı flash 2026)
-        "gemini-flash-latest",      # Ajan 2 (Stabil ve Güvenli Fallback)
-        "gemini-3.5-flash-lite"     # Ajan 3 (Hafif ve Kesin Yanıtlı Acil Durum Ajanı)
+        "gemini-pro-latest",        # Ajan 1 (Pro; kota yoksa 429 -> sıradaki)
+        "gemini-flash-latest",      # Ajan 2 (Stabil ve güvenli)
+        "gemini-flash-lite-latest"  # Ajan 3 (Hafif acil durum ajanı)
     ]
     
     max_retries = 3

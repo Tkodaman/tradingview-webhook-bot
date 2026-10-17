@@ -5,7 +5,7 @@ Amaç: haftalık (7 günlük) jeton planlarının sınırına takılmadan Claude
     Ek giriş 'adres|jeton' biçiminde olabilir (farklı sağlayıcı/adres karışabilir); adres yoksa CLAUDE_API_BASE kullanılır.
   * Sınır algısı: 429 (Retry-After ya da kota/bakiye ifadesi), 402, 401/403, 5xx/zaman aşımı ayrı bekleme süreleriyle anahtarı
     geçici devre dışı bırakır; çağrı sıradaki anahtara geçer.
-  * Yedek: tüm anahtarlar bekleme/hata durumundaysa llm_gateway (Astra/OpenAI uyumlu) devreye girer (CLAUDE_FALLBACK=0 ile kapanır).
+  * Yedek: tüm anahtarlar bekleme/hata durumundaysa llm_gateway.gemini_chat (Gemini Pro -> Flash) devreye girer (CLAUDE_FALLBACK=0 ile kapanır).
   * Gizlilik: durum çıktısında anahtar metni YOKTUR (yalnız kısa parmak izi).
 Bağımlılık: yalnız standart kütüphane (urllib).
 """
@@ -161,34 +161,43 @@ class ClaudeAgentService:
         if not self._fallback:
             return None
         try:
-            from services.ai.llm_gateway import astra_chat
-            out = astra_chat(messages, max_tokens=max_tokens)
-            self.last_provider = "yedek:astra"
+            from services.ai.llm_gateway import gemini_chat
+            out = gemini_chat(messages, max_tokens=max_tokens)
+            self.last_provider = "yedek:gemini"
             return out
         except Exception as e:
             self.last_error = f"yedek de başarısız: {e}"[:160]
             return None
 
-    def chat(self, user_message: str, system_prompt: Optional[str] = None, max_tokens: int = 1024) -> str:
+    def chat_messages(self, messages: List[Dict[str, str]], max_tokens: int = 1024) -> str:
+        """Mesaj listesiyle çağrı (system/user/assistant). Zincir: Claude anahtar havuzu -> Gemini. Kanıt kartı kuralı eklenir.
+        Dönüş: yanıt metni | '[CLAUDE_OFFLINE]' | '[CLAUDE_ERROR] ...'."""
         if not self._slots and not self._fallback:
             return "[CLAUDE_OFFLINE]"
         elapsed = time.time() - self._last_call
         if elapsed < self._min_interval:
             time.sleep(self._min_interval - elapsed)
         self._last_call = time.time()
+        msgs = [dict(m) for m in messages]
         try:
             from services.ai.llm_gateway import with_evidence_rule
-            sys_p = with_evidence_rule(system_prompt)
+            if msgs and msgs[0].get("role") == "system":
+                msgs[0]["content"] = with_evidence_rule(msgs[0].get("content"))
+            else:
+                msgs.insert(0, {"role": "system", "content": with_evidence_rule("")})
         except Exception:
-            sys_p = system_prompt or ""
-        messages = ([{"role": "system", "content": sys_p}] if sys_p else []) + [{"role": "user", "content": user_message}]
-        out = self._complete(messages, max_tokens)
+            pass
+        out = self._complete(msgs, max_tokens)
         if out is None:
-            out = self._fallback_chat(messages, max_tokens)
+            out = self._fallback_chat(msgs, max_tokens)
         if out is None:
             self.last_provider = "yok"
             return "[CLAUDE_ERROR] tüm anahtarlar beklemede/hatalı" + (f" ({self.last_error})" if self.last_error else "")
         return out
+
+    def chat(self, user_message: str, system_prompt: Optional[str] = None, max_tokens: int = 1024) -> str:
+        messages = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + [{"role": "user", "content": user_message}]
+        return self.chat_messages(messages, max_tokens)
 
     # ---- eski arayüz (agent_router) ----
     def analyze_signal(self, symbol, indicators, regime="UNKNOWN", score=0.0):
@@ -229,7 +238,7 @@ class ClaudeAgentService:
             "ready": self.is_ready(),
             "model": self._model,
             "base_url": self._base_url,
-            "fallback": "astra" if self._fallback else "kapalı",
+            "fallback": "gemini" if self._fallback else "kapalı",
             "last_provider": self.last_provider,
             "last_error": self.last_error,
             "keys": [{

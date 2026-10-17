@@ -95,40 +95,52 @@ ok("kaynak yoksa BİLİNMİYOR (uydurma yok)", RC.decide({})["stance"] == "BİL�
 _c = RC.current()
 ok("canlı okuma piyasa başına; Darwin yalnız kriptoya girer", set(_c["by_market"]) == {"CRYPTO", "NASDAQ", "BIST"} and "darwin" not in _c["by_market"]["BIST"]["sources"], str(_c)[:300])
 
-# ── Tek LLM geçidi ──
+# ── Tek LLM geçidi (Claude -> Gemini Pro/Flash; Astra/OpenAI kaldırıldı) ──
 from services.ai import llm_gateway as LG  # noqa: E402
-_save = {k: os.environ.get(k) for k in ("ASTRA_API_KEY", "OPENAI_API_KEY", "OPENAI_API_BASE")}
+_save = {k: os.environ.get(k) for k in ("GEMINI_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEYS", "GEMINI_MODEL_NAME", "GEMINI_FALLBACK_MODEL")}
+_orig_post = LG._post
 try:
-    os.environ["ASTRA_API_KEY"], os.environ["OPENAI_API_KEY"] = "A-KEY", "O-KEY"
-    os.environ.pop("OPENAI_API_BASE", None)
-    ok("geçit: astra önceliği", LG.astra_credentials()[0] == "A-KEY" and LG.astra_credentials()[1] == LG.DEFAULT_BASE)
-    ok("geçit: Co-Pilot'un eski sırası (openai önce)", LG.astra_credentials(prefer="openai")[0] == "O-KEY")
+    os.environ["GEMINI_API_KEY"], os.environ["GEMINI_API_KEY_1"], os.environ["GEMINI_API_KEYS"] = "G-KEY-0", "G-KEY-1", "G-KEY-1, G-KEY-2"
+    os.environ.pop("GEMINI_MODEL_NAME", None); os.environ.pop("GEMINI_FALLBACK_MODEL", None)
+    ok("geçit: anahtar havuzu tekilleştirilir (env + _1 + liste)", LG.gemini_keys() == ["G-KEY-0", "G-KEY-1", "G-KEY-2"])
+    ok("geçit: model sırası Pro -> Flash", LG.gemini_models() == ["gemini-pro-latest", "gemini-flash-latest"])
     ok("kanıt kartı kuralı bir kez eklenir", LG.with_evidence_rule(LG.with_evidence_rule("X")).count("KANIT KARTI") == 1 and LG.with_evidence_rule("X").startswith("X"))
-    sent = {}
-    class _Resp:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self): return b'{"choices":[{"message":{"content":"tamam"}}]}'
-    import urllib.request as _ur
-    _orig = _ur.urlopen
-    def _fake(req, timeout=0):
-        import json as _j
-        sent["auth"] = req.headers.get("Authorization"); sent["body"] = _j.loads(req.data.decode()); sent["url"] = req.full_url
-        return _Resp()
-    _ur.urlopen = _fake
+    calls = []
+    def _post_pro_quota(model, key, body, timeout):
+        calls.append((model, key, body))
+        if "pro" in model:
+            return 429, '{"error":{"code":429,"message":"quota"}}'
+        return 200, '{"candidates":[{"content":{"parts":[{"text":"düşünce","thought":true},{"text":"tamam"}]}}]}'
+    LG._post = _post_pro_quota
+    LG._cool.clear()
+    out = LG.gemini_chat([{"role": "user", "content": "SOL neden elendi?"}], max_tokens=100)
+    ok("Pro kotada -> Flash yanıtlar, düşünme parçası metne karışmaz", out == "tamam" and calls[-1][0] == "gemini-flash-latest")
+    ok("kanıt kuralı systemInstruction'da, çıktı sınırına düşünme payı eklenir", "KANIT KARTI" in calls[-1][2]["systemInstruction"]["parts"][0]["text"]
+       and calls[-1][2]["generationConfig"]["maxOutputTokens"] == 100 + LG.THINKING_HEADROOM)
+    n_pro = sum(1 for c in calls if "pro" in c[0])
+    LG.gemini_chat([{"role": "user", "content": "tekrar"}])
+    ok("kota alan (model, anahtar) bir saat denenmez", sum(1 for c in calls if "pro" in c[0]) == n_pro, str([c[:2] for c in calls]))
+    ok("durum çıktısında anahtar metni YOK", "G-KEY" not in str(LG.gemini_status()))
+    LG._cool.clear()
+    LG._post = lambda m, k, b, t: (401, "bad key") if k != "G-KEY-2" else (200, '{"candidates":[{"content":{"parts":[{"text":"son anahtar"}]}}]}')
+    ok("geçersiz anahtarlar atlanır, çalışan anahtar yanıtlar", LG.gemini_chat([{"role": "user", "content": "x"}]) == "son anahtar")
+    LG._cool.clear()
+    LG._post = lambda m, k, b, t: (500, "hata")
     try:
-        out = LG.astra_chat([{"role": "user", "content": "SOL neden elendi?"}])
-    finally:
-        _ur.urlopen = _orig
-    ok("geçit çağrısı: anahtar .env'den, kanıt kuralı sistem mesajında, cevap döner", out == "tamam" and sent["auth"] == "Bearer A-KEY"
-       and "KANIT KARTI" in sent["body"]["messages"][0]["content"] and sent["url"].endswith("/chat/completions"))
-    os.environ.pop("ASTRA_API_KEY"); os.environ.pop("OPENAI_API_KEY")
-    try:
-        LG.astra_chat([{"role": "user", "content": "x"}]); _raised = False
+        LG.gemini_chat([{"role": "user", "content": "x"}]); _raised = False
     except RuntimeError:
         _raised = True
-    ok("anahtar yoksa anlaşılır hata (sessiz sahte cevap yok)", _raised)
+    ok("hepsi başarısızsa anlaşılır hata (sessiz sahte cevap yok)", _raised)
+    for k in ("GEMINI_API_KEY", "GEMINI_API_KEY_1", "GEMINI_API_KEYS"):
+        os.environ.pop(k, None)
+    try:
+        LG.gemini_chat([{"role": "user", "content": "x"}]); _raised = False
+    except RuntimeError:
+        _raised = True
+    ok("anahtar yoksa anlaşılır hata", _raised)
 finally:
+    LG._post = _orig_post
+    LG._cool.clear()
     for k, v in _save.items():
         if v is None:
             os.environ.pop(k, None)

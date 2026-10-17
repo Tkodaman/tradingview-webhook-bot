@@ -393,7 +393,7 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Alpaca Data Stream Başlatılamadı: {e}")
 
-    # 4. TIER-1 Otonom Motor (Astra-6 V2.0 SOTA)
+    # 4. TIER-1 Otonom Motor (kâğıt modda çalışır; bkz. services/engine/autonomous_loop.py)
     try:
         from services.engine.autonomous_loop import autonomous_engine
         asyncio.create_task(autonomous_engine.start())
@@ -590,8 +590,8 @@ async def get_dashboard(request: Request):
             "trainer_params": bot_trainer.best_params,
             "kodaman_logo_b64": _LOGO_B64,
             "kodaman_logo2_b64": _LOGO2_B64,
-            "llm_provider": os.getenv("LLM_PROVIDER", "openai").lower(),
-            "openai_model_name": os.getenv("OPENAI_MODEL_NAME", "gpt-6-astra").lower()
+            "llm_provider": "claude -> gemini",
+            "openai_model_name": os.getenv("GEMINI_MODEL_NAME", "gemini-pro-latest").lower()
         }
     )
 

@@ -2385,10 +2385,12 @@ class LiveTradeManager:
                 # Dashboard Hatası Çözümü: 12 Hacim Çekilmesi ve 10 Direnç Reddi olayını erkenden yakalar.
                 # Eğer pozisyon >= 15 dakikadır açıksa, fiyat dirençte patinaj çekiyorsa (-0.8% <= pct <= +0.35%)
                 # ve hacim tabana vurduysa (vol_ratio < 0.45) ve para çıkışı varsa: Sert stop beklemeden başa başa yakın kaç!
+                # KAPSAM: yalnız otonom KÂĞIT defter (_time_stop_eligible). Blok eskiden tarih ayrıştırma hatasıyla hiç çalışmıyordu (verisi yok);
+                # 'hacim kuruması yüzünden satış yasak' doktrini nedeniyle gerçek TR / elle alınan / gölge pozisyonlara UYGULANMAZ. Sonuç
+                # kapanış nedeni CLOSED_VOLUME_FADE ile ölçülür; kanıt (n>=30, net) yoksa kapatılmalı.
                 try:
-                    if pos.opened_at:
-                        p_open_time = datetime.strptime(pos.opened_at, "%Y-%m-%d %H:%M:%S")
-                        elapsed_sec = (datetime.now(TRT).replace(tzinfo=None) - p_open_time).total_seconds()
+                    if pos.opened_at and settings.trading_mode == "PAPER" and _time_stop_eligible(pos):
+                        elapsed_sec = _shadow_age_min(pos) * 60.0
                         if elapsed_sec >= 900:  # En az 15 dakika geçti
                             live_mkt = self.market_prices.get(search_sym, {})
                             cur_vol = float(live_mkt.get("volume_ratio") or live_mkt.get("vol_ratio") or 1.0)

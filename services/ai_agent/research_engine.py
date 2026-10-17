@@ -2,7 +2,6 @@ import math
 import time
 import os
 from dotenv import load_dotenv
-from openai import OpenAI
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from core.logger import logger
@@ -49,76 +48,22 @@ class FinancialResearchAgent:
     execution_journal_db: List[Dict[str, Any]] = []
 
     def __init__(self):
-        self.model_name = os.getenv("OPENAI_MODEL_NAME", "gpt-6-astra")
-        self.api_key = (
-            os.getenv("OPENAI_API_KEY_SECONDARY") or os.getenv("OPENAI_API_KEY")
-            if self.model_name == "gpt-6-astra"
-            else os.getenv("OPENAI_API_KEY")
-        )
-        self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-        
-        self.client = None
-        if self.api_key:
-            self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
-            
-    
-    def _query_openai_stream(self, prompt: str, system_msg: str = "Sen elit bir kantitatif analist ve trade psikoloğusun. Adın Gölge Zeka. Gelen sorulara profesyonel, doğrudan ve eyleme dökülebilir Türkçe yanıtlar ver."):
-        if not self.client:
-            yield "Sistem Hatası: OpenAI API Key bulunamadı."
-            return
-            
-        import time
-        max_retries = 3
-        
-        for attempt in range(max_retries):
-            try:
-                response = self.client.chat.completions.create(
-                    model=self.model_name,
-                    messages=[
-                        {"role": "system", "content": system_msg},
-                        {"role": "user", "content": prompt}
-                    ],
-                    temperature=0.7,
-                    max_tokens=1000,
-                    stream=True
-                )
-                for chunk in response:
-                    if chunk.choices and len(chunk.choices) > 0:
-                        content = chunk.choices[0].delta.content
-                        if content:
-                            yield content
-                return  # Basarili olursa cik
-            except Exception as e:
-                err_str = str(e).lower()
-                # 503 veya timeout hatalarinda tekrar dene
-                if "503" in err_str or "temporarily unavailable" in err_str or "overloaded" in err_str:
-                    if attempt < max_retries - 1:
-                        yield f"*(Sunucu yoğun, {attempt+1}. kez tekrar deneniyor...)*\\n"
-                        time.sleep(2)
-                        continue
-                
-                logger.error(f"OpenAI API Hatası (Stream): {str(e)}")
-                yield f"\\nÜzgünüm, analiz motoru yanıt veremedi: {str(e)}"
-                return
+        # LLM: services/ai/llm_gateway.llm_chat (Claude anahtar havuzu -> Gemini Pro/Flash). Astra/OpenAI istemcisi kaldırıldı (17 Eki 2026).
+        pass
 
-    def _query_openai(self, prompt: str, system_msg: str = "Sen kıdemli bir Wall Street kantitatif analistisin. Çok net, profesyonel ve teknik Türkçe konuşursun.") -> str:
-        if not self.client:
-            return "Sistem Hatası: OpenAI API Key bulunamadı."
-        
+    def _query_llm_stream(self, prompt: str, system_msg: str = "Sen elit bir kantitatif analist ve trade psikoloğusun. Adın Gölge Zeka. Gelen sorulara profesyonel, doğrudan ve eyleme dökülebilir Türkçe yanıtlar ver."):
+        """Zincir akışlı değil: tam yanıt alınır, arayüz akışı için parçalara bölünür."""
+        text, _ = self._query_llm(prompt, system_msg)
+        for i in range(0, len(text), 160):
+            yield text[i:i + 160]
+
+    def _query_llm(self, prompt: str, system_msg: str = "Sen kıdemli bir Wall Street kantitatif analistisin. Çok net, profesyonel ve teknik Türkçe konuşursun."):
+        """(metin, jeton). Jeton sayısı zincirde bilinmez -> 0."""
         try:
-            response = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=[
-                    {"role": "system", "content": system_msg},
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.7,
-                max_tokens=1000
-            )
-            tokens_used = response.usage.total_tokens if response.usage else 0
-            return response.choices[0].message.content, tokens_used
+            from services.ai.llm_gateway import llm_chat
+            return llm_chat([{"role": "system", "content": system_msg}, {"role": "user", "content": prompt}], 1000), 0
         except Exception as e:
-            logger.error(f"OpenAI API Hatası: {str(e)}")
+            logger.error(f"LLM zinciri hatası: {str(e)}")
             return f"Üzgünüm, analiz motoru yanıt veremedi: {str(e)}", 0
 
 
@@ -685,11 +630,10 @@ class FinancialResearchAgent:
 
     def ask_custom_analyst(self, req: CustomAnalystRequest) -> AgentResponse:
         try:
-            # Doğrudan kullanıcının sorusunu OpenAI'ye yönlendir
+            # Doğrudan kullanıcının sorusunu LLM zincirine yönlendir
             system_msg = "Sen elit bir kantitatif analist ve trade psikoloğusun. Adın Gölge Zeka. Gelen sorulara profesyonel, doğrudan ve eyleme dökülebilir (actionable) Türkçe yanıtlar ver. Çok uzatma, net ol."
             
-            # OpenAI isteği
-            llm_response, tokens = self._query_openai(prompt=req.prompt, system_msg=system_msg)
+            llm_response, tokens = self._query_llm(prompt=req.prompt, system_msg=system_msg)
             
             return AgentResponse(
                 agent_name="Gölge Zeka (LLM Mode)",
@@ -697,7 +641,7 @@ class FinancialResearchAgent:
                 mode="LIVE_LLM",
                 title=f"Analiz: {req.symbol if req.symbol else 'Genel Piyasa'}",
                 summary="Canlı LLM yanıtı oluşturuldu.",
-                structured_data={"provider": "OpenAI/Astra", "tokens_used": tokens},
+                structured_data={"provider": "Claude -> Gemini", "tokens_used": tokens},
                 detailed_report=f"### 🤖 Gerçek Zamanlı Analiz\n\n{llm_response}",
                 actionable_takeaway="Önerileri kendi stratejinize göre filtreleyin."
             )

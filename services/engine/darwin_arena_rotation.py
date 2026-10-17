@@ -1467,6 +1467,25 @@ class DarwinArenaRotation:
             return "?"
         return "<0" if v < 0 else "0-1" if v < 1 else "1-3" if v < 3 else ">3"
 
+    # ------------------------------------------------------------------ Ar-Ge günlüğü
+    def _write_journal(self, cycle: Dict[str, Any]) -> None:
+        """Her ROTATION dalgasından sonra bulgu/teşhis/yapılandırma kaydı (services/engine/darwin_journal.py). Hata döngüyü bozmaz."""
+        try:
+            from services.engine import darwin_journal as DJ
+            path = os.path.join(self.data_dir, "darwin_journal.json")
+            prev = (DJ.read_journal(path, 1) or [None])[-1]
+            gov = (_read_json(os.path.join(self.data_dir, "learning_governor.json"), {}) or {}).get("history", [])
+            sniff = str((_read_json(os.path.join(self.data_dir, "darwin_evolution_state.json"), {}) or {}).get("market_sniff_summary", ""))
+            report = self.accuracy_report()
+            with self._lock:
+                closed = list(self.closed_picks)
+            entry = DJ.build_entry(time.time(), cycle, report, closed, prev, gov, self._regime(), sniff)
+            DJ.append_entry(path, entry)
+            logger.info(f"📓 [DARWIN AR-GE GÜNLÜĞÜ] {entry['time_trt']} TSİ: pencere n={entry['window'].get('n', 0)}, "
+                        f"{len(entry['findings'])} bulgu, {len(entry['applied_changes'])} yapılandırma değişikliği, {len(entry['hypotheses'])} hipotez")
+        except Exception as e:
+            logger.warning(f"[DARWIN AR-GE GÜNLÜĞÜ] yazılamadı: {type(e).__name__}: {e}")
+
     # ------------------------------------------------------------------ zamanlama
     @staticmethod
     def slot_for(now_ts: float) -> Dict[str, Any]:
@@ -1514,6 +1533,8 @@ class DarwinArenaRotation:
                             self.state["last_slot"] = s["slot"]
                             self._save()
                             staged = False
+                            if kind == "ROTATION":
+                                self._write_journal(res)       # 2 saatlik Ar-Ge günlüğü (bulgu / teşhis / yapılandırma)
                     else:
                         self.track(ticks)    # ısınmada da açık seçimlerin TP/SL/iz sürücüsü işler
             except Exception as e:

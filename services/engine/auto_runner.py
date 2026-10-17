@@ -2170,14 +2170,14 @@ class TradingViewAutoStrategyRunner:
             # En iyi aday bulunamadı (Tüm varlıklar kalkanlara takıldı veya fırsat yok)
             open_pos_count = len([p for p in live_trade_manager.positions.values() if p.status == "OPEN"])
             if open_pos_count >= int(settings.quota_total):
-                bot_thought_stream.add_throttled("🤖 ASTRA AI (Portföy Dolu)", "SİSTEM", f"Portföy kapasitesi tam dolu ({open_pos_count}). Yeni sinyal aramıyorum, mevcut kârları maksimize etmeye ve yönetmeye odaklandım.", "INFO", cooldown_sec=60)
+                bot_thought_stream.add_throttled("🤖 YÜCE DİVAN YZ (Portföy Dolu)", "SİSTEM", f"Portföy kapasitesi tam dolu ({open_pos_count}). Yeni sinyal aramıyorum, mevcut kârları maksimize etmeye ve yönetmeye odaklandım.", "INFO", cooldown_sec=60)
             else:
                 if 'top5_race' in locals() and top5_race:
                     top3 = [f"{s} (RSI:{r}, Vol:{v}x)" for s, r, r15, v, v15 in top5_race[:3]]
                     msg = f"Aday listem dinamik olarak güncelleniyor. Şu an Keskin Nişancı radarımda izlediğim Top-3 hedef: {', '.join(top3)}. Makro onay ve hacim teyidi (Breakout) gelir gelmez tetiğe basacağım, şu an pusudayım."
-                    bot_thought_stream.add_throttled("🎯 ASTRA AI (Dinamik Hedef Takibi)", "SİSTEM", msg, "INFO", cooldown_sec=120)
+                    bot_thought_stream.add_throttled("🎯 YÜCE DİVAN YZ (Dinamik Hedef Takibi)", "SİSTEM", msg, "INFO", cooldown_sec=120)
                 else:
-                    bot_thought_stream.add_throttled("🤖 ASTRA AI (Pusu Modu)", "SİSTEM", "Piyasayı tarıyorum. Katı filtrelerimden geçen kusursuz bir kurulum oluşmasını bekliyorum.", "INFO", cooldown_sec=120)
+                    bot_thought_stream.add_throttled("🤖 YÜCE DİVAN YZ (Pusu Modu)", "SİSTEM", "Piyasayı tarıyorum. Katı filtrelerimden geçen kusursuz bir kurulum oluşmasını bekliyorum.", "INFO", cooldown_sec=120)
 
         return executed_triggers
 

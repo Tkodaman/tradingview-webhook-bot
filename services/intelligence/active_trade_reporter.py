@@ -2,10 +2,6 @@ import asyncio
 import time
 from typing import List, Dict, Any
 from core.logger import logger
-import os
-import google.generativeai as genai
-
-genai.configure(api_key=os.getenv("GEMINI_API_KEY", ""))
 
 def generate_deterministic_sitrep(symbol: str, price: float, tp1: float, tp2: float, sl: float, action: str = "BUY") -> str:
     tp1_pct = abs((tp1 - price) / price * 100) if price > 0 else 0
@@ -24,15 +20,13 @@ def generate_deterministic_reject_report(symbol: str, error_msg: str) -> str:
 🛠️ ÇÖZÜM ÖNERİSİ: API yetkilerini, marjin limitlerini ve spread filtrelerini kontrol edin."""
 
 async def ask_gemini(prompt: str) -> str:
+    """Eski ad korundu; artık LLM zinciri (Claude -> Gemini). Yanıt yoksa None (çağıran deterministik rapora düşer)."""
     try:
-        model = genai.GenerativeModel(os.environ.get("GEMINI_MODEL_NAME", "gemini-flash-latest"))
-        response = await asyncio.to_thread(model.generate_content, prompt)
-        text = response.text.strip() if response and response.text else ""
-        if not text or "429" in text or "quota" in text.lower() or "exceeded" in text.lower():
-            return None
-        return text
+        from services.ai.llm_gateway import llm_chat
+        text = (await asyncio.to_thread(llm_chat, [{"role": "user", "content": prompt}], 700)).strip()
+        return text or None
     except Exception as e:
-        logger.warning(f"Gemini Hata / Quota Sınırı (Deterministic Fallback Devreye Alınıyor): {e}")
+        logger.warning(f"LLM zinciri yanıt vermedi (deterministik rapora düşülüyor): {e}")
         return None
 
 class ActiveTradeReporter:

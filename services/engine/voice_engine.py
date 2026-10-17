@@ -9,10 +9,6 @@ from datetime import datetime
 from core.logger import logger
 from services.market_feed.live_stream import live_trade_manager
 
-from services.ai.llm_gateway import astra_credentials as _astra_cred
-API_KEY, _BASE = _astra_cred(prefer="astra")   # .env (eskiden kaynakta düz yazılıydı)
-URL = f"{_BASE}/chat/completions"
-
 class AIVoiceEngine:
     def __init__(self):
         self.current_alarm = "Otonom sistem başlatıldı. Kripto piyasası (21-MA / 50-MA) destek kırılımları izleniyor..."
@@ -94,11 +90,11 @@ Lütfen tam olarak aşağıdaki JSON formatında cevap ver:
     "thought": "Yukarıdaki şablona harfiyen uyarak yazdığın, canlı radar hedeflerinin hiper-teknik ve satır satır analizini içeren dinamik akış metni."
 }}
 """
-            # LLM'i llm_master_agent üzerinden çağırarak proxy çökmelerinin önüne geç (ASTRA-6 BUG FIX)
+            # LLM zinciri (Claude -> Gemini) llm_master_agent üzerinden
             from services.ai.llm_master_agent import llm_master_agent
             
             try:
-                content = await asyncio.to_thread(partial(llm_master_agent.chat, prompt, max_tokens=2048, allow_claude=True))
+                content = await asyncio.to_thread(partial(llm_master_agent.chat, prompt, max_tokens=2048))
                 if not content or str(content).startswith("["):
                     # '[LLM_OFFLINE]' / '[LLM_ERROR]': tüm sağlayıcılar yanıt vermedi -> JSON ayrıştırma hatası DEĞİL, bağlantı sorunu
                     now_ts = time.time()
@@ -121,7 +117,7 @@ Lütfen tam olarak aşağıdaki JSON formatında cevap ver:
                     
                     # YENİ: LLM düşüncelerini (Dış Ses) doğrudan teknik akışın (İç Ses) arasına serpiştir. 
                     # Böylece hem sade kalmaz hem de diğer otonom ajanların loglarıyla birlikte akar.
-                    bot_thought_stream.add("🤖 Astra-6 (Yapay Zeka)", "SISTEM", parsed["thought"], "INFO")
+                    bot_thought_stream.add("🤖 Yüce Divan (Yapay Zeka)", "SISTEM", parsed["thought"], "INFO")
                     
                     logger.info("[Voice Engine] Dış ses başarıyla güncellendi ve akışa eklendi.")
             except Exception as e:

@@ -4,7 +4,6 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-import google.generativeai as genai
 
 from services.market_feed.live_stream import live_trade_manager
 
@@ -92,80 +91,23 @@ async def chat_copilot_stream(req: CopilotRequest):
     import os
     
     try:
-        model_name = req.model_name
-        if not model_name or "gemini" in model_name.lower():
-            model_name = "gemini-flash-lite-latest" # Force upgrade legacy frontend requests to latest
-            
         _last_user = next((m.content for m in reversed(req.messages) if m.role == "user"), "")
-        from services.ai.llm_gateway import with_evidence_rule, astra_credentials
+        from services.ai.llm_gateway import with_evidence_rule, llm_chat
         system_prompt = with_evidence_rule(_build_system_context(_last_user)) if req.include_context else with_evidence_rule("")
-            
-        async def event_generator():
-            try:
-                if "gemini" in model_name:
-                    from dotenv import load_dotenv
-                    load_dotenv(override=True)
-                    
-                    api_key = req.api_key
-                    if not api_key or str(api_key).strip() == "" or api_key == "undefined":
-                        api_key = os.environ.get("GEMINI_API_KEY")
-                        
-                    if not api_key:
-                        raise Exception("Gemini API Key eksik. Sunucu ayarlarını kontrol edin.")
-                        
-                    genai.configure(api_key=api_key)
-                    # Use generation_config for system prompt in older SDK versions if system_instruction fails, but system_instruction is supported in recent versions
-                    model = genai.GenerativeModel(model_name=model_name, system_instruction=system_prompt)
-                    
-                    formatted_messages = []
-                    for m in req.messages:
-                        formatted_messages.append({"role": "user" if m.role == "user" else "model", "parts": [m.content]})
-                        
-                    response = await model.generate_content_async(formatted_messages, stream=True)
-                    
-                    async for chunk in response:
-                        if chunk.text:
-                            yield f"data: {json.dumps({'text': chunk.text})}\n\n"
-                            await asyncio.sleep(0.01)
-                            
-                else:
-                    # OpenAI / Astra (Pro) fallback
-                    from openai import AsyncOpenAI
-                    
-                    # ai_chat_router.py'deki Pro key veya .env
-                    api_key, base_url = astra_credentials(prefer="openai")   # tek geçit (.env)
-                    
-                    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-                    
-                    messages = []
-                    if system_prompt:
-                        messages.append({"role": "system", "content": system_prompt})
-                    
-                    for m in req.messages:
-                        messages.append({"role": m.role, "content": m.content})
-                        
-                    response = await client.chat.completions.create(
-                        model="cx/gpt-6-astra" if "astra" in model_name else model_name,
-                        messages=messages,
-                        stream=True,
-                        max_tokens=2000
-                    )
-                    
-                    async for chunk in response:
-                        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                            yield f"data: {json.dumps({'text': chunk.choices[0].delta.content})}\n\n"
-                            await asyncio.sleep(0.01)
 
+        async def event_generator():
+            # Zincir: Claude anahtar havuzu -> Gemini Pro/Flash (Astra/OpenAI kaldırıldı). model_name/api_key istemciden gelse de kullanılmaz:
+            # sağlayıcı ve anahtarlar yalnız sunucu .env'inden seçilir.
+            try:
+                messages = [{"role": "system", "content": system_prompt}]
+                messages += [{"role": "assistant" if m.role in ("assistant", "model") else "user", "content": m.content} for m in req.messages]
+                text = await asyncio.to_thread(llm_chat, messages, 2000)
+                for i in range(0, len(text), 120):          # akış biçimini koru (arayüz SSE bekliyor)
+                    yield "data: " + json.dumps({'text': text[i:i + 120]}) + "\n\n"
+                    await asyncio.sleep(0.01)
                 yield "data: [DONE]\n\n"
             except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "quota" in err_msg.lower():
-                    # 429 Fallback Zırhı
-                    fallback_text = "\n\n🚨 [KRİZ MÜHENDİSİ UYARISI]: Ana haberleşme ağı (API) kota sınırına (Hata 429) ulaştı veya Sunucu IP'si kısıtlandı! Lütfen arayüzden 'Gemini' veya diğer kota dostu modelleri seçiniz veya API anahtarınızı güncelleyiniz."
-                    yield f"data: {json.dumps({'text': fallback_text})}\n\n"
-                    yield "data: [DONE]\n\n"
-                else:
-                    yield f"data: {json.dumps({'error': err_msg})}\n\n"
+                yield "data: " + json.dumps({'error': 'LLM zinciri yanıt vermedi: ' + str(e)[:200]}) + "\n\n"
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
         

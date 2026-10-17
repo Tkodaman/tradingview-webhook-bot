@@ -73,18 +73,18 @@ ok("hepsi başarısız + yedek kapalı -> [CLAUDE_ERROR]", out.startswith("[CLAU
 # 5) yedek zincir: tüm anahtarlar beklemedeyken llm_gateway devreye girer
 import services.ai.llm_gateway as gw
 gw_calls = []
-def fake_astra(messages, model=None, max_tokens=2000, timeout=60.0):
+def fake_gemini(messages, model=None, max_tokens=2000, timeout=60.0):
     gw_calls.append(messages)
     return "yedekten yanıt"
-orig = gw.astra_chat
-gw.astra_chat = fake_astra
+orig = gw.gemini_chat
+gw.gemini_chat = fake_gemini
 try:
     a._fallback = True
     out = a.chat("yedek lazım")
-    ok("tüm anahtarlar beklemede -> yedek zincir yanıtlar", out == "yedekten yanıt" and a.last_provider == "yedek:astra", (out, a.last_provider))
+    ok("tüm anahtarlar beklemede -> yedek zincir yanıtlar", out == "yedekten yanıt" and a.last_provider == "yedek:gemini", (out, a.last_provider))
     ok("yedeğe kanıt kartı kuralı iletilir", "KANIT KARTI" in gw_calls[0][0]["content"])
 finally:
-    gw.astra_chat = orig
+    gw.gemini_chat = orig
 
 # 6) 400 (model hatası) anahtarı bekletmez
 def post3(base, key, payload, timeout):
