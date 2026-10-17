@@ -311,8 +311,10 @@ class LearningGovernor:
         new, ev = learn_exit_scales_wrapper(labels, cur_tp, cur_sl)
         self.state["verdicts"]["exit_scales"] = ev
         if new:
-            self._apply("exit_tp_scale", cur_tp, new[0], ev, now)
-            self._apply("exit_sl_scale", cur_sl, new[1], ev, now)
+            if new[0] != cur_tp:                      # yalnız DEĞİŞEN ölçek yazılır/loglanır ('1.0 -> 1.0' gürültüsü yok)
+                self._apply("exit_tp_scale", cur_tp, new[0], ev, now)
+            if new[1] != cur_sl:
+                self._apply("exit_sl_scale", cur_sl, new[1], ev, now)
             decisions.append(f"exit_scales {cur_tp}/{cur_sl}->{new[0]}/{new[1]}")
 
     # ── kendi kendini denetleme ─────────────────────────────────────────────────────────────────
