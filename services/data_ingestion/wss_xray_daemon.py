@@ -8,7 +8,9 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-import websockets
+import urllib.request   # noqa: F401  (ortak modüller İŞ PARÇACIKLARI başlamadan yüklenir: evren eşitleme iş parçacığı `urllib.request`,
+import requests          # noqa: F401  geçmiş doldurma işçileri `requests` içe aktarırken http.client/email modül kilidinde KİLİTLENİYORDU;
+import websockets        #            daemon 15 Eki 13:25'ten beri veri yazmıyordu, X-Ray iki gün boyunca yoktu)
 from collections import defaultdict
 from core.logger import logger
 from services.data_ingestion.asset_universe_manager import asset_universe_manager
@@ -20,6 +22,30 @@ CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wss_xray_
 xray_data = defaultdict(lambda: {"taker_buy": 0.0, "total": 0.0, "last_update": 0, "kline_history": [], "current_kline_t": 0})
 
 REST_BASE = "https://data-api.binance.vision/api/v3"
+
+# İLERLEME BEKÇİSİ (dovudo/tradingview-websocket sağlık izleyicisinden uyarlandı): süreç "online" görünüp hiçbir şey yapmıyorsa
+# (17 Eki: modül içe aktarma kilitlenmesi, iki gün sessiz) pm2'nin göremediği takılmayı bu bekçi görür ve süreci sonlandırır; pm2 yeniden başlatır.
+# İş parçacığı tabanlıdır: olay döngüsü kilitlense de çalışır.
+STALL_LIMIT_S = 300.0
+_last_progress = time.time()
+
+
+def _touch() -> None:
+    global _last_progress
+    _last_progress = time.time()
+
+
+def stalled(last_progress: float, now: float, limit: float = STALL_LIMIT_S) -> bool:
+    """SAF: son ilerlemeden bu yana `limit` saniyeden fazla geçtiyse takılmıştır."""
+    return (now - last_progress) > limit
+
+
+def _watchdog_thread() -> None:
+    while True:
+        time.sleep(30.0)
+        if stalled(_last_progress, time.time()):
+            logger.error(f"[WSS DAEMON] {STALL_LIMIT_S:.0f} sn'dir ilerleme yok (takılma): süreç sonlandırılıyor, pm2 yeniden başlatacak.")
+            os._exit(3)
 
 
 def _backfill_one(sym_upper: str) -> bool:
@@ -62,6 +88,7 @@ async def binance_xray_stream():
     
     while True:
         try:
+            _touch()
             # Dinamik Binance Evrenini Senkronize Et
             asset_universe_manager._refresh_dynamic_binance_universe()
             raw_universe = getattr(asset_universe_manager, "master_crypto_universe", [])
@@ -97,7 +124,9 @@ async def binance_xray_stream():
                         logger.info("[WSS DAEMON] Yeni roketler için dinamik WSS tüneli güncelleniyor...")
                         break
 
-                    response = await websocket.recv()
+                    # Kline akışı saniyeler içinde gelir; 90 sn sessizlik = ölü bağlantı -> TimeoutError -> dıştaki except yeniden bağlanır
+                    response = await asyncio.wait_for(websocket.recv(), timeout=90.0)
+                    _touch()
                     data = json.loads(response)
                     
                     if "data" in data and "k" in data["data"]:
@@ -197,6 +226,8 @@ def _dump_to_cache():
     os.replace(tmp, CACHE_FILE)
 
 if __name__ == "__main__":
+    import threading
+    threading.Thread(target=_watchdog_thread, daemon=True, name="WssWatchdog").start()
     try:
         asyncio.run(binance_xray_stream())
     except KeyboardInterrupt:

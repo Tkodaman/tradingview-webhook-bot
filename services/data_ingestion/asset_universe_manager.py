@@ -1,5 +1,8 @@
+import json
 import time
 import random
+import urllib.request   # MODÜL DÜZEYİNDE: evren eşitleme iş parçacığı ilk kez içe aktarırsa, aynı anda `import requests` yapan iş parçacıklarıyla
+                        # http.client/email modül kilitlerinde KİLİTLENİR (17 Eki: WSS daemon iki gün veri yazmadı). Ortak modüller başta yüklenir.
 from typing import List, Dict
 
 class AssetUniverseManager:
