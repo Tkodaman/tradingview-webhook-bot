@@ -39,6 +39,7 @@
         'Olasılık alanında başabaşın üstünde kaç aday var, veto doğru mu çalışıyor?',
         'Onay bekleyen kararları önem sırasına koy; her biri için gerekçe ve risk söyle. Gerçek parayı etkileyenleri ayrıca belirt.',
         'Ölçek ve giriş kolları ne söylüyor? Hangi kol umut veriyor, hangisi elendi, dış örnek ve gün sayısı yeterli mi? n ve t ile açıkla.',
+        'Yol radarı ve laboratuvarı ne diyor? ≥%4 yükselişten önce hangi öncüller testte de tuttu, radar kontrolden iyi mi? n, t ve gün ile söyle.',
     ];
     let charts = [], timer = null, last = null;
 
@@ -149,6 +150,9 @@
     <section class="pi-sec"><div class="pi-sechead"><h3>📐 Ölçek &amp; giriş kolları — arena seçimleri gerçek 5 dk mumlarla yeniden oynatıldı</h3>
       <button class="pi-ask" type="button" data-q="8">🤖 Co-Pilot'a sor</button></div>
       <div id="piArms"></div></section>
+    <section class="pi-sec"><div class="pi-sechead"><h3>🚀 Yol (≥%4) Ar-Ge — yükselişten ÖNCE ne görünüyor? Laboratuvar (zamanda ayrık) + radar (ileriye dönük kâğıt)</h3>
+      <button class="pi-ask" type="button" data-q="9">🤖 Co-Pilot'a sor</button></div>
+      <div id="piRunway"></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>Olasılık alanı — P(TP önce) ile başabaş için gereken olasılık</h3>
       <button class="pi-ask" type="button" data-q="6">🤖 Co-Pilot'a sor</button></div>
       <div class="pi-row2"><div class="pi-scatter"><canvas id="piPfCanvas" aria-label="Olasılık alanı saçılımı"></canvas></div><div id="piPfStats"></div></div></section>
@@ -499,6 +503,41 @@
               <td>${vb(a.forward)}</td><td>${a.days ?? '—'}${a.forward_days ? ' / dış ' + a.forward_days : ''}</td><td>${esc(a.candidate)}</td></tr>`).join('') + '</table>';
     }
 
+    // ── Yol (≥%4) Ar-Ge ──
+    function renderRunway(rw) {
+        const el = document.getElementById('piRunway');
+        if (!rw) { el.innerHTML = '<div class="pi-note">Rapor yok.</div>'; return; }
+        const L = rw.lab || {}, r = rw.radar || {}, k = rw.control || {};
+        const hp = (x) => (typeof x === 'number') ? '%' + (x * 100).toFixed(1) : '—';
+        const st = (o) => o && o.n ? `isabet ${hp(o.hit)} · net ${pct(o.net_mean)} · n=${o.n} · t=${o.t ?? '—'}${o.days ? ' · ' + o.days + ' gün' : ''}` : '—';
+        let lab = '<div class="pi-note">Laboratuvar henüz koşmadı (günde bir; ilk koşu kurulumdan birkaç dakika sonra).</div>';
+        if (L.ok) {
+            const rg = L.by_regime || {};
+            const feats = (L.features || []).map((f) => `<tr><td>${esc(f.label)}</td><td>${f.best_bucket + 1}/${(f.keys || []).length}</td>
+                <td>×${f.best_train_lift ?? '—'}</td><td>×${f.best_test_lift ?? '—'}</td><td>${f.consistent ? '✅ tutuyor' : '— tutmuyor'}</td></tr>`).join('');
+            const pr = L.top_profile || {};
+            lab = `<div class="pi-stat">
+                <span>Kural</span><b>${esc(L.rule || '')}</b>
+                <span>Evren / dönem / örnek</span><b>${L.symbols} varlık · ${L.days} gün · ${L.n} örnek (test ${L.n_test})</b>
+                <span>Test tabanı (tüm örnekler)</span><b>${st(L.test_all)}</b>
+                <span>Test, puanın en üst %10'u</span><b>${st(L.test_top)}</b>
+                <span>Üst %10 — BTC yukarı / aşağı</span><b>${st((rg['YUKARI'] || {}).top)} / ${st((rg['AŞAĞI'] || {}).top)}</b>
+                <span>Başabaş isabet (kaba)</span><b>${hp(L.breakeven_hit)}</b>
+                <span>Üst %10'un tipik profili</span><b>24 sa getiri %${pr.ret24h ?? '—'} · zirveden %${pr.off_hi24 ?? '—'} aşağıda · hacim ×${pr.vol_ratio ?? '—'} · sıkışma ${pr.squeeze ?? '—'}</b>
+                <span>Hüküm</span><b>${esc(L.verdict || '—')}</b></div>
+              <details><summary>Öncül özellikler — en iyi dilimin kaldıracı (eğitim → test)</summary><table class="pi-tbl"><tr><th>Özellik</th><th>Dilim</th><th>Eğitim</th><th>Test</th><th>Tutarlılık</th></tr>${feats}</table></details>`;
+        }
+        const cands = (rw.candidates || []).map((c) => `<tr><td>${esc(c.sym)}</td><td>${c.score}</td><td>${pct(c.f && c.f.ret24h)}</td><td>${pct(c.f && c.f.off_hi24, false)}</td><td>×${c.f ? Number(c.f.vol_ratio).toFixed(2) : '—'}</td><td>${esc(c.f && c.f.regime)}</td></tr>`).join('');
+        el.innerHTML = lab + `<div class="pi-stat" style="margin-top:10px">
+            <span>Radar (en iyi 5/saat)</span><b>${st(r)}</b>
+            <span>Rastgele kontrol (5/saat)</span><b>${st(k)}</b>
+            <span>Sonuç bekleyen kayıt</span><b>${rw.pending ?? 0}</b>
+            <span>Radar hükmü</span><b>${esc(rw.verdict || '—')}</b></div>
+          <div class="pi-note">Radar bir öneri değil, ölçüm: her saat modelin en iyi adaylarını ve aynı saatten rastgele varlıkları kâğıda yazar, 24 sa sonra gerçek mumla sonuçlar.
+            Kâğıda bağlama için n≥30, |t|≥2, en az 3 gün ve kontrolden iyi olmak gerekir.</div>
+          ${cands ? `<details><summary>Son taramanın ilk 10 adayı (puan sırası)</summary><table class="pi-tbl"><tr><th>Varlık</th><th>Puan</th><th>24 sa</th><th>Zirveden</th><th>Hacim</th><th>Rejim</th></tr>${cands}</table></details>` : ''}`;
+    }
+
     function render(s) {
         destroyCharts();
         const ts = s.ts ? new Date(s.ts * 1000).toLocaleTimeString('tr-TR') : '';
@@ -512,6 +551,7 @@
         renderDecisions(s.decisions || []);
         renderReal(s.real_positions || []);
         renderArms(s.scale_arms);
+        renderRunway(s.runway);
         const wf = document.getElementById('piWaterfall'); wf.innerHTML = '';
         if (typeof window.Chart !== 'function') { wf.innerHTML = '<div class="pi-empty">Grafik kütüphanesi yüklenemedi</div>'; return; }
         waterfall(wf, 'Gölge arena (son 100)', s.waterfall_arena);

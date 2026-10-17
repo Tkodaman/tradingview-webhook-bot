@@ -330,6 +330,11 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
     except Exception:
         out["scale_arms"] = None
     try:
+        from services.engine.runway_lab import runway_radar as _rr
+        out["runway"] = _rr.report()
+    except Exception:
+        out["runway"] = None
+    try:
         from services.engine.feed_health import feed_health
         fh = feed_health.status(now)
         out["feed_health"] = {"ok": fh["ok"], "bad": fh["bad"], "states": {k: v["state"] for k, v in fh["sources"].items()}}
@@ -387,6 +392,15 @@ def thoughts(s: Dict[str, Any]) -> List[Dict[str, str]]:
                     "message": "Dış örnekte ve kabul kuralında POZİTİF kol: " + ", ".join(
                         f"{a['id']} ({a['label']}; n={a['forward']['n']}, net %{a['forward']['net_mean']:+.2f}, t={a['forward']['t']})" for a in acc)
                                + ". Kâğıda bağlama admin onayı bekliyor.", "level": "WARNING"})
+    rw = s.get("runway") or {}
+    rad = rw.get("radar") or {}
+    if rad.get("n", 0) >= 10:
+        ctl = rw.get("control") or {}
+        out.append({"category": "🚀 Yol Radarı",
+                    "message": f"Erken teşhis (≥%4 yol) ileriye dönük kâğıt: radar n={rad['n']} isabet %{rad['hit'] * 100:.0f} net %{rad['net_mean']:+.2f} "
+                               f"(t={rad['t']}, {rad['days']} gün) | rastgele kontrol n={ctl.get('n', 0)} isabet %{(ctl.get('hit') or 0) * 100:.0f} "
+                               f"net %{(ctl.get('net_mean') or 0):+.2f}; hüküm: {rw.get('verdict')}.",
+                    "level": "WARNING" if str(rw.get("verdict", "")).startswith("POZİTİF") else "INFO"})
     return out
 
 
@@ -452,6 +466,11 @@ def context_text(s: Dict[str, Any]) -> str:
     try:
         from services.engine import scale_arms as _SA
         lines += ["", _SA.context_text(s.get("scale_arms"))]
+    except Exception:
+        pass
+    try:
+        from services.engine import runway_lab as _RL
+        lines += ["", _RL.context_text(s.get("runway"))]
     except Exception:
         pass
     try:

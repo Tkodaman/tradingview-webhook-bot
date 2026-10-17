@@ -55,6 +55,28 @@ def test_features_no_lookahead_and_filters():
     assert SA.passes("no_chase", {"ret1h": None}) is None
 
 
+def test_second_generation_filters_levels_and_since():
+    f = {"off_hi24": 2.0, "ret1h": 0.3, "regime": "YUKARI"}
+    assert SA.passes("not_top", f) is True and SA.passes("not_top+regime_up", f) is True
+    assert SA.passes("not_top", {"off_hi24": 0.4, "ret1h": 0.3}) is False, "24 sa zirvesine %1'den yakın = yerel tepe"
+    assert SA.passes("not_top", {"off_hi24": 3.0, "ret1h": 1.5}) is False, "son saat +%1.5 = kovalama"
+    assert SA.passes("not_top+regime_up", {"off_hi24": 2.0, "ret1h": 0.0, "regime": "AŞAĞI"}) is False
+    assert SA.passes("not_top", {"off_hi24": None, "ret1h": 0.0}) is None
+    r4 = next(a for a in SA.ARMS if a["id"] == "R4")
+    assert SA.levels(r4, {}, {"adr": None}) == {"tp": 4.0, "sl": 2.0}, "sabit seviye ADR istemez"
+    res = [{"id": i, "opened_ts": SA.SINCE2 - 3600 if i < 5 else SA.SINCE2 + 3600, "regime": "YUKARI",
+            "arms": {"A0": {"outcome": "TO", "net": -0.1, "gross": 0.3}, "R4": {"outcome": "TP", "net": 3.6, "gross": 4.0}}} for i in range(12)]
+    rep = SA.aggregate(res)
+    r = next(a for a in rep["arms"] if a["id"] == "R4")
+    a0 = next(a for a in rep["arms"] if a["id"] == "A0")
+    assert r["forward"]["n"] == 7 and r["since"] == SA.SINCE2, r
+    assert a0["forward"]["n"] == 12, "1. kuşak kendi FORWARD_FROM'unu korur"
+    e_ms = 30 * 24 * H
+    h1 = bars(0, 30 * 24 + 10, H)
+    ff = SA.features(h1, h1, e_ms)
+    assert ff["off_hi24"] is not None and abs(ff["off_hi24"] - 1.0) < 0.01, ff
+
+
 def test_aggregate_in_out_sample_and_candidate():
     res = []
     for i in range(80):

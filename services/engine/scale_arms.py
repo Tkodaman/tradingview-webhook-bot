@@ -28,6 +28,7 @@ from services.engine.behavior_atlas import adr_at, range_levels
 
 BASE = "https://data-api.binance.vision/api/v3/klines"
 PATH = os.path.join(os.getcwd(), "data", "scale_arms.json")
+SINCE2 = 1792270800                 # 17 Eki 2026 21:00 UTC: 2. kuşak kolların dış örnek başlangıcı
 FORWARD_FROM = 1792263600            # 17 Eki 2026 19:00 UTC: bu andan sonra açılan seçimler dış örnek (kollar bu saatten önce donduruldu)
 COST = 0.40
 EVIDENCE_N, T_SIG = 30, 2.0
@@ -57,6 +58,16 @@ ARMS: List[Dict[str, Any]] = [
     # 17 Eki ilk koşu (13 saatlik örnek, 167 seçim): DIP6 YUKARI dilimi n=37 +%1.59 t=5.4, AŞAĞI n=51 -%1.66 -> tek dalga, dış örnekte sınanır
     {"id": "DIPRG6", "label": "Geri çekilmede gir + BTC 7 g yukarı rejim + 6 sa ölçek", "lv": (0.6, 0.45), "h": 6, "dip": 0.15, "wait": 6,
      "flt": "regime_up"},
+    # 2. kuşak (admin isteği 17 Eki: 'yerel tepeden alma', 'aşağı rejimde azalt', hedef ≥%4 yol). Dış örnek SINCE2'den başlar;
+    # 1. kuşağın dış örneği (FORWARD_FROM) bozulmaz. 'not_top' = 24 sa zirvesinin en az %1 altında VE son 1 sa getirisi ≤ %1.
+    {"id": "NT6", "label": "Yerel tepe değil + 6 sa ölçek", "lv": (0.6, 0.45), "h": 6, "flt": "not_top", "since": SINCE2},
+    {"id": "NTRG6", "label": "Yerel tepe değil + BTC yukarı rejim + 6 sa ölçek", "lv": (0.6, 0.45), "h": 6, "flt": "not_top+regime_up", "since": SINCE2},
+    {"id": "R4", "label": "Hedef %4 / stop %2, 24 sa", "lv": ("fix", 4.0, 2.0), "h": 24, "since": SINCE2},
+    {"id": "R4NT", "label": "Hedef %4 / stop %2 + yerel tepe değil", "lv": ("fix", 4.0, 2.0), "h": 24, "flt": "not_top", "since": SINCE2},
+    {"id": "R4NTRG", "label": "Hedef %4 / stop %2 + yerel tepe değil + BTC yukarı", "lv": ("fix", 4.0, 2.0), "h": 24, "flt": "not_top+regime_up",
+     "since": SINCE2},
+    {"id": "R4DIPRG", "label": "Hedef %4 / stop %2 + geri çekilmede gir + BTC yukarı", "lv": ("fix", 4.0, 2.0), "h": 24, "dip": 0.15, "wait": 6,
+     "flt": "regime_up", "since": SINCE2},
 ]
 ARM_IDS = [a["id"] for a in ARMS]
 ARMS_VERSION = len(ARMS)
@@ -77,13 +88,14 @@ def features(h1: Sequence[Bar], btc_h1: Sequence[Bar], entry_ms: int) -> Dict[st
     """Girişten ÖNCE kapanmış 1 sa mumlardan: ADR14, son 1 sa/24 sa getiri, BTC 4 sa getiri, BTC 7 g rejimi."""
     past = [b for b in h1 if b[0] + 3600_000 <= entry_ms]
     bpast = [b for b in btc_h1 if b[0] + 3600_000 <= entry_ms]
-    f: Dict[str, Optional[float]] = {"adr": None, "ret1h": None, "ret24h": None, "btc4h": None, "regime": None}
+    f: Dict[str, Optional[float]] = {"adr": None, "ret1h": None, "ret24h": None, "btc4h": None, "regime": None, "off_hi24": None}
     if len(past) >= 24 * 7:
         f["adr"] = adr_at(past, len(past) - 1)
     if len(past) >= 2:
         f["ret1h"] = (past[-1][4] / past[-2][4] - 1) * 100.0
     if len(past) >= 25:
         f["ret24h"] = (past[-1][4] / past[-25][4] - 1) * 100.0
+        f["off_hi24"] = (max(b[2] for b in past[-24:]) / past[-1][4] - 1) * 100.0
     if len(bpast) >= 5:
         f["btc4h"] = (bpast[-1][4] / bpast[-5][4] - 1) * 100.0
     if len(bpast) >= 169:
@@ -93,6 +105,8 @@ def features(h1: Sequence[Bar], btc_h1: Sequence[Bar], entry_ms: int) -> Dict[st
 
 def levels(arm: Dict[str, Any], pick: Dict[str, Any], feat: Dict[str, Any]) -> Optional[Dict[str, float]]:
     lv = arm["lv"]
+    if isinstance(lv, tuple) and lv[0] == "fix":
+        return {"tp": float(lv[1]), "sl": float(lv[2])}
     if lv == "pick":
         try:
             tp, sl = float(pick.get("tp0") or pick["tp_pct"]), float(pick.get("sl0") or pick["sl_pct"])
@@ -113,6 +127,13 @@ def passes(flt: Optional[str], feat: Dict[str, Any]) -> Optional[bool]:
     """None = süzgeç ölçülemedi (işlem sayılmaz)."""
     if not flt:
         return True
+    if "+" in flt:
+        parts = [passes(x, feat) for x in flt.split("+")]
+        return None if None in parts else all(parts)
+    if flt == "not_top":
+        if feat.get("off_hi24") is None or feat.get("ret1h") is None:
+            return None
+        return feat["off_hi24"] >= 1.0 and feat["ret1h"] <= 1.0
     if flt == "no_chase":
         return None if feat.get("ret1h") is None else feat["ret1h"] <= 0.0
     if flt == "pullback24":
@@ -223,8 +244,9 @@ def aggregate(results: Sequence[Dict[str, Any]], forward_from: float = FORWARD_F
         traded = [(r, x) for r, x in rows if x.get("outcome") in ("TP", "SL", "TO")]
         def nets(sel):
             return [x["net"] for r, x in sel]
-        ins = [(r, x) for r, x in traded if float(r.get("opened_ts") or 0) < forward_from]
-        fwd = [(r, x) for r, x in traded if float(r.get("opened_ts") or 0) >= forward_from]
+        ff = float(a.get("since") or forward_from)
+        ins = [(r, x) for r, x in traded if float(r.get("opened_ts") or 0) < ff]
+        fwd = [(r, x) for r, x in traded if float(r.get("opened_ts") or 0) >= ff]
         by_rg = {rg: _stats(nets([(r, x) for r, x in traded if r.get("regime") == rg])) for rg in ("YUKARI", "AŞAĞI")}
         pair = [x["net"] - r["arms"]["A0"]["net"] for r, x in traded
                 if r["arms"].get("A0", {}).get("outcome") in ("TP", "SL", "TO")]
@@ -232,7 +254,7 @@ def aggregate(results: Sequence[Dict[str, Any]], forward_from: float = FORWARD_F
         n_all = max(1, len(traded))
         gross = [x["gross"] for _, x in traded]
         out_arms.append({
-            "id": aid, "label": a["label"], "h": a["h"],
+            "id": aid, "label": a["label"], "h": a["h"], "since": a.get("since") or forward_from,
             "all": _stats(nets(traded)), "in_sample": _stats(nets(ins)), "forward": _stats(nets(fwd)), "by_regime": by_rg,
             "gross_mean": round(sum(gross) / len(gross), 3) if gross else None,
             "outcomes_pct": {k: round(100.0 * v / n_all, 1) for k, v in oc.items()},
@@ -240,7 +262,7 @@ def aggregate(results: Sequence[Dict[str, Any]], forward_from: float = FORWARD_F
             "vs_A0": None if aid == "A0" else {"n": len(pair), "diff_mean": round(sum(pair) / len(pair), 3) if pair else None,
                                                 "t": t_stat(pair)},
             "days": _days(traded), "forward_days": _days(fwd),
-            "candidate": _candidate(nets(ins), nets(fwd), by_rg, _days(fwd), regime_only=a.get("flt") == "regime_up"),
+            "candidate": _candidate(nets(ins), nets(fwd), by_rg, _days(fwd), regime_only="regime_up" in str(a.get("flt") or "")),
         })
     act = [float(r["actual_net"]) for r in results if r.get("actual_net") is not None]
     return {"n_picks": len(results), "forward_from": forward_from, "cost": COST, "rule": f"hüküm n>={EVIDENCE_N} ve |t|>={T_SIG:g}; "

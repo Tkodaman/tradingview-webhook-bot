@@ -22,6 +22,7 @@ CONCEPTS = [
     ("services/engine/profit_insights.py", "Kâr teşhisi (şelale, huni, kanıt sayacı)", "Kâr"),
     ("services/engine/scale_arms.py", "Ölçek & giriş kolları (arena yeniden oynatma)", "Kâr"),
     ("services/engine/asset_advisor.py", "Varlık danışmanı (SL/TP önerisi, AL/BEKLE/ALMA)", "Kâr"),
+    ("services/engine/runway_lab.py", "Yol laboratuvarı ve radarı (≥%4 erken teşhis Ar-Ge'si)", "Kâr"),
     ("services/engine/behavior_atlas.py", "Davranış atlası ve olasılık alanı", "Seçim"),
     ("services/engine/dynamic_bands.py", "Dinamik bant (varlığa göre eşik ölçeği)", "Seçim"),
     ("services/engine/chase_filter.py", "Kovalama filtresi", "Seçim"),

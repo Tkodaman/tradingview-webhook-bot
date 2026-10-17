@@ -1,0 +1,119 @@
+"""Yol laboratuvarı + radar testleri (düz assert): python tests/test_runway_lab.py"""
+import json
+import os
+import random
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ["USE_POSTGRES"] = "false"
+os.environ["FEED_HEALTH_NO_THREAD"] = "1"
+
+from services.engine import runway_lab as RL
+
+H = 3600_000
+
+
+def series(n, seed=1, px=100.0, vol=0.01, t0=0):
+    rnd = random.Random(seed)
+    out, c = [], px
+    for i in range(n):
+        o = c
+        c = max(0.01, c * (1 + rnd.gauss(0, vol)))
+        out.append([t0 + i * H, o, max(o, c) * (1 + abs(rnd.gauss(0, vol / 2))), min(o, c) * (1 - abs(rnd.gauss(0, vol / 2))), c, 1000.0 + rnd.random() * 500])
+    return out
+
+
+def test_features_no_lookahead():
+    btc = series(24 * 30, seed=7)
+    a = series(24 * 30, seed=3)
+    bidx = RL.btc_index(btc)
+    i = 24 * 20
+    f1 = RL.features(a, i, btc, bidx)
+    a2 = [list(b) for b in a]
+    for b in a2[i + 1:]:
+        b[2] *= 3; b[4] *= 3              # gelecek değişse de özellik değişmemeli
+    assert f1 == RL.features(a2, i, btc, bidx)
+    assert set(RL.FEATS) <= set(f1) and f1["regime"] in ("YUKARI", "AŞAĞI") and f1["off_hi24"] >= 0 and 0 <= f1["pos24"] <= 1
+    assert RL.features(a, 10, btc, bidx) is None
+
+
+def test_outcome_and_breakeven():
+    bars = [[i * H, 100, 100.5, 99.5, 100, 1] for i in range(30)]
+    assert RL.outcome(bars, 0) == ("TO", round(0.0 - RL.COST, 4))
+    bars[5] = [5 * H, 100, 104.5, 99.5, 104, 1]
+    assert RL.outcome(bars, 0) == ("TP", round(4.0 - RL.COST, 4))
+    assert abs(RL.breakeven_hit() - (2.4 / 6.0)) < 1e-9
+
+
+def test_fit_score_and_evaluate_find_planted_signal_out_of_sample():
+    rnd = random.Random(5)
+    samples = []
+    for k in range(4000):
+        vr = rnd.random() * 3
+        hit = rnd.random() < (0.55 if vr > 2.4 else 0.15)          # gerçek öncül: yüksek hacim oranı
+        f = {x: rnd.gauss(0, 1) for x in RL.FEATS}
+        f["vol_ratio"] = vr
+        f["regime"] = "YUKARI" if k % 2 else "AŞAĞI"
+        samples.append({"ts": 1_700_000_000 + k * 3600, "sym": "X", "f": f, "o": "TP" if hit else rnd.choice(["SL", "TO"]),
+                        "net": 3.6 if hit else -1.2})
+    rep = RL.evaluate(samples)
+    assert rep["ok"] and rep["n_train"] < rep["n"] and rep["n_test"] > 1000
+    top_feat = rep["features"][0]
+    assert top_feat["feat"] == "vol_ratio" and top_feat["consistent"], top_feat
+    assert rep["test_top"]["hit"] > rep["test_all"]["hit"] * 1.5, rep["test_top"]
+    assert rep["verdict"].startswith("POZİTİF"), rep["verdict"]
+    # sinyal yoksa: üst dilim tabandan iyi değil -> pozitif hüküm verilmez
+    flat = [dict(s, o="TP" if rnd.random() < 0.2 else "SL", net=0) for s in samples]
+    for s in flat:
+        s["net"] = 3.6 if s["o"] == "TP" else -2.4
+    assert not RL.evaluate(flat)["verdict"].startswith("POZİTİF")
+    assert RL.evaluate(samples[:100])["ok"] is False
+
+
+def test_radar_scan_resolve_report_with_fake_exchange():
+    now_s = 1_800_000_000
+    t0 = (now_s - 20 * 86400) * 1000 // H * H
+    data = {s: series(24 * 22, seed=i + 1, t0=t0) for i, s in enumerate(["BTCUSDT", "AAAUSDT", "BBBUSDT", "CCCUSDT", "USDCUSDT"])}
+
+    def fake_get(url):
+        if "ticker/24hr" in url:
+            return [{"symbol": s, "quoteVolume": "1000", "lastPrice": "1"} for s in data]
+        sym = url.split("symbol=")[1].split("&")[0]
+        st = int(url.split("startTime=")[1].split("&")[0]) if "startTime=" in url else 0
+        return [[b[0], b[1], b[2], b[3], b[4], 0, 0, b[5]] for b in data[sym] if b[0] >= st][:1000]
+
+    d = tempfile.mkdtemp()
+    lab = {"ok": True, "threshold": -99.0, "model": {"base": 0.2, "feats": {"ret1h": {"edges": [0.0], "keys": ["0", "1"], "ll": [0.0, 0.5]}}}}
+    json.dump(lab, open(os.path.join(d, "lab.json"), "w"))
+    rr = RL.RunwayRadar(lab_path=os.path.join(d, "lab.json"), path=os.path.join(d, "radar.json"), get=fake_get)
+    import time as _t
+    real = _t.time
+    try:
+        _t.time = lambda: now_s - 2 * 86400            # tarama 2 gün önce: sonuçlanabilir
+        rows = rr.scan(now_s - 2 * 86400)
+        syms = {r["sym"] for r in rows}
+        assert "USDCUSDT" not in syms, "sabit coin evrene girmez"
+        assert any(r["kind"] == "RADAR" for r in rows) and all(r["kind"] in ("RADAR", "KONTROL") for r in rows)
+        _t.time = lambda: now_s
+        rr.resolve(now_s)
+    finally:
+        _t.time = real
+    rep = rr.report()
+    assert rep["radar"]["n"] + rep["control"]["n"] >= 1 and rep["verdict"] == "kanıt yok", rep
+    assert "Radar" in RL.context_text(rep)
+
+
+if __name__ == "__main__":
+    fails = 0
+    for k, v in list(globals().items()):
+        if k.startswith("test_") and callable(v):
+            try:
+                v()
+                print("OK  ", k)
+            except AssertionError as e:
+                fails += 1
+                print("FAIL", k, e)
+    print("hata:", fails)
+    sys.exit(1 if fails else 0)

@@ -768,6 +768,17 @@ async def startup_accountability_check():
             
     asyncio.create_task(delayed_sync())
 
+@app.on_event("startup")
+async def startup_research_loops():
+    # Ar-Ge döngüleri (yalnız ölçüm + kâğıt kaydı; emir/ayar değiştirmez): yol laboratuvarı günde bir, yol radarı saatte bir,
+    # ölçek kolları 6 saatte bir (services/engine/runway_lab.py, scale_arms.py)
+    try:
+        from services.engine.runway_lab import runway_radar
+        runway_radar.start()
+    except Exception as e:
+        print(f"[YOL RADARI] başlatılamadı: {e}")
+
+
 # Register Routers
 app.include_router(webhook_router)
 app.include_router(websocket_router)
