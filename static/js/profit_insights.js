@@ -12,7 +12,9 @@
         surface: '#111827', card: '#0b1220', border: '#1f2a3d',
         text: '#e5e7eb', text2: '#a3adbd', muted: '#6b7685',
         pos: '#3987e5', neg: '#e66767', series: '#3987e5', grid: 'rgba(148,163,184,0.12)',
-        good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', neutral: '#6b7685',
+        good: '#0ca30c', warning: '#fab219', serious: '#ec835a', critical: '#d03b3b', neutral: '#6b7685',
+        // iki kategorili saçılımlar (kazanan/kaybeden, veto değil/veto): kategorik slot 1-2 (koyu), --pairs all doğrulandı (CVD ΔE 26.8)
+        cat1: '#3987e5', cat2: '#d95926', vetoShade: 'rgba(230,103,103,0.10)', ref: 'rgba(163,173,189,0.55)',
     };
     const VERDICT = {
         'pozitif': { icon: '✅', color: C.good, label: 'pozitif' },
@@ -33,6 +35,9 @@
         'Karar hunisinde en çok hangi aşama eliyor ve bu eleme doğru mu?',
         'Hangi hipotez kanıtlandı, hangisi için kaç işlem daha gerekiyor?',
         'Maliyeti düşürmek için ne yapabiliriz? Ölçülen ile varsayılanı ayır.',
+        'MAE/MFE dağılımına göre sorun giriş zamanlamasında mı, çıkış kuralında mı? Yüzdelerle ve n ile açıkla.',
+        'Olasılık alanında başabaşın üstünde kaç aday var, veto doğru mu çalışıyor?',
+        'Onay bekleyen kararları önem sırasına koy; her biri için gerekçe ve risk söyle. Gerçek parayı etkileyenleri ayrıca belirt.',
     ];
     let charts = [], timer = null, last = null;
 
@@ -79,6 +84,28 @@
 .pi-tbl{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
 .pi-tbl th,.pi-tbl td{border-top:1px solid ${C.border};padding:4px 6px;text-align:left;color:${C.text2}}
 .pi-tbl th{color:${C.text}} details summary{cursor:pointer;color:${C.text2};font-size:12px;margin-top:8px}
+.pi-scatter{position:relative;height:300px}
+.pi-stat{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12.5px;color:${C.text2};align-content:start}
+.pi-stat b{color:${C.text};font-weight:600;text-align:right}
+.pi-dec{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:8px 0;border-top:1px solid ${C.border}}
+.pi-dec:first-child{border-top:none}
+.pi-dec .t{font-size:13px;color:${C.text};font-weight:600} .pi-dec .w{font-size:12px;color:${C.text2};margin-top:2px;line-height:1.45}
+.pi-dec .acts{display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end}
+.pi-dec .acts button{background:#1e293b;color:${C.text};border:1px solid #334155;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer}
+.pi-dec .acts button:hover{border-color:${C.series}}
+.pi-money{font-size:11px;color:${C.text};border:1px solid ${C.critical};border-radius:4px;padding:0 5px;margin-left:6px}
+.pi-card{padding:8px 0;border-top:1px solid ${C.border}} .pi-card:first-child{border-top:none}
+.pi-track{position:relative;height:34px;margin:22px 8px 18px}
+.pi-track .line{position:absolute;left:0;right:0;top:15px;height:4px;background:#1f2a3d;border-radius:2px}
+.pi-track .mk{position:absolute;top:6px;width:2px;height:22px;transform:translateX(-1px)}
+.pi-track .mk span{position:absolute;white-space:nowrap;font-size:11px;color:${C.text2};transform:translateX(-50%);left:1px}
+.pi-track .mk.up span{top:-16px} .pi-track .mk.dn span{top:24px}
+.pi-track .now{position:absolute;top:9px;width:14px;height:14px;border-radius:50%;transform:translateX(-7px);border:2px solid ${C.surface}}
+#piBalloon{position:fixed;right:14px;bottom:70px;z-index:1000000;min-width:22px;height:22px;padding:0 6px;border-radius:11px;
+  background:${C.critical};color:#fff;font:700 12px/22px system-ui,sans-serif;text-align:center;cursor:pointer;display:none;
+  box-shadow:0 0 0 2px ${C.surface}}
+#piBalloonTip{position:fixed;right:84px;bottom:66px;z-index:1000000;max-width:360px;background:${C.card};color:${C.text};
+  border:1px solid ${C.border};border-radius:8px;padding:8px 10px;font-size:12px;display:none;line-height:1.45}
 `;
         document.head.appendChild(st);
     }
@@ -104,12 +131,23 @@
   <div class="pi-feed" id="piFeed"></div>
   <div class="pi-chips" id="piQuick"></div>
   <div class="pi-grid">
+    <section class="pi-sec"><div class="pi-sechead"><h3>🗳️ Onay bekleyen kararlar — onay yalnız kaydedilir, otomatik uygulanmaz</h3>
+      <button class="pi-ask" type="button" data-q="7">🤖 Co-Pilot'a sor</button></div>
+      <div id="piDecisions"></div></section>
+    <section class="pi-sec"><div class="pi-sechead"><h3>Gerçek Binance TR pozisyonları</h3></div>
+      <div id="piReal"></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>Kâr şelalesi — brüt getiri, maliyet, net</h3>
       <button class="pi-ask" type="button" data-q="1">🤖 Co-Pilot'a sor</button></div>
       <div class="pi-row3" id="piWaterfall"></div><div class="pi-note" id="piCostSrc"></div><div id="piWfTable"></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>Karar hunisi — adaylar hangi aşamada eleniyor?</h3>
       <button class="pi-ask" type="button" data-q="2">🤖 Co-Pilot'a sor</button></div>
       <div class="pi-row2" id="piFunnel"></div><div id="piFnTable"></div></section>
+    <section class="pi-sec"><div class="pi-sechead"><h3>Giriş/çıkış teşhisi (MAE/MFE) — hedefe yaklaşıyor mu, önce ters mi gidiyor?</h3>
+      <button class="pi-ask" type="button" data-q="5">🤖 Co-Pilot'a sor</button></div>
+      <div class="pi-row2"><div class="pi-scatter"><canvas id="piMaeCanvas" aria-label="MAE/MFE saçılımı"></canvas></div><div id="piMaeStats"></div></div></section>
+    <section class="pi-sec"><div class="pi-sechead"><h3>Olasılık alanı — P(TP önce) ile başabaş için gereken olasılık</h3>
+      <button class="pi-ask" type="button" data-q="6">🤖 Co-Pilot'a sor</button></div>
+      <div class="pi-row2"><div class="pi-scatter"><canvas id="piPfCanvas" aria-label="Olasılık alanı saçılımı"></canvas></div><div id="piPfStats"></div></div></section>
     <section class="pi-sec"><div class="pi-sechead"><h3>Kanıt sayacı — hüküm için n ≥ 30 ve |t| ≥ 2</h3>
       <button class="pi-ask" type="button" data-q="3">🤖 Co-Pilot'a sor</button></div>
       <div id="piEvidence"></div></section>
@@ -150,6 +188,7 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             last = await r.json();
             render(last);
+            balloon(last);
         } catch (e) {
             document.getElementById('piStamp').textContent = 'Veri alınamadı: ' + e.message;
         }
@@ -246,6 +285,191 @@
         }));
     }
 
+    // ── Onay bekleyen kararlar ──
+    const DEC_STATUS = {
+        'BEKLİYOR': { icon: '⏳', color: C.warning }, 'ERTELENDİ': { icon: '⏸️', color: C.neutral },
+        'ONAYLANDI': { icon: '✅', color: C.good }, 'REDDEDİLDİ': { icon: '⛔', color: C.critical },
+    };
+
+    async function decide(id, action) {
+        let note = '';
+        if (action === 'approve' || action === 'reject') {
+            note = window.prompt(action === 'approve' ? 'Onay notu (isteğe bağlı):' : 'Ret gerekçesi (isteğe bağlı):', '') ?? null;
+            if (note === null) return;                     // vazgeçti
+        }
+        try {
+            const r = await fetch(`/api/analytics/decisions/${encodeURIComponent(id)}`, {
+                method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, note: note || '' }),
+            });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            load();
+        } catch (e) { window.alert('Karar kaydedilemedi: ' + e.message); }
+    }
+
+    function renderDecisions(items) {
+        const el = document.getElementById('piDecisions');
+        if (!items.length) { el.innerHTML = '<div class="pi-note">Bekleyen karar yok.</div>'; return; }
+        const order = { 'BEKLİYOR': 0, 'ERTELENDİ': 1, 'ONAYLANDI': 2, 'REDDEDİLDİ': 3 };
+        el.innerHTML = items.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9)).map((it) => {
+            const st = DEC_STATUS[it.status] || DEC_STATUS['BEKLİYOR'];
+            const h = (it.history || []).slice(-1)[0];
+            const last = h ? ` · son işlem ${new Date(h.ts * 1000).toLocaleString('tr-TR')}${h.note ? ': ' + esc(h.note) : ''}` : '';
+            const open = it.status === 'BEKLİYOR' || it.status === 'ERTELENDİ';
+            return `<div class="pi-dec"><div><div class="t">${esc(it.title)}${it.real_money ? '<span class="pi-money">GERÇEK PARA</span>' : ''}</div>
+                <div class="w">${esc(it.why)}<br>Risk: ${esc(it.risk)}</div>
+                <div class="w"><span class="pi-badge"><b style="background:${st.color}"></b>${st.icon} ${esc(it.status)}</span>${last}</div></div>
+              <div class="acts"><button type="button" data-a="why" data-id="${esc(it.id)}">🤖 Gerekçe</button>${open
+                ? `<button type="button" data-a="approve" data-id="${esc(it.id)}">✅ Onayla</button><button type="button" data-a="reject" data-id="${esc(it.id)}">⛔ Reddet</button><button type="button" data-a="defer" data-id="${esc(it.id)}">⏸️ Ertele</button>`
+                : `<button type="button" data-a="reopen" data-id="${esc(it.id)}">↩︎ Yeniden aç</button>`}</div></div>`;
+        }).join('');
+        el.querySelectorAll('button[data-a]').forEach((b) => b.addEventListener('click', () => {
+            const it = items.find((x) => x.id === b.dataset.id);
+            if (b.dataset.a === 'why') {
+                ask(`Onay bekleyen karar: "${it.title}". Gerekçe: ${it.why} Risk: ${it.risk}. Bunu onaylamalı mıyım? Kanıta dayalı, artı/eksi ve önerini kısa söyle.` +
+                    (it.real_money ? ' Bu karar GERÇEK PARAYI etkiler; buna göre temkinli değerlendir.' : ''));
+            } else decide(it.id, b.dataset.a);
+        }));
+    }
+
+    // ── Gerçek TR pozisyon kartı: aralık çubuğu (yedek stop, stop, giriş, anlık fiyat, hedef) ──
+    function renderReal(cards) {
+        const el = document.getElementById('piReal');
+        if (!cards.length) { el.innerHTML = '<div class="pi-note">Açık gerçek pozisyon yok.</div>'; return; }
+        const f = (v) => (typeof v === 'number' && isFinite(v)) ? Number(v.toPrecision(6)).toString() : '—';
+        el.innerHTML = cards.map((c) => {
+            const vals = [c.backup_stop, c.sl, c.entry, c.price, c.tp].filter((v) => typeof v === 'number' && v > 0);
+            const lo = Math.min(...vals) * 0.997, hi = Math.max(...vals) * 1.003;
+            const at = (v) => `${((v - lo) / (hi - lo) * 100).toFixed(2)}%`;
+            const mk = (v, col, lab, cls) => (typeof v === 'number' && v > 0)
+                ? `<div class="mk ${cls}" style="left:${at(v)};background:${col}"><span>${lab} ${c.currency}${f(v)}</span></div>` : '';
+            const nowCol = c.price != null && c.price >= c.entry ? C.pos : C.neg;
+            const ts = !c.time_stop_applies ? 'zaman stopu uygulanmaz (kâr kilidi / iz sürücü)'
+                : (c.time_stop_due ? '⏳ zaman stopu tetiklendi' : (c.time_stop_left_h != null ? `zaman stopuna ${c.time_stop_left_h} sa` : 'zaman stopu ölçülemedi'));
+            return `<div class="pi-card"><div class="pi-sechead"><b>${esc(c.symbol)}</b>
+                <span class="pi-sub">fiyat ${c.currency}${f(c.price)} · ${pct(c.pnl_pct)} · ${c.age_h != null ? c.age_h + ' sa açık' : 'yaş ölçülemedi'} · ${ts}</span></div>
+              <div class="pi-track" role="img" aria-label="${esc(c.symbol)} aralık: yedek stop ${f(c.backup_stop)}, stop ${f(c.sl)}, giriş ${f(c.entry)}, fiyat ${f(c.price)}, hedef ${f(c.tp)}">
+                <div class="line"></div>
+                ${mk(c.backup_stop, C.critical, '🛡️ borsa stopu', 'dn')}${mk(c.sl, C.serious, '■ stop', 'up')}
+                ${mk(c.entry, C.text2, 'giriş', 'dn')}${mk(c.tp, C.good, '● hedef', 'up')}
+                ${c.price ? `<div class="now" style="left:${at(c.price)};background:${nowCol}" title="anlık ${f(c.price)}"></div>` : ''}
+              </div></div>`;
+        }).join('');
+    }
+
+    // Referans çizgileri (stop=1, hedef=1, köşegen, veto gölgesi) — veri işaretlerinin ALTINDA çizilir
+    const refLines = {
+        id: 'piRef',
+        beforeDatasetsDraw(chart, _a, o) {
+            const { ctx, chartArea: a, scales: { x, y } } = chart;
+            ctx.save();
+            if (o.diagonal) {                              // olasılık alanı: köşegenin altı = beklenen değer negatif (veto bölgesi)
+                ctx.fillStyle = C.vetoShade;
+                ctx.beginPath(); ctx.moveTo(x.getPixelForValue(0), y.getPixelForValue(0));
+                ctx.lineTo(x.getPixelForValue(1), y.getPixelForValue(1)); ctx.lineTo(x.getPixelForValue(1), y.getPixelForValue(0)); ctx.closePath(); ctx.fill();
+                ctx.strokeStyle = C.ref; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(x.getPixelForValue(0), y.getPixelForValue(0)); ctx.lineTo(x.getPixelForValue(1), y.getPixelForValue(1)); ctx.stroke();
+                ctx.setLineDash([]); ctx.fillStyle = C.text2; ctx.font = '11px system-ui, sans-serif';
+                ctx.fillText('başabaş çizgisi', x.getPixelForValue(0.62) + 4, y.getPixelForValue(0.62) - 6);
+                ctx.fillText('veto bölgesi (beklenen değer < 0)', x.getPixelForValue(0.55), y.getPixelForValue(0.08));
+            }
+            (o.vlines || []).forEach(([v, lab]) => {
+                const px = x.getPixelForValue(v);
+                ctx.strokeStyle = C.ref; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
+                ctx.setLineDash([]); ctx.fillStyle = C.text2; ctx.font = '11px system-ui, sans-serif'; ctx.fillText(lab, px + 4, a.top + 12);
+            });
+            (o.hlines || []).forEach(([v, lab]) => {
+                const py = y.getPixelForValue(v);
+                ctx.strokeStyle = C.ref; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
+                ctx.setLineDash([]); ctx.fillStyle = C.text2; ctx.font = '11px system-ui, sans-serif'; ctx.fillText(lab, a.right - ctx.measureText(lab).width - 4, py - 4);
+            });
+            ctx.restore();
+        },
+    };
+
+    const dot = (color) => ({ backgroundColor: color, borderColor: C.card, borderWidth: 1.5, pointRadius: 4, pointHoverRadius: 6, pointHitRadius: 8 });
+
+    function maeChart(m) {
+        const st = document.getElementById('piMaeStats'), cv = document.getElementById('piMaeCanvas');
+        if (!m || !m.n) { st.innerHTML = '<div class="pi-empty">Veri yok</div>'; cv.parentElement.style.display = 'none'; return; }
+        cv.parentElement.style.display = '';
+        const win = m.points.filter((p) => p.win), loss = m.points.filter((p) => !p.win);
+        charts.push(new Chart(cv, {
+            type: 'scatter',
+            data: { datasets: [
+                { label: `Kazanan (${win.length})`, data: win, ...dot(C.cat1) },
+                { label: `Kaybeden (${loss.length})`, data: loss, ...dot(C.cat2) },
+            ] },
+            options: {
+                responsive: true, maintainAspectRatio: false, animation: false,
+                plugins: {
+                    legend: { labels: { color: C.text2, usePointStyle: true, boxWidth: 8 } },
+                    piRef: { vlines: [[1, 'stop seviyesi']], hlines: [[1, 'hedef'], [0.25, 'hedefin çeyreği']] },
+                    tooltip: { callbacks: { label: (ctx) => {
+                        const p = ctx.raw;
+                        return [`${p.sym || ''} ${p.out || ''}`, `en kötü an (MAE) %${p.mae} → stopun %${Math.round(p.x * 100)}'i`,
+                                `en iyi an (MFE) %${p.mfe} → hedefin %${Math.round(p.y * 100)}'i`, `net ${pct(p.net)}`];
+                    } } },
+                },
+                scales: {
+                    x: { min: 0, max: 1.6, title: { display: true, text: 'Stop yönünde gidilen yol (|MAE| / stop mesafesi)', color: C.text2 },
+                         grid: { color: C.grid }, ticks: { color: C.muted, callback: (v) => Math.round(v * 100) + '%' } },
+                    y: { min: 0, max: 1.6, title: { display: true, text: 'Hedefe gidilen yol (MFE / hedef mesafesi)', color: C.text2 },
+                         grid: { color: C.grid }, ticks: { color: C.muted, callback: (v) => Math.round(v * 100) + '%' } },
+                },
+            },
+            plugins: [refLines],
+        }));
+        st.innerHTML = `<div class="pi-stat">
+          <span>İşlem sayısı (gölge arena)</span><b>${m.n}</b>
+          <span>Hedefin çeyreğine bile varmayan</span><b>%${m.never_close_pct}</b>
+          <span>Önce stop yönüne yarı yol gidip hedefe gitmeyen</span><b>%${m.adverse_first_pct}</b>
+          <span>Hedefin yarısına varan</span><b>%${m.reached_half_pct}</b>
+          <span>Yarı yola varıp yine kaybeden (çıkış sorunu)</span><b>%${m.gave_back_pct}</b>
+          <span>Medyan MFE / MAE</span><b>%${m.median_mfe_pct} / %${m.median_mae_pct}</b></div>
+          <div class="pi-note">Noktalar hedef ve stop mesafesine oranlanmıştır; 100% çizgisi stop/hedef seviyesidir. Sol altta yoğunlaşma = hareket yok; sağda = önce ters;
+          üstte ama turuncu = hedefe yaklaşıp kaybetti (çıkış kuralı). Ölçek %160'ta kesilir.</div>`;
+    }
+
+    function pfChart(pf) {
+        const st = document.getElementById('piPfStats'), cv = document.getElementById('piPfCanvas');
+        if (!pf || !pf.n) { st.innerHTML = '<div class="pi-empty">Canlı adaylarda olasılık alanı verisi yok</div>'; cv.parentElement.style.display = 'none'; return; }
+        cv.parentElement.style.display = '';
+        const ok = pf.points.filter((p) => !p.veto), vt = pf.points.filter((p) => p.veto);
+        charts.push(new Chart(cv, {
+            type: 'scatter',
+            data: { datasets: [
+                { label: `Veto değil (${ok.length})`, data: ok, ...dot(C.cat1) },
+                { label: `Veto (${vt.length})`, data: vt, ...dot(C.cat2), pointStyle: 'rectRot' },
+            ] },
+            options: {
+                responsive: true, maintainAspectRatio: false, animation: false,
+                plugins: {
+                    legend: { labels: { color: C.text2, usePointStyle: true, boxWidth: 8 } },
+                    piRef: { diagonal: true },
+                    tooltip: { callbacks: { label: (ctx) => {
+                        const p = ctx.raw;
+                        return [`${p.sym} (${p.market})${p.podium ? ' · podyumda' : ''}`, `P(TP önce) %${Math.round(p.y * 100)}`,
+                                `başabaş için gereken %${Math.round(p.x * 100)}`, `örnek sayısı n=${p.n ?? '?'}`];
+                    } } },
+                },
+                scales: {
+                    x: { min: 0, max: 1, title: { display: true, text: 'Başabaş için gereken olasılık', color: C.text2 },
+                         grid: { color: C.grid }, ticks: { color: C.muted, callback: (v) => Math.round(v * 100) + '%' } },
+                    y: { min: 0, max: 1, title: { display: true, text: 'Ölçülen P(TP önce)', color: C.text2 },
+                         grid: { color: C.grid }, ticks: { color: C.muted, callback: (v) => Math.round(v * 100) + '%' } },
+                },
+            },
+            plugins: [refLines],
+        }));
+        st.innerHTML = `<div class="pi-stat">
+          <span>Ölçülen aday</span><b>${pf.n}</b>
+          <span>Başabaşın üstünde (beklenen değer > 0)</span><b>${pf.above_breakeven}</b>
+          <span>Veto edilen</span><b>${pf.vetoed}</b></div>
+          <div class="pi-note">Köşegenin üstü: varlığın kendi rejiminde hedefe stoptan önce ulaşma olasılığı, maliyet dahil başabaş için gerekenden yüksek.
+          Gölgeli alan veto bölgesidir. Veto yalnız AŞAĞI rejimde zorlanır (ileriye yürüyen testte orada ayırıyordu).</div>`;
+    }
+
     function render(s) {
         destroyCharts();
         const ts = s.ts ? new Date(s.ts * 1000).toLocaleTimeString('tr-TR') : '';
@@ -256,6 +480,8 @@
             return `<span><span style="color:${f.color}">${f.icon}</span> ${esc(k)} ${f.label}</span>`;
         }).join('') : '<span>bilinmiyor</span>');
 
+        renderDecisions(s.decisions || []);
+        renderReal(s.real_positions || []);
         const wf = document.getElementById('piWaterfall'); wf.innerHTML = '';
         if (typeof window.Chart !== 'function') { wf.innerHTML = '<div class="pi-empty">Grafik kütüphanesi yüklenemedi</div>'; return; }
         waterfall(wf, 'Gölge arena (son 100)', s.waterfall_arena);
@@ -273,6 +499,9 @@
         document.getElementById('piFnTable').innerHTML = (s.funnel || []).length ? `<details><summary>Tablo görünümü</summary><table class="pi-tbl"><tr><th>Piyasa</th><th>Aşama</th><th>Kalan</th><th>Elenme nedenleri</th></tr>` +
             s.funnel.map((f) => f.stages.map((st) => `<tr><td>${esc(f.market)}</td><td>${esc(st.stage)}</td><td>${st.n}</td><td>${Object.entries(st.drops || {}).map(([k, v]) => esc(k) + ' ' + v).join(', ') || '—'}</td></tr>`).join('')).join('') + '</table></details>' : '';
 
+        maeChart(s.mae_mfe);
+        pfChart(s.pfield);
+
         document.getElementById('piEvidence').innerHTML = (s.evidence || []).map((e) => {
             const v = VERDICT[e.verdict] || VERDICT['kanıt yok'];
             return `<div class="pi-ev"><span>${esc(e.label)}</span>
@@ -288,6 +517,62 @@
             : `<div class="pi-note">Şu an uyarı yok: podyumdaki ya da girişe hazır adayların planlı hedefleri maliyetin en az 3 katı (ya da aday yok).</div>`;
     }
 
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build); else build();
+    // ── Proaktif Co-Pilot balonu: uyarı (düşünce sesi WARNING / bayat veri kaynağı) varsa Co-Pilot simgesinde sayı; tıklayınca açıklatır ──
+    const SEEN_KEY = 'piSeenWarnings', SEEN_TTL_MS = 12 * 3600 * 1000;
+    const norm = (t) => String(t).replace(/[-+]?\d+([.,]\d+)?/g, '#');          // rakamlar her dakika değişir: aynı tür uyarı bir kez
+    const hash = (t) => { let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) | 0; return String(h); };
+    function seenMap() {
+        try {
+            const m = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'), now = Date.now();
+            Object.keys(m).forEach((k) => { if (now - m[k] > SEEN_TTL_MS) delete m[k]; });
+            return m;
+        } catch (_) { return {}; }
+    }
+    function warningsOf(s) {
+        const w = (s.thoughts || []).filter((t) => t.level === 'WARNING').map((t) => ({ key: hash(t.category + '|' + norm(t.message)), title: t.category, text: t.message }));
+        ((s.feed_health || {}).bad || []).forEach((b) => w.push({ key: hash('feed|' + b), title: '🩺 Veri akışı', text: `${b} kaynağı bayat; bu kaynaktan yeni sinyal üretilmiyor.` }));
+        return w;
+    }
+    let pending = [];
+    function balloon(s) {
+        const decOpen = (s.decisions || []).filter((d) => d.status === 'BEKLİYOR').length;
+        const btn = document.getElementById('piButton');
+        if (btn) btn.textContent = '💰 Kâr Teşhisi' + (decOpen ? ` · 🗳️ ${decOpen}` : '');
+        const seen = seenMap();
+        pending = warningsOf(s).filter((w) => !seen[w.key]);
+        let b = document.getElementById('piBalloon'), tip = document.getElementById('piBalloonTip');
+        if (!b) {
+            b = document.createElement('div'); b.id = 'piBalloon'; b.setAttribute('role', 'button'); b.tabIndex = 0;
+            tip = document.createElement('div'); tip.id = 'piBalloonTip';
+            document.body.appendChild(b); document.body.appendChild(tip);
+            const show = () => { if (pending.length) { tip.innerHTML = pending.slice(0, 3).map((w) => `<div><b>${esc(w.title)}</b> ${esc(w.text)}</div>`).join('<hr style="border:0;border-top:1px solid #1f2a3d;margin:6px 0">') + '<div class="pi-sub" style="margin-top:6px">Tıklayınca Co-Pilot açıklar.</div>'; tip.style.display = 'block'; } };
+            const hide = () => { tip.style.display = 'none'; };
+            b.addEventListener('mouseenter', show); b.addEventListener('mouseleave', hide); b.addEventListener('focus', show); b.addEventListener('blur', hide);
+            const go = () => {
+                if (!pending.length) return;
+                const m = seenMap(), w = pending[0];
+                pending.forEach((x) => { m[x.key] = Date.now(); });
+                try { localStorage.setItem(SEEN_KEY, JSON.stringify(m)); } catch (_) {}
+                hide(); b.style.display = 'none';
+                ask(`Botun iç sesi şu uyarıyı verdi: "${w.title}: ${w.text}"` + (pending.length > 1 ? ` (ayrıca ${pending.length - 1} uyarı daha var: ${pending.slice(1).map((x) => x.title).join(', ')})` : '') +
+                    ' Bu ne anlama geliyor, kâra etkisi ne ve ne yapmalıyız? Kanıta dayalı, n ile, kısa açıkla.');
+                pending = [];
+            };
+            b.addEventListener('click', go); b.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+        }
+        b.textContent = String(pending.length);
+        b.title = pending.length ? `${pending.length} yeni uyarı` : '';
+        b.setAttribute('aria-label', `${pending.length} yeni uyarı, Co-Pilot'a açıklat`);
+        b.style.display = pending.length ? 'block' : 'none';
+    }
+    async function poll() {
+        try {
+            const r = await fetch(API, { credentials: 'same-origin' });
+            if (r.ok) balloon(await r.json());
+        } catch (_) {}
+    }
+
+    function init() { build(); setTimeout(poll, 15000); setInterval(poll, 60000); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
     window.openProfitInsights = open;
 })();

@@ -107,6 +107,51 @@ def test_thoughts_only_from_measured_numbers():
     assert "12 işlem brütte kârlıyken" in th["💸 Maliyet Gerçeği"]["message"] and th["💸 Maliyet Gerçeği"]["level"] == "WARNING"
 
 
+def test_mae_mfe_normalizes_to_targets_and_classifies():
+    closed = [
+        {"mae_pct": -1.0, "mfe_pct": 0.1, "tp_pct": 2.0, "sl_pct": 1.0, "win": False, "net_pct": -1.4},    # önce ters (x=1), hedefe yok
+        {"mae_pct": -0.2, "mfe_pct": 1.2, "tp_pct": 2.0, "sl_pct": 1.0, "win": False, "net_pct": -0.3},    # yarı yola vardı, kaybetti
+        {"mae_pct": 0.1, "mfe_pct": 2.4, "tp_pct": 2.0, "sl_pct": 1.0, "win": True, "net_pct": 1.6},       # hedef aşıldı (y=1.2)
+        {"mae_pct": -0.5, "mfe_pct": 0.0, "tp0": 1.0, "sl0": 1.0, "tp_pct": 9, "sl_pct": 9, "win": False},  # tp0/sl0 önce gelir
+        {"mae_pct": None, "mfe_pct": 1, "tp_pct": 1, "sl_pct": 1},                                          # ölçülemez
+        {"mae_pct": -0.1, "mfe_pct": 0.1, "tp_pct": 1, "sl_pct": 1, "learn": False},                        # öğrenmeye girmez
+    ]
+    m = PI.mae_mfe(closed)
+    assert m["n"] == 4, m
+    xs = [(p["x"], p["y"]) for p in m["points"]]
+    assert xs == [(1.0, 0.05), (0.2, 0.6), (0.0, 1.2), (0.5, 0.0)], xs
+    assert m["never_close_pct"] == 50.0 and m["reached_half_pct"] == 50.0
+    assert m["adverse_first_pct"] == 50.0 and m["gave_back_pct"] == 25.0
+    assert PI.mae_mfe([])["n"] == 0
+
+
+def test_pfield_points_and_breakeven():
+    rows = [{"symbol": "A", "pfield": {"p_tp_first": 0.2, "breakeven": 0.36, "veto": True, "n": 40}},
+            {"symbol": "B", "pfield": {"p_tp_first": 0.5, "breakeven": 0.4}},
+            {"symbol": "C", "pfield": {}}, {"symbol": "D"}]
+    pf = PI.pfield_points(rows)
+    assert pf["n"] == 2 and pf["above_breakeven"] == 1 and pf["vetoed"] == 1
+
+
+class _Pos:
+    def __init__(self, **kw):
+        self.__dict__.update(dict(status="OPEN", symbol="DYDX_TRY", entry_price=6.0, stop_loss_price=5.8, target_profit_price=6.5,
+                                  quantity=100.0, current_price=6.1, backup_stop_price=5.7, trailing_stop_activated=False,
+                                  partial_profit_taken=False), **kw)
+
+
+def test_real_position_cards():
+    pos = [_Pos(), _Pos(symbol="SANDUSDT", paper=True), _Pos(symbol="EGLD_TRY", stop_loss_price=6.1)]
+    cards = PI.real_position_cards(pos, {"DYDX_TRY": {"price": 6.12}}, 72.0, lambda p: 600.0,
+                                   lambda p: not getattr(p, "paper", False), lambda p, px, age, h: False)
+    assert [c["symbol"] for c in cards] == ["DYDX_TRY", "EGLD_TRY"], "kâğıt pozisyon kartta yok"
+    c = cards[0]
+    assert c["currency"] == "₺" and c["price"] == 6.12 and c["backup_stop"] == 5.7 and c["pnl_pct"] == 2.0
+    assert c["time_stop_left_h"] == 62.0 and c["time_stop_applies"] is True and c["age_h"] == 10.0
+    assert cards[1]["time_stop_applies"] is False, "stop girişin üstünde (kâr kilidi): zaman stopu uygulanmaz"
+    assert cards[1]["price"] == 6.1, "fiyat haritada yoksa pozisyonun kendi fiyatı"
+
+
 def test_snapshot_runs_without_live_services():
     s = PI.snapshot()
     for k in ("waterfall_arena", "waterfall_real", "waterfall_paper", "evidence", "funnel", "cost_guard", "cost_source"):

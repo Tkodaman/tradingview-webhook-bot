@@ -3,6 +3,7 @@ Uzman Analitik Uc Noktalari (Expert Analytics Endpoints)
 Expectancy/Kelly, Korelasyon Isi Haritasi ve Strateji Router paneli icin veri sağlar.
 """
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 from core.security import verify_ip
 from services.market_feed.live_stream import live_trade_manager
 from services.intelligence.market_regime_detector import market_regime_detector
@@ -178,6 +179,37 @@ def get_profit_insights():
     from services.engine import profit_insights as _pi
     s = _pi.cached_snapshot()
     return {**s, "thoughts": _pi.thoughts(s)}
+
+
+class DecisionRequest(BaseModel):
+    action: str = Field(..., description="approve | reject | defer | reopen")
+    note: str = Field("", max_length=300)
+
+
+@router.get("/decisions")
+def get_decisions():
+    """Onay bekleyen kararlar (services/engine/pending_decisions). Onay yalnız KAYDEDİLİR; hiçbir ayar/emir kendiliğinden değişmez."""
+    from services.engine import pending_decisions as _pd
+    return {"items": _pd.list_items(), "rule": "Onay yalnız kaydedilir; uygulama ayrı ve bilinçli bir adımdır (gerçek para güvenliği)."}
+
+
+@router.post("/decisions/{item_id}")
+def post_decision(item_id: str, req: DecisionRequest):
+    from fastapi import HTTPException
+    from services.engine import pending_decisions as _pd
+    from services.engine import profit_insights as _pi
+    try:
+        it = _pd.decide(item_id, req.action, req.note)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _pi._cache["data"] = None                      # panel ve Co-Pilot yeni durumu hemen görsün
+    try:
+        bot_thought_stream.add_throttled(category="🗳️ Admin Kararı", symbol="GLOBAL",
+                                         message=f"{it['title']}: {it['status']}{(' — ' + req.note) if req.note else ''} (kayıt; otomatik uygulama yok).",
+                                         level="INFO", cooldown_sec=1)
+    except Exception:
+        pass
+    return {"item": it}
 
 
 @router.get("/ai-opportunities")

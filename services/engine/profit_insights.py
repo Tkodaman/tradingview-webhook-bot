@@ -195,6 +195,83 @@ def cost_guard(rows: Iterable[Dict[str, Any]], cost_of: Any, k: float = COST_GUA
     return out
 
 
+def _median(xs: List[float]) -> Optional[float]:
+    return round(statistics.median(xs), 3) if xs else None
+
+
+def mae_mfe(closed: Iterable[Dict[str, Any]], last: int = 200) -> Dict[str, Any]:
+    """MAE/MFE: işlemler hedefe hiç yaklaşıyor mu, yoksa önce ters mi gidiyor? Noktalar hedefe/stopa ORANLANIR:
+    x = |MAE| / SL (stop mesafesinin ne kadarı kullanıldı; 1 = stop seviyesi), y = MFE / TP (hedefin ne kadarına varıldı; 1 = hedef).
+    Gölge arena, öğrenmeye giren kapanışlar. TP/SL/MAE/MFE'si ölçülmemiş işlem atlanır."""
+    pts = []
+    for r in [r for r in closed if r.get("learn", True)][-last:]:
+        try:
+            mae, mfe = float(r["mae_pct"]), float(r["mfe_pct"])
+            tp, sl = float(r.get("tp0") or r["tp_pct"]), float(r.get("sl0") or r["sl_pct"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if tp <= 0 or sl <= 0:
+            continue
+        pts.append({"x": round(min(abs(min(mae, 0.0)) / sl, 3.0), 3), "y": round(min(max(mfe, 0.0) / tp, 3.0), 3),
+                    "mae": round(mae, 3), "mfe": round(mfe, 3), "win": bool(r.get("win")), "net": r.get("net_pct"),
+                    "sym": r.get("symbol"), "out": r.get("outcome")})
+    n = len(pts)
+    if not n:
+        return {"n": 0, "points": []}
+    never_close = sum(1 for p in pts if p["y"] < 0.25)          # hedefin çeyreğine bile varamadı
+    half = sum(1 for p in pts if p["y"] >= 0.5)
+    adverse_first = sum(1 for p in pts if p["x"] >= 0.5 and p["y"] < 0.25)   # önce stop yönüne yarı yol, hedefe hiç gidemedi
+    gave_back = sum(1 for p in pts if p["y"] >= 0.5 and not p["win"])         # hedefin yarısına vardı ama kaybetti (çıkış sorunu)
+    return {"n": n, "points": pts,
+            "median_mfe_pct": _median([p["mfe"] for p in pts]), "median_mae_pct": _median([p["mae"] for p in pts]),
+            "never_close_pct": round(100.0 * never_close / n, 1), "reached_half_pct": round(100.0 * half / n, 1),
+            "adverse_first_pct": round(100.0 * adverse_first / n, 1), "gave_back_pct": round(100.0 * gave_back / n, 1)}
+
+
+def pfield_points(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """Olasılık alanı saçılımı: x = başabaş için gereken olasılık, y = varlığın kendi rejiminde ölçülen P(TP önce).
+    Köşegenin altı (y < x) beklenen değeri negatif bölge = veto bölgesi. Ölçülmemiş satır atlanır."""
+    pts = []
+    for r in rows:
+        pf = r.get("pfield") or {}
+        try:
+            p, be = float(pf["p_tp_first"]), float(pf["breakeven"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        pts.append({"sym": r.get("symbol"), "market": r.get("market"), "x": round(be, 3), "y": round(p, 3),
+                    "veto": bool(pf.get("veto")), "n": pf.get("n"), "podium": bool(r.get("podium_eligible"))})
+    above = sum(1 for p in pts if p["y"] > p["x"])
+    return {"n": len(pts), "points": pts, "above_breakeven": above, "vetoed": sum(1 for p in pts if p["veto"])}
+
+
+def real_position_cards(positions: Iterable[Any], prices: Dict[str, Any], time_stop_hours: float,
+                        age_min_of: Any, is_real: Any, stop_reason: Any) -> List[Dict[str, Any]]:
+    """Gerçek TR pozisyon kartı: giriş, stop, hedef, anlık fiyat, borsa yedek stopu, zaman stopuna kalan süre ve zaman stopunun
+    bu pozisyona uygulanıp uygulanmayacağı (kâr kilidi/iz sürücü varsa uygulanmaz). Fiyat ölçülemezse kart yine çıkar, alan None."""
+    cards = []
+    for p in positions:
+        if getattr(p, "status", "") != "OPEN" or not is_real(p):
+            continue
+        px = None
+        try:
+            px = float((prices.get(p.symbol) or {}).get("price") or getattr(p, "current_price", 0) or 0) or None
+        except (TypeError, ValueError):
+            px = None
+        age = float(age_min_of(p) or 0)
+        left_min = (time_stop_hours * 60.0 - age) if (time_stop_hours > 0 and age > 0) else None
+        locked = bool(getattr(p, "trailing_stop_activated", False) or getattr(p, "partial_profit_taken", False)
+                      or float(getattr(p, "stop_loss_price", 0) or 0) >= float(p.entry_price or 0))
+        cards.append({"symbol": p.symbol, "currency": "₺" if str(p.symbol).upper().endswith("TRY") else "$",
+                      "entry": float(p.entry_price or 0), "sl": float(p.stop_loss_price or 0), "tp": float(p.target_profit_price or 0),
+                      "price": px, "backup_stop": float(getattr(p, "backup_stop_price", 0) or 0) or None,
+                      "qty": float(p.quantity or 0), "age_h": round(age / 60.0, 1) if age else None,
+                      "time_stop_left_h": None if left_min is None else round(left_min / 60.0, 1),
+                      "time_stop_applies": not locked,
+                      "time_stop_due": bool(px and stop_reason(p, px, age, time_stop_hours)),
+                      "pnl_pct": round((px / float(p.entry_price) - 1.0) * 100.0, 2) if px and p.entry_price else None})
+    return cards
+
+
 # ───────────────────────── canlı birleştirme ─────────────────────────
 def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
     """Panel + düşünce sesi + Co-Pilot için tek görüntü. Her parça bağımsız; biri başarısızsa diğerleri gelir."""
@@ -208,12 +285,21 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
         pass
     out["waterfall_arena"] = waterfall_arena(closed)
     out["evidence"] = evidence(closed)
+    out["mae_mfe"] = mae_mfe(closed)
     try:
         from services.market_feed.live_stream import live_trade_manager as _ltm
         hist = list(getattr(_ltm, "trade_history", []) or [])
         held = [p.symbol for p in _ltm.positions.values() if getattr(p, "status", "") == "OPEN"]
     except Exception:
         hist, held = [], []
+    try:
+        from core.config import settings as _st
+        from services.market_feed import live_stream as _ls
+        out["real_positions"] = real_position_cards(list(_ls.live_trade_manager.positions.values()), _ls.live_trade_manager.market_prices,
+                                                    float(getattr(_st, "tr_time_stop_hours", 0) or 0), _ls._shadow_age_min,
+                                                    _ls._is_real_pos, _ls.real_time_stop_reason)
+    except Exception:
+        out["real_positions"] = []
     out["waterfall_real"] = waterfall_trades(hist, real_only=True)
     out["waterfall_paper"] = waterfall_trades(hist, real_only=False)
     rows: List[Dict[str, Any]] = []
@@ -230,6 +316,12 @@ def snapshot(now: Optional[float] = None) -> Dict[str, Any]:
     except Exception:
         cost_of = lambda m: 0.4
     out["cost_guard"] = cost_guard(rows, cost_of)
+    out["pfield"] = pfield_points(rows)
+    try:
+        from services.engine import pending_decisions as _pd
+        out["decisions"] = _pd.list_items()
+    except Exception:
+        out["decisions"] = []
     out["cost_source"] = _cost_source()
     try:
         from services.engine.feed_health import feed_health
@@ -269,6 +361,13 @@ def thoughts(s: Dict[str, Any]) -> List[Dict[str, str]]:
         out.append({"category": "💸 Maliyet Bekçisi",
                     "message": f"{len(cg)} adayın hedefi maliyetin {COST_GUARD_K:g} katından küçük: {lst}. Hedef vurulsa bile net küçük; tek bir stop bunu siler.",
                     "level": "WARNING"})
+    m = s.get("mae_mfe") or {}
+    if m.get("n", 0) >= 10:
+        out.append({"category": "🎯 Giriş/Çıkış Teşhisi",
+                    "message": f"Son {m['n']} gölge işlemin %{m['never_close_pct']}'i hedefin çeyreğine bile varmadı; %{m['adverse_first_pct']}'i önce stop yönüne "
+                               f"yarı yol gidip hedefe hiç gitmedi. Hedefin yarısına varıp yine kaybeden %{m['gave_back_pct']} (çıkış sorunu). "
+                               f"Medyan MFE %{m['median_mfe_pct']}, MAE %{m['median_mae_pct']}.",
+                    "level": "WARNING" if m["never_close_pct"] >= 50 else "INFO"})
     w = s.get("waterfall_arena") or {}
     if w.get("n"):
         out.append({"category": "💸 Maliyet Gerçeği",
@@ -323,6 +422,25 @@ def context_text(s: Dict[str, Any]) -> str:
     lines += ["", f"MALİYET BEKÇİSİ (hedef < maliyet x {COST_GUARD_K:g}): " + (", ".join(
         f"{c['symbol']} (TP %{c['tp_pct']} / maliyet %{c['cost_pct']})" for c in cg[:6]) if cg else "uyarı yok")]
     lines.append("VERİ AKIŞI: " + feed_text(s.get("feed_health")))
+    m = s.get("mae_mfe") or {}
+    lines += ["", "GİRİŞ/ÇIKIŞ TEŞHİSİ (MAE/MFE, gölge arena):"]
+    if m.get("n"):
+        lines.append(f"- n={m['n']} | medyan MFE %{m['median_mfe_pct']} / medyan MAE %{m['median_mae_pct']} | hedefin çeyreğine bile varmayan %{m['never_close_pct']} | "
+                     f"hedefin yarısına varan %{m['reached_half_pct']} | önce ters gidip hedefe gitmeyen %{m['adverse_first_pct']} | "
+                     f"yarı yola varıp yine kaybeden (çıkış sorunu) %{m['gave_back_pct']}")
+    else:
+        lines.append("- veri yok")
+    pf = s.get("pfield") or {}
+    lines.append(f"OLASILIK ALANI (canlı adaylar): n={pf.get('n', 0)} | başabaşın üstünde {pf.get('above_breakeven', 0)} | veto {pf.get('vetoed', 0)}")
+    rp = s.get("real_positions") or []
+    lines.append("GERÇEK TR POZİSYONLARI: " + ("yok" if not rp else "; ".join(
+        f"{c['symbol']} giriş {c['entry']:g} stop {c['sl']:g} hedef {c['tp']:g} fiyat {c['price']} (%{c['pnl_pct']}) yedek stop {c['backup_stop']} "
+        f"zaman stopu {'uygulanmaz (kâr kilidi)' if not c['time_stop_applies'] else str(c['time_stop_left_h']) + ' sa kaldı'}" for c in rp)))
+    try:
+        from services.engine import pending_decisions as _pd
+        lines += ["", "ONAY BEKLEYEN KARARLAR (onay yalnız kaydedilir, otomatik uygulanmaz):", _pd.context_text()]
+    except Exception:
+        pass
     return "\n".join(lines)
 
 
