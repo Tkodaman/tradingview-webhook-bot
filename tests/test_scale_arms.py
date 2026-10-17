@@ -99,6 +99,21 @@ def test_aggregate_in_out_sample_and_candidate():
     assert "S6" in SA.context_text(rep)
 
 
+def test_trial_bar_holds_lucky_arm_at_candidate():
+    """20 kol arasında dış örnek t~2.5 (tek testte 'POZİTİF') KABUL olmaz: deneme barajı t>=3.02 ister (qanat 'count' kuralı)."""
+    res = []
+    for i in range(80):
+        fwd = i >= 40
+        net = 0.2 + (0.5 if (i // 2) % 2 else -0.5)
+        res.append({"id": i, "opened_ts": SA.FORWARD_FROM + ((i % 4) * 86400 + 100 if fwd else -100), "regime": "YUKARI" if i % 2 else "AŞAĞI",
+                    "arms": {"A0": {"outcome": "TO", "net": -0.6, "gross": -0.2}, "S6": {"outcome": "TP", "net": net, "gross": net + 0.4}}})
+    s6 = next(a for a in SA.aggregate(res)["arms"] if a["id"] == "S6")
+    t = s6["forward"]["t"]
+    assert 2.0 <= t < 3.02 and s6["forward"]["verdict"] == "POZİTİF", s6["forward"]
+    assert s6["bar"]["trials"] == len(SA.ARMS) and s6["bar"]["clears"] is False
+    assert s6["candidate"].startswith("aday (deneme barajı"), s6["candidate"]
+
+
 def test_run_incremental_with_fake_fetch():
     now = SA.FORWARD_FROM + 10 * 86400
     calls = []

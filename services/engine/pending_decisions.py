@@ -39,7 +39,7 @@ DEFAULT_ITEMS: List[Dict[str, Any]] = [
      "why": "Gölge arena son 100 işlemde BRÜT ortalama da negatif (t=-7,5). Sorun yalnız maliyet değil; MAE/MFE dağılımına göre giriş zamanlaması ya da çıkış kuralı değişikliği önerilecek.",
      "risk": "Yalnız kâğıt/gölge aşamasında sınanır; gerçek paraya kanıtla (n>=30) geçer.", "real_money": False},
     {"id": "tr_evidence_gate", "title": "Kanıt kapısı: otonom gerçek Binance TR girişleri",
-     "why": "Admin kararı (17 Eki 2026): kanıtlanmış üstünlük (ölçek kolu KABUL ya da yol radarı POZİTİF; n>=30, |t|>=2, >=3 gün) çıkana kadar "
+     "why": "Admin kararı (17 Eki 2026): kanıtlanmış üstünlük (ölçek kolu KABUL ya da yol radarı POZİTİF; n>=30, >=3 gün, t deneme barajını geçer: 20 kol için t>=3.02, radar için t>=2.24) çıkana kadar "
             "bot GERÇEK TR'de kendiliğinden ALMAZ (TR_LIVE_ENTRIES=false). Admin'in Binance TR'den elle aldığı varlıklar eskisi gibi sahiplenilip "
             "korunur (stop/hedef). Kanıt çıkınca bot düşünce akışında haber verir; yeniden açmak admin kararıdır.",
      "risk": "Düşük: gerçek para riski azalır; kanıtlı fırsat bekleme süresince kaçabilir.", "real_money": True},

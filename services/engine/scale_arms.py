@@ -24,6 +24,7 @@ import time
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from services.engine import trial_bar as _tb
 from services.engine.behavior_atlas import adr_at, range_levels
 
 BASE = "https://data-api.binance.vision/api/v3/klines"
@@ -263,10 +264,13 @@ def aggregate(results: Sequence[Dict[str, Any]], forward_from: float = FORWARD_F
                                                 "t": t_stat(pair)},
             "days": _days(traded), "forward_days": _days(fwd),
             "candidate": _candidate(nets(ins), nets(fwd), by_rg, _days(fwd), regime_only="regime_up" in str(a.get("flt") or "")),
+            "bar": _tb.bar(_stats(nets(fwd)).get("t"), len(ARMS)),
         })
     act = [float(r["actual_net"]) for r in results if r.get("actual_net") is not None]
     return {"n_picks": len(results), "forward_from": forward_from, "cost": COST, "rule": f"hüküm n>={EVIDENCE_N} ve |t|>={T_SIG:g}; "
-            "kazanan kol dış örnekte ve iki rejimde de pozitif olmadan kâğıda bağlanmaz", "actual_arena": _stats(act), "arms": out_arms}
+            "kazanan kol dış örnekte ve iki rejimde de pozitif olmadan kâğıda bağlanmaz; "
+            f"KABUL ayrıca deneme barajı ister ({len(ARMS)} kol: dış örnek t>={_tb.required_t(len(ARMS)):.2f})",
+            "actual_arena": _stats(act), "arms": out_arms}
 
 
 MIN_DAYS = 3                          # aynı saatteki seçimler birbirine bağlı: tek piyasa dalgası 'kanıt' sayılmaz
@@ -278,12 +282,15 @@ def _days(sel: Sequence[Any]) -> int:
 
 def _candidate(ins: List[float], fwd: List[float], by_rg: Dict[str, Dict[str, Any]], fwd_days: int, regime_only: bool = False) -> str:
     """KABUL kuralı (Ar-Ge): dış örnek (FORWARD_FROM sonrası) POZİTİF, en az MIN_DAYS farklı gün ve — rejim süzgeçli kol değilse —
-    iki BTC rejiminde de n>=30 ve ortalama>0 -> 'KABUL (kâğıda bağla)'. İç ya da dış örnek POZİTİF ama koşul eksik -> 'aday'."""
+    iki BTC rejiminde de n>=30 ve ortalama>0 -> 'KABUL (kâğıda bağla)'. İç ya da dış örnek POZİTİF ama koşul eksik -> 'aday'.
+    Deneme barajı (trial_bar): kazanan len(ARMS) kol arasından seçildiği için dış örnek t'si tek-test 2.0'ı değil barajı geçmeli;
+    geçemeyen 'aday' kalır (KABUL, gerçek TR kanıt kapısını besler: şansla öne çıkmış kol para açmamalı)."""
     si, sf = _stats(ins), _stats(fwd)
     both = regime_only or all((by_rg.get(rg) or {}).get("n", 0) >= EVIDENCE_N and (by_rg.get(rg) or {}).get("net_mean", -1) > 0
                               for rg in ("YUKARI", "AŞAĞI"))
     if sf.get("verdict") == "POZİTİF" and fwd_days >= MIN_DAYS and both:
-        return "KABUL (kâğıda bağla)"
+        b = _tb.bar(sf.get("t"), len(ARMS))
+        return "KABUL (kâğıda bağla)" if b["clears"] else f"aday (deneme barajı altında: {b['note']})"
     if "POZİTİF" in (si.get("verdict"), sf.get("verdict")):
         return "aday (dış örnek bekliyor)"
     if "NEGATİF" in (si.get("verdict"), sf.get("verdict")):

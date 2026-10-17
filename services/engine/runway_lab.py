@@ -30,6 +30,7 @@ import time
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from services.engine import trial_bar as _tb
 from services.engine.behavior_atlas import adr_at, first_touch
 
 BASE = "https://data-api.binance.vision/api/v3"
@@ -53,6 +54,7 @@ LAB_REFRESH_S = 24 * 3600.0
 RADAR_EVERY_S = 3600.0
 RADAR_TOP, RADAR_CTRL, RADAR_RULE = 5, 5, 5
 EVIDENCE_N, T_SIG, MIN_DAYS = 30, 2.0, 3
+FORWARD_TRIALS = 2          # ileriye dönük sınanan hipotez sayısı (RADAR + KURAL): deneme barajı (trial_bar) buna göre
 STABLE = {"USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "AEUR", "USDE", "USD1", "BFUSD", "XUSD", "PAXG", "EURI", "USDS", "PYUSD"}
 # YÖN ÖNCÜLLERİ (17 Eki 3. koşu: fiyat/hacim/emir akışı hareketi buluyor, yönü değil): vadeli piyasa konumlanması ve katalizör.
 FUT_FEATS = ("fund", "fund_chg", "oi4", "oi24", "lsr", "lsr_chg24", "ftaker4", "basis", "basis_chg24", "hour")
@@ -456,15 +458,18 @@ def fetch_futures(sym: str, start_ms: int, get: Callable[[str], Any] = _get, end
     except Exception:
         out["fund"] = []
     hist_start = max(start_ms, end_ms - FUT_DAYS * 86400_000)
-    for key, path, fld in (("oi", "openInterestHist", "sumOpenInterestValue"), ("lsr", "globalLongShortAccountRatio", "longShortRatio"),
-                           ("taker", "takerlongshortRatio", "buySellRatio")):
+    # Damga anlamı (18 Eki ölçüldü, BTCUSDT vadeli 1 sa mumlarıyla): oi/lsr = saat başı ANLIK görüntü (damga = bilindiği an);
+    # taker = DÖNEM BAŞI damgalı (ts..ts+1 sa'nın oranı). Kapanışa (+1 sa) kaydırılmazsa laboratuvar karar anından SONRAKİ saati görür
+    # (gelecek sızıntısı; freqtrade lookahead-analysis dersi); canlı radar o saati henüz göremediği için laboratuvar canlıyla da uyuşmaz.
+    for key, path, fld, shift in (("oi", "openInterestHist", "sumOpenInterestValue", 0), ("lsr", "globalLongShortAccountRatio", "longShortRatio", 0),
+                                  ("taker", "takerlongshortRatio", "buySellRatio", 3600_000)):
         try:
             s = hist_start
             while s < end_ms:
                 part = get(f"{FUT}/futures/data/{path}?symbol={sym}&period=1h&limit=500&startTime={s}")
                 if not isinstance(part, list) or not part:
                     break
-                out[key] += [(int(x["timestamp"]), float(x[fld])) for x in part]
+                out[key] += [(int(x["timestamp"]) + shift, float(x[fld])) for x in part]
                 s = int(part[-1]["timestamp"]) + 1
                 if len(part) < 500:
                     break
@@ -663,11 +668,15 @@ class RunwayRadar:
             sel = [{"o": r["o"], "net": r["net"], "ts": r["ts"]} for r in rows if r["kind"] == kind]
             return _stats(sel)
         rad, ctl, kur = st("RADAR"), st("KONTROL"), st("KURAL")
+        # deneme barajı: ileriye dönük iki hipotez (RADAR, KURAL) aynı kanıt kapısına aday -> t barajı 2 denemeye göre
+        rad["bar"], kur["bar"] = _tb.bar(rad.get("t"), FORWARD_TRIALS), _tb.bar(kur.get("t"), FORWARD_TRIALS)
         pend = sum(1 for r in self.data.get("rows") or [] if "o" not in r)
         v = "kanıt yok"
         if rad.get("n", 0) >= EVIDENCE_N and rad.get("days", 0) >= MIN_DAYS:
-            if (rad.get("t") or 0) >= T_SIG and rad["net_mean"] > 0:
+            if rad["bar"]["clears"] and rad["net_mean"] > 0:
                 v = "POZİTİF (kâğıda bağlamaya aday)"
+            elif (rad.get("t") or 0) >= T_SIG and rad["net_mean"] > 0:
+                v = f"aday (deneme barajı altında: {rad['bar']['note']})"
             elif rad["hit"] > ctl.get("hit", 1):
                 v = "kontrolden iyi, kâr kanıtı yok"
             else:
@@ -675,7 +684,8 @@ class RunwayRadar:
         lab = self.lab or {}
         kv = "kanıt yok"
         if kur.get("n", 0) >= EVIDENCE_N and kur.get("days", 0) >= MIN_DAYS:
-            kv = "POZİTİF (kâğıda bağlamaya aday)" if ((kur.get("t") or 0) >= T_SIG and kur["net_mean"] > 0) else (
+            kv = "POZİTİF (kâğıda bağlamaya aday)" if (kur["bar"]["clears"] and kur["net_mean"] > 0) else (
+                f"aday (deneme barajı altında: {kur['bar']['note']})" if ((kur.get("t") or 0) >= T_SIG and kur["net_mean"] > 0) else
                 "kontrolden iyi, kâr kanıtı yok" if kur["hit"] > ctl.get("hit", 1) else "AYIRMIYOR")
         return {"radar": rad, "control": ctl, "rule": {**kur, "id": KURAL_ID, "verdict": kv}, "pending": pend, "verdict": v, "last_scan": self.data.get("last_scan"),
                 "candidates": self.data.get("candidates") or [], "threshold": self.data.get("threshold"),
