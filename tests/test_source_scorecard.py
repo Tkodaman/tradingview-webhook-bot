@@ -125,8 +125,8 @@ def test_default_sources_are_unique_and_well_formed():
     for s in NP.DEFAULT_SOURCES:
         assert s["url"].startswith("https://") and s["kind"] in ("rss", "telegram", "bluesky") and 0 < s["weight"] <= 1.5 and s["interval"] >= 60, s
     assert "cryptoslate" not in " ".join(names).lower() and "cryptopanic" not in " ".join(names).lower(), "doğrulanamayan (403/410) kaynak eklenmez"
-    reddit = [s for s in NP.DEFAULT_SOURCES if s["name"].startswith("reddit_")]
-    assert all(s["weight"] <= 0.4 for s in reddit), "Reddit düşük ağırlıkta (veri merkezi IP'sinde 429)"
+    reddit = [s["name"] for s in NP.DEFAULT_SOURCES if s["name"].startswith("reddit_")]
+    assert sorted(reddit) == ["reddit_bitcoin", "reddit_crypto"], "ek Reddit yok: veri merkezi IP'sinde 429, eski ikisini de sıkıştırır"
 
 
 if __name__ == "__main__":

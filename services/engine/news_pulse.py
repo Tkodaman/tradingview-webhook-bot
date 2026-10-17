@@ -64,7 +64,7 @@ DEFAULT_SOURCES = [
     {"name": "reddit_crypto", "kind": "rss", "url": "https://www.reddit.com/r/CryptoCurrency/.rss", "weight": 0.4, "interval": 300},
     {"name": "reddit_bitcoin", "kind": "rss", "url": "https://www.reddit.com/r/Bitcoin/.rss", "weight": 0.4, "interval": 300},
     # ── 17 Eki 2026 kaynak genişletmesi: HEPSİ VPS'ten canlı doğrulandı (HTTP 200, öğe>0, taze). Doğrulanamayanlar eklenmedi:
-    #    CryptoSlate (403), CryptoPanic (410); Reddit veri merkezi IP'sinde 429 verir (8 aboneliğin 7'si) -> yalnız r/wallstreetbets, 15 dk.
+    #    CryptoSlate (403), CryptoPanic (410); Reddit veri merkezi IP'sinde 429 verir (8 aboneliğin 7'si; ek abonelik eski ikisini de sıkıştırdı) -> ek Reddit eklenmedi.
     #    Ağırlıklar mütevazı BAŞLANGIÇ değeridir; services/engine/source_scorecard.py kaynak başına ölçülmüş kanıtla (n>=30, saat-kümeli t) ayarlar.
     {"name": "theblock", "kind": "rss", "url": "https://www.theblock.co/rss.xml", "weight": 0.9, "interval": 180},
     {"name": "decrypt", "kind": "rss", "url": "https://decrypt.co/feed", "weight": 0.8, "interval": 180},
@@ -76,7 +76,6 @@ DEFAULT_SOURCES = [
     {"name": "gnews_nasdaq", "kind": "rss", "url": "https://news.google.com/rss/search?q=Nasdaq+stocks+earnings+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.6, "interval": 300},
     {"name": "gnews_bist", "kind": "rss", "url": "https://news.google.com/rss/search?q=Borsa+Istanbul+BIST+when:1d&hl=tr&gl=TR&ceid=TR:tr", "weight": 0.6, "interval": 300},
     {"name": "gnews_reuters", "kind": "rss", "url": "https://news.google.com/rss/search?q=site:reuters.com+markets+when:1d&hl=en-US&gl=US&ceid=US:en", "weight": 0.9, "interval": 240},
-    {"name": "reddit_wsb", "kind": "rss", "url": "https://www.reddit.com/r/wallstreetbets/.rss", "weight": 0.3, "interval": 900},
     # Telegram herkese açık kanallar (kimlik doğrulama yok): Binance resmî duyurular (listeleme/çıkarma), Whale Alert, haber akışları
     {"name": "tg_binance_announcements", "kind": "telegram", "handle": "binance_announcements", "url": "https://t.me/s/binance_announcements", "weight": 1.0, "interval": 120},
     {"name": "tg_whale_alert_io", "kind": "telegram", "handle": "whale_alert_io", "url": "https://t.me/s/whale_alert_io", "weight": 0.5, "interval": 180},
