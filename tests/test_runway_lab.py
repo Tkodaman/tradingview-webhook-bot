@@ -132,7 +132,8 @@ def test_evaluate_levels_picks_best_variant_and_volatility_verdict():
               "4/4": (o44, 3.6 if o44 == "TP" else -4.4), "5/3": ("TO", -0.4)}
         samples.append({"ts": 1_700_000_000 + k * 3600, "sym": "X", "f": f, "o": lv["4/2"][0], "net": lv["4/2"][1], "lv": lv})
     rep = RL.evaluate_levels(samples)
-    assert rep["level"] == "4/4" and len(rep["variants"]) == 3, rep.get("level")
+    assert rep["level"] == "4/4", rep.get("level")
+    assert {v["level"] for v in rep["variants"]} == {"4/2", "4/4"}, "isabetsiz (boş modelli) 5/3 çeşidi seçime ve tabloya girmez"
     v42 = next(v for v in rep["variants"] if v["level"] == "4/2")
     assert not v42["verdict"].startswith("POZİTİF"), v42["verdict"]
     allt = {"n": 1000, "hit": 0.24, "sl": 0.54, "net_mean": -0.41, "t": -19.0}

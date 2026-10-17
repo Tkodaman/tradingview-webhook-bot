@@ -342,6 +342,13 @@ def _verdict(top: Dict[str, Any], allt: Dict[str, Any], by_rg: Dict[str, Any]) -
     return "NEGATİF/ayırmıyor (testte üst dilim tabandan iyi değil)"
 
 
+def usable(r: Dict[str, Any]) -> bool:
+    """Radar için anlamlı model: en az bir öncül öğrenilmiş VE üst dilim testi gerçekten süzüyor (testin yarısından az).
+    (Hiç isabet olmayan çeşitte model boş kalır, tüm test 'üst dilim' olur ve sabit net yanıltıcı biçimde 'en iyi' görünürdü.)"""
+    tt, ta = r.get("test_top") or {}, r.get("test_all") or {}
+    return bool(r.get("ok") and (r.get("model") or {}).get("feats") and tt.get("n") and ta.get("n") and tt["n"] < 0.5 * ta["n"])
+
+
 def evaluate_levels(samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """Her etiket çeşidi ayrı eğitilip ayrı test edilir; radar testte en iyi üst-dilim netini veren çeşidin modelini kullanır."""
     reps = []
@@ -351,7 +358,7 @@ def evaluate_levels(samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         if not view:
             view = [s for s in samples] if (tp, sl) == (TP, SL) else []
         reps.append(evaluate(view, tp=tp, sl=sl))
-    ok = [r for r in reps if r.get("ok")]
+    ok = [r for r in reps if usable(r)]
     if not ok:
         return reps[0]
     best = max(ok, key=lambda r: (r["test_top"].get("net_mean") or -99))
@@ -507,7 +514,7 @@ def coverage(samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
 def combine(windows: Sequence[Tuple[str, Dict[str, Any]]]) -> Dict[str, Any]:
     """İki pencerenin (75 g spot / 29 g vadeli) çeşitleri tek tabloda; radar testte en iyi üst-dilim netini veren çeşidin modelini kullanır."""
-    ok = [(w, r) for w, r in windows if r.get("ok")]
+    ok = [(w, r) for w, r in windows if usable(r)]
     if not ok:
         return dict(windows[0][1]) if windows else {"ok": False, "error": "veri yok"}
     best_w, best = max(ok, key=lambda wr: (wr[1].get("test_top") or {}).get("net_mean") or -99)
