@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     # satış emri. Bot önce kendi SL'siyle çıkar ve satmadan önce bu emri iptal eder; bot düşerse borsa korur.
     tr_backup_stop_enabled: bool = True
     tr_backup_stop_buffer_pct: float = 0.3
+    nasdaq_fresh_enabled: bool = True   # NASDAQ 15/60 dk RSI/MACD/EMA'yı Alpaca IEX mumlarından taze hesapla (kapalıysa TradingView aynen)
     tr_time_stop_hours: float = 72.0   # gerçek TR pozisyon güvenlik zaman stopu: bu süreyi doldurup tezi işlemeyen pozisyon kapatılır (0 = kapalı)
 
     # --- Gölge otonom arena (test/öğrenme modu): varlık sınırı yüksek tutulur (örnek zenginliği; kullanıcı kararı 40) ---

@@ -9,6 +9,7 @@ import time
 from typing import Dict, Any, List, Optional
 from core.logger import logger
 from services.data_ingestion.asset_universe_manager import asset_universe_manager
+from services.data_ingestion.nasdaq_fresh import get_nasdaq_fresh
 
 # [R12] Zaman dilimine özel ham veriler (ORTALAMA ALINMAZ): mikro 5m/15m, ara 1h, makro 4h/günlük. Mevcut sütunların SONUNA eklenir.
 VOL_D_IDX = 16   # columns_mtf içinde 'Volatility.M' (NASDAQ listesi columns_mtf ile başlar -> aynı indeks).
@@ -416,7 +417,10 @@ class TradingViewLiveClient:
             if res_us:
                 if res_us.status_code == 200:
                     data = res_us.json().get("data", [])
-                    
+                    _nf = get_nasdaq_fresh()        # None: ayar kapalı / Alpaca anahtarı yok -> TradingView göstergeleri aynen
+                    if _nf:
+                        _nf.set_symbols([str(i.get("s", "")).split(":")[-1] for i in data])
+
                     # Benchmark (QQQ) değişimini bul
                     benchmark_change = 0.0
                     for item in data:
@@ -429,6 +433,9 @@ class TradingViewLiveClient:
                         raw_sym = item.get("s", "")
                         clean_sym = raw_sym.split(":")[-1]
                         vals = item.get("d", [])
+                        _ff = []
+                        if _nf:
+                            vals, _ff = _nf.apply(clean_sym, vals, time.time())   # 15/60 dk RSI/MACD/EMA: Alpaca IEX mumlarından taze (seans dışı: değişmez)
                         if len(vals) >= 16:
                             price_val = float(vals[1] or 0.0)
                             if price_val <= 0.0:
@@ -594,6 +601,7 @@ class TradingViewLiveClient:
                                 "prev_high_1": prev_high,
                                 "bid_ask_ratio": bid_ask_proxy,
                                 "bb_width": self._bb_width_of(vals, price),
+                                "fresh_fields": _ff,                         # ezilen göstergeler (Alpaca IEX mumlarından taze); boş = TradingView değeri
                                 "source": "TRADINGVIEW_LIVE_SCANNER",
                                 "last_update": time.strftime("%H:%M:%S"),
                                 "last_updated_ts": now,
