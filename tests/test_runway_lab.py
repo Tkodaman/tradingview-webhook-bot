@@ -21,7 +21,8 @@ def series(n, seed=1, px=100.0, vol=0.01, t0=0):
     for i in range(n):
         o = c
         c = max(0.01, c * (1 + rnd.gauss(0, vol)))
-        out.append([t0 + i * H, o, max(o, c) * (1 + abs(rnd.gauss(0, vol / 2))), min(o, c) * (1 - abs(rnd.gauss(0, vol / 2))), c, 1000.0 + rnd.random() * 500])
+        qv = 1000.0 + rnd.random() * 500
+        out.append([t0 + i * H, o, max(o, c) * (1 + abs(rnd.gauss(0, vol / 2))), min(o, c) * (1 - abs(rnd.gauss(0, vol / 2))), c, qv, qv * (0.4 + rnd.random() * 0.2)])
     return out
 
 
@@ -36,6 +37,9 @@ def test_features_no_lookahead():
         b[2] *= 3; b[4] *= 3              # gelecek değişse de özellik değişmemeli
     assert f1 == RL.features(a2, i, btc, bidx)
     assert set(RL.FEATS) <= set(f1) and f1["regime"] in ("YUKARI", "AŞAĞI") and f1["off_hi24"] >= 0 and 0 <= f1["pos24"] <= 1
+    assert 0.4 <= f1["tbr4"] <= 0.6 and abs(f1["tbr_delta"]) < 0.2, "alıcı payı mumun taker alanından"
+    short = [b[:6] for b in a]
+    assert RL.features(short, i, btc, bidx)["tbr4"] == 0.5, "taker alanı yoksa nötr"
     assert RL.features(a, 10, btc, bidx) is None
 
 
@@ -81,7 +85,7 @@ def test_evaluate_levels_picks_best_variant_and_volatility_verdict():
         f["regime"] = "YUKARI" if k % 2 else "AŞAĞI"
         vol = f["adr"] > 8                                       # oynak: iki yöne de sert (4/2'de TP de SL de artar)
         r = rnd.random()
-        o42 = ("TP" if r < 0.30 else "SL") if vol else ("TP" if r < 0.15 else ("SL" if r < 0.45 else "TO"))
+        o42 = ("TP" if r < 0.22 else "SL") if vol else ("TP" if r < 0.15 else ("SL" if r < 0.45 else "TO"))
         o44 = "TP" if rnd.random() < (0.6 if f["ret1h"] > 1.0 else 0.3) else "SL"     # yön öncülü yalnız 4/4'te
         lv = {"4/2": (o42, 3.6 if o42 == "TP" else (-2.4 if o42 == "SL" else -0.4)),
               "4/4": (o44, 3.6 if o44 == "TP" else -4.4), "5/3": ("TO", -0.4)}
@@ -89,7 +93,14 @@ def test_evaluate_levels_picks_best_variant_and_volatility_verdict():
     rep = RL.evaluate_levels(samples)
     assert rep["level"] == "4/4" and len(rep["variants"]) == 3, rep.get("level")
     v42 = next(v for v in rep["variants"] if v["level"] == "4/2")
-    assert v42["verdict"].startswith("OYNAKLIK"), v42["verdict"]
+    assert not v42["verdict"].startswith("POZİTİF"), v42["verdict"]
+    allt = {"n": 1000, "hit": 0.24, "sl": 0.54, "net_mean": -0.41, "t": -19.0}
+    top = {"n": 100, "hit": 0.31, "sl": 0.67, "net_mean": -0.50, "t": -5.0}
+    rg = {"YUKARI": {"top": {"n": 0}, "all": {"n": 0}}, "AŞAĞI": {"top": {"n": 0}, "all": {"n": 0}}}
+    assert RL._verdict(top, allt, rg).startswith("OYNAKLIK"), "canlı 17 Eki sayıları: isabet ve stop birlikte arttı"
+    assert RL._verdict(dict(top, net_mean=-0.30, sl=0.5), allt, rg).startswith("SIRALAMA")
+    assert RL._verdict(dict(top, net_mean=0.6, t=3.0), allt, rg).startswith("POZİTİF")
+    assert RL._verdict(dict(top, n=10), allt, rg).startswith("kanıt yok")
 
 
 def test_radar_scan_resolve_report_with_fake_exchange():
@@ -102,7 +113,7 @@ def test_radar_scan_resolve_report_with_fake_exchange():
             return [{"symbol": s, "quoteVolume": "1000", "lastPrice": "1"} for s in data]
         sym = url.split("symbol=")[1].split("&")[0]
         st = int(url.split("startTime=")[1].split("&")[0]) if "startTime=" in url else 0
-        return [[b[0], b[1], b[2], b[3], b[4], 0, 0, b[5]] for b in data[sym] if b[0] >= st][:1000]
+        return [[b[0], b[1], b[2], b[3], b[4], 0, 0, b[5], 0, 0, b[6]] for b in data[sym] if b[0] >= st][:1000]
 
     d = tempfile.mkdtemp()
     lab = {"ok": True, "threshold": -99.0, "model": {"base": 0.2, "feats": {"ret1h": {"edges": [0.0], "keys": ["0", "1"], "ll": [0.0, 0.5]}}}}

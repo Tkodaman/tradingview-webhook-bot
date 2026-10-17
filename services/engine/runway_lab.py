@@ -49,13 +49,15 @@ RADAR_EVERY_S = 3600.0
 RADAR_TOP, RADAR_CTRL = 5, 5
 EVIDENCE_N, T_SIG, MIN_DAYS = 30, 2.0, 3
 STABLE = {"USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "EUR", "AEUR", "USDE", "USD1", "BFUSD", "XUSD", "PAXG", "EURI", "USDS", "PYUSD"}
-FEATS = ("ret1h", "ret4h", "ret24h", "ret72h", "off_hi24", "off_hi72", "pos24", "vol_ratio", "squeeze", "adr", "rs24", "btc4h")
+FEATS = ("ret1h", "ret4h", "ret24h", "ret72h", "off_hi24", "off_hi72", "pos24", "vol_ratio", "squeeze", "adr", "rs24", "btc4h",
+         "tbr4", "tbr24", "tbr_delta")
 LABELS = {"ret1h": "1 sa getiri", "ret4h": "4 sa getiri", "ret24h": "24 sa getiri", "ret72h": "72 sa getiri",
           "off_hi24": "24 sa zirveden uzaklık", "off_hi72": "72 sa zirveden uzaklık", "pos24": "24 sa aralıkta konum",
           "vol_ratio": "hacim oranı (4 sa / 7 g)", "squeeze": "sıkışma (ADR3/ADR14)", "adr": "ADR14 (oynaklık)",
-          "rs24": "BTC'ye göre güç (24 sa)", "btc4h": "BTC 4 sa", "regime": "BTC 7 g rejimi"}
+          "rs24": "BTC'ye göre güç (24 sa)", "btc4h": "BTC 4 sa", "regime": "BTC 7 g rejimi",
+          "tbr4": "agresif alıcı payı (4 sa)", "tbr24": "agresif alıcı payı (24 sa)", "tbr_delta": "alıcı payı değişimi (4 sa - 7 g)"}
 
-Bar = Sequence[float]                 # (t_ms, o, h, l, c, quote_vol)
+Bar = Sequence[float]                 # (t_ms, o, h, l, c, quote_vol, taker_buy_quote_vol)
 
 
 # ── saf hesaplar ──────────────────────────────────────────────────────────────────────────────────
@@ -85,6 +87,11 @@ def features(bars: Sequence[Bar], i: int, btc: Sequence[Bar], bidx: Dict[int, in
     qv4 = sum(b[5] for b in bars[i - 3:i + 1])
     qv7 = sum(b[5] for b in bars[i - 167:i + 1]) / 42.0
     adr14, adr3 = adr_at(bars, i, 14), adr_at(bars, i, 3)
+    # EMİR AKIŞI (17 Eki 2. koşu: fiyat öncülleri yönü ayırmıyor): agresif alıcının (taker buy) hacim payı; mumda yoksa nötr 0.5
+    def tbr(seg):
+        q = sum(b[5] for b in seg)
+        return (sum(b[6] for b in seg) / q) if q > 0 and all(len(b) > 6 for b in seg) else 0.5
+    tb4, tb24, tb7 = tbr(bars[i - 3:i + 1]), tbr(bars[i - 23:i + 1]), tbr(bars[i - 167:i + 1])
     j = bidx.get(int(bars[i][0]))
     if j is None or j < 169 or not adr14:
         return None
@@ -94,7 +101,7 @@ def features(bars: Sequence[Bar], i: int, btc: Sequence[Bar], bidx: Dict[int, in
          "pos24": (c - lo24) / (hi24 - lo24) if hi24 > lo24 else 0.5,
          "vol_ratio": qv4 / qv7 if qv7 > 0 else 1.0, "squeeze": (adr3 / adr14) if adr3 else 1.0, "adr": adr14,
          "rs24": r(24) - (bc / btc[j - 24][4] - 1) * 100.0, "btc4h": (bc / btc[j - 4][4] - 1) * 100.0,
-         "regime": "YUKARI" if bc > btc[j - 168][4] else "AŞAĞI"}
+         "regime": "YUKARI" if bc > btc[j - 168][4] else "AŞAĞI", "tbr4": tb4, "tbr24": tb24, "tbr_delta": tb4 - tb7}
     return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in f.items()}
 
 
@@ -302,7 +309,7 @@ def klines(sym: str, start_ms: int, end_ms: Optional[int] = None, get: Callable[
         part = get(f"{BASE}/klines?symbol={sym}&interval=1h&limit=1000&startTime={s}")
         if not part:
             break
-        out += [[int(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])] for x in part]
+        out += [[int(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7]), float(x[10])] for x in part]
         s = int(part[-1][0]) + 3600_000
         if len(part) < 1000:
             break
