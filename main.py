@@ -546,8 +546,12 @@ async def login_post(request: Request, username: str = Form(...), password: str 
     _panel_user = os.getenv("PANEL_USER", "kodaman")
     _panel_pw = os.getenv("PANEL_PASSWORD") or settings.passphrase
     valid_token = None
-    if hmac.compare_digest(username.encode("utf-8"), _panel_user.encode("utf-8")) and \
-            hmac.compare_digest(password.encode("utf-8"), _panel_pw.encode("utf-8")):
+    u_in = (username or "").strip().lower()
+    u_ref = (_panel_user or "kodaman").strip().lower()
+    p_in = (password or "").strip()
+    p_ref = (_panel_pw or "").strip()
+    if hmac.compare_digest(u_in.encode("utf-8"), u_ref.encode("utf-8")) and \
+            hmac.compare_digest(p_in.encode("utf-8"), p_ref.encode("utf-8")):
         valid_token = _panel_session_token()
 
     if valid_token:

@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-10-15T21:08:36.908128+00:00",
+  "symbol": "AAPL",
+  "market": "NASDAQ",
+  "action": "BUY",
+  "capital_usd": 464.0,
+  "market_budget_usd": 8000.0,
+  "risk_pct": 1.0,
+  "risk_scale": 1.0,
+  "tp_pct": 3.18,
+  "sl_pct": 2.46,
+  "cost_pct": 0.1,
+  "net_rr": 1.203,
+  "confidence": 70.0,
+  "council_score": 80.0,
+  "session": "REGULAR"
+}

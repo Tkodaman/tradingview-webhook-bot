@@ -1,10 +1,10 @@
 {
   "crash_defense_shield": 1.0,
-  "whale_needle_avg_distance_pct": 5.68,
+  "whale_needle_avg_distance_pct": 3.23,
   "falling_knife_strictness": 1.5,
   "wai_confirmation_threshold": 65.0,
-  "last_crash_learning_timestamp": 1791826878.9387748,
-  "last_crash_learning_str": "2026-10-12 17:41 UTC",
+  "last_crash_learning_timestamp": 1792244765.116767,
+  "last_crash_learning_str": "2026-10-17 13:46 UTC",
   "vcp_coiling_detector_active": true,
   "vcp_compression_days_threshold": 7,
   "vcp_volatility_squeeze_threshold_pct": 8.5,

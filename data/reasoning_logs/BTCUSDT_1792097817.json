@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-10-15T20:56:57.866822+00:00",
+  "symbol": "BTCUSDT",
+  "market": "CRYPTO",
+  "action": "BUY",
+  "capital_usd": 250.0,
+  "market_budget_usd": 2000.0,
+  "risk_pct": 1.0,
+  "risk_scale": 1.0,
+  "tp_pct": 4.6,
+  "sl_pct": 2.4,
+  "cost_pct": 0.4,
+  "net_rr": 1.5,
+  "confidence": 70.0,
+  "council_score": 80.0,
+  "session": "REGULAR"
+}

@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-10-15T21:25:18.967494+00:00",
+  "symbol": "UNIUSDT",
+  "market": "CRYPTO",
+  "action": "BUY",
+  "capital_usd": 66.67,
+  "market_budget_usd": 2000.0,
+  "risk_pct": 1.0,
+  "risk_scale": 1.0,
+  "tp_pct": 4.6,
+  "sl_pct": 2.4,
+  "cost_pct": 0.4,
+  "net_rr": 1.5,
+  "confidence": 70.0,
+  "council_score": 80.0,
+  "session": "REGULAR"
+}
