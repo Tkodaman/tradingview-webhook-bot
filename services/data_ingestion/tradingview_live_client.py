@@ -48,6 +48,15 @@ MTF_EXTRA_COLUMNS = [
 _RTH_SESSIONS = ("RTH", "REGULAR")
 
 
+def _settle(fut, name: str, timeout: float = 12.0):
+    """Tek piyasanın paralel isteğini topla: hata/zaman aşımında None döner (o piyasa önbellekle devam eder), diğerlerini etkilemez."""
+    try:
+        return fut.result(timeout=timeout)
+    except Exception as e:
+        logger.warning(f"[TRADINGVIEW {name} FETCH WARN] {type(e).__name__}: {str(e)[:120]}")
+        return None
+
+
 class TradingViewLiveClient:
     def __init__(self):
         self.last_fetch_time: float = 0.0
@@ -395,9 +404,10 @@ class TradingViewLiveClient:
                     json={"symbols": {"tickers": active_tickers["CRYPTO"]}, "columns": columns_mtf + MTF_EXTRA_COLUMNS},
                     headers=headers
                 )
-                res_us = fut_us.result(timeout=12)
-                res_tr = fut_tr.result(timeout=12)
-                res_crypto = fut_crypto.result(timeout=12)
+                # Her piyasa BAĞIMSIZ toplanır: biri takılır/boş gövde dönerse diğerlerinin sonucu atılmaz (eskiden ilk istisna üçünü de düşürüyordu)
+                res_us = _settle(fut_us, "US")
+                res_tr = _settle(fut_tr, "BIST")
+                res_crypto = _settle(fut_crypto, "CRYPTO")
         except Exception as net_err:
             logger.warning(f"[TRADINGVIEW PARALLEL FETCH WARN] {net_err}")
 
