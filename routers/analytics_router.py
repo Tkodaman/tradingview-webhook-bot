@@ -118,9 +118,22 @@ def _sync_autonomous_internal_monologue():
         try:
             from services.risk_engine.market_hours import market_hours_validator
             ok_, msg_, det_ = market_hours_validator.is_market_open("NASDAQ")
+            # Veri tazeliği DÜRÜST: fiyat Alpaca IEX'ten canlı; ana seansta 15/60 dk RSI/MACD/EMA da taze (nasdaq_fresh) — o an kaç sembolde
+            # katman varsa söylenir; kalan göstergeler (hacim, EMA200, ADX, 120 dk) TradingView'den 15 dk gecikmeli.
+            try:
+                from services.data_ingestion import nasdaq_fresh as _nf
+                _n_fresh = len(_nf._instance.layers) if _nf._instance is not None else 0
+            except Exception:
+                _n_fresh = 0
+            if str(det_.get("session", "")).upper() in ("CLOSED", "", "?"):
+                _fresh_txt = "veriler son kapanıştan; seans açılınca fiyat canlı, 15/60 dk göstergeler taze"
+            elif _n_fresh:
+                _fresh_txt = f"fiyat canlı, {_n_fresh} sembolde 15/60 dk RSI/MACD/EMA taze; hacim ve diğer göstergeler 15 dk gecikmeli"
+            else:
+                _fresh_txt = "fiyat canlı (Alpaca); göstergeler 15 dk gecikmeli"
             bot_thought_stream.add_throttled(
                 category="🦅 NASDAQ Seansı", symbol="WALL_STREET",
-                message=f"{msg_} (oturum: {det_.get('session', '?')}; akış 15 dk gecikmeli).",
+                message=f"{msg_} (oturum: {det_.get('session', '?')}; {_fresh_txt}).",
                 level="INFO", cooldown_sec=1800)
         except Exception:
             pass
