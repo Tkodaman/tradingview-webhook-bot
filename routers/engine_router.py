@@ -104,7 +104,7 @@ def get_risk_mode():
     }
 
 @router.post("/engine/risk-mode")
-def set_risk_mode(req: RiskModeRequest):
+async def set_risk_mode(req: RiskModeRequest):
     from core.config import settings
     from services.market_feed.live_stream import live_trade_manager
     try:
@@ -115,7 +115,7 @@ def set_risk_mode(req: RiskModeRequest):
         tv_auto_runner.is_running = True
         live_trade_manager.auto_trade_enabled = True
         live_trade_manager.save_auto_trade_flag()
-        immediate_triggers = tv_auto_runner.evaluate_live_market_and_trigger()
+        immediate_triggers = await tv_auto_runner.evaluate_live_market_and_trigger()   # async: await edilmeden coroutine dönüp 500 veriyordu, tarama hiç çalışmıyordu
 
         return {
             "status": "success",
