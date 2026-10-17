@@ -40,6 +40,7 @@ class AssetUniverseManager:
             "BINANCE:DYDXUSDT", "BINANCE:RUNEUSDT"
         ]
         self.master_crypto_universe = list(self.base_crypto_majors)
+        self.thin_tier_slots = []
         
         self.master_bist_universe = [
             "BIST:THYAO", "BIST:ASELS", "BIST:EREGL", "BIST:TUPRS", "BIST:KCHOL",
@@ -174,7 +175,7 @@ class AssetUniverseManager:
         """
         KURUMSAL BİNANCE SPOT ETKİLEŞİMİ (Meme Coinler Filtrelendi):
         Binance REST API'den anlık 24h ticker çeker:
-        1. quoteVolume >= $5M (Yüksek likidite ve gerçek kurumsal derin hacim barajı)
+        1. quoteVolume >= $5M (Yüksek likidite ve gerçek kurumsal derin hacim barajı); $2M-$5M arası çiftler makas+işlem denetimiyle ince katman yuvalarına
         2. Stablecoin, kaldıraçlı ve TÜM MEME COINLERİ eler.
         3. En iyi 25 Taze Kırılım + En yüksek hacimli 25 Altyapı devini alır.
         4. Base majörlerle birleştirerek tam 80 varlıklı temizlenmiş kurumsal yarış havuzuna dönüştürür.
@@ -197,16 +198,11 @@ class AssetUniverseManager:
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     
-                valid_pairs = []
-                for item in data:
-                    sym = item.get("symbol", "")
-                    if self._is_meme_or_junk(sym):
-                        continue
-                    q_vol = float(item.get("quoteVolume", 0) or 0)
-                    if q_vol < 5_000_000: # Minimum 5 Milyon Dolar Hacim Barajı ($5M Derin Kurumsal Likidite)
-                        continue
-                    chg = float(item.get("priceChangePercent", 0) or 0)
-                    valid_pairs.append({"symbol": sym, "chg": chg, "vol": q_vol})
+                # Ana havuz: $5M+ (Derin Kurumsal Likidite). İnce katman: $2M-$5M, makas + işlem sayısı denetiminden geçenler (liquidity_tier).
+                from services.data_ingestion import liquidity_tier
+                split = liquidity_tier.split_pairs(data, self._is_meme_or_junk)
+                valid_pairs = split["main"]
+                thin_candidates = split["thin"]
 
                 if not valid_pairs:
                     return
@@ -227,26 +223,35 @@ class AssetUniverseManager:
                 for v in selected_vol_kings:
                     discovered_symbols.add("BINANCE:" + v["symbol"])
 
+                # İnce likidite katmanı: en çok THIN_MAX_SLOTS yuva, ana havuzda zaten olanlar sayılmaz
+                thin_syms = ["BINANCE:" + p["symbol"] for p in liquidity_tier.pick_thin(thin_candidates)]
+                self.thin_tier_slots = thin_syms
+
                 # Base majörlerle birleştir, sırala ve tam 80 varlığa sabitle
                 combined = list(set(self.base_crypto_majors).union(discovered_symbols))
                 
                 # Likiditeye göre önceliklendirerek tam 80 varlığa hafiflet
-                vol_map = {p["symbol"]: p["vol"] for p in valid_pairs}
+                vol_map = {p["symbol"]: p["vol"] for p in valid_pairs + thin_candidates}
                 combined.sort(key=lambda s: vol_map.get(s.replace("BINANCE:", ""), 0), reverse=True)
                 # SIÇRAMA YUVALARI: 24 sa hacme göre kesim yeni sıçrayanı (METIS tipi) tam o anda dışarıda bırakıyordu. Tüm likit
                 # çiftlerin son 1 SAATİ ölçülür; radar eşiğini geçenler (en çok 10) havuza girer ve yarışta değerlendirilir.
                 surge_syms = []
                 try:
                     from services.data_ingestion import surge_scanner
-                    surge_syms = ["BINANCE:" + p["symbol"] for p in surge_scanner.scan(valid_pairs)]
+                    surge_syms = ["BINANCE:" + p["symbol"] for p in surge_scanner.scan(valid_pairs + thin_candidates)]
                 except Exception as _se:
                     logger.warning(f"[SIÇRAMA TARAYICI] {_se}")
-                head = [s for s in combined if s not in surge_syms]
-                self.master_crypto_universe = head[:80 - len(surge_syms)] + surge_syms
+                # İnce katman yuvaları 24 sa hacim sıralamasında kesilmesin diye sıçrama yuvaları gibi ayrılır; mükerrer olanlar tek sayılır
+                tail = surge_syms + [t for t in thin_syms if t not in surge_syms]
+                head = [s for s in combined if s not in tail]
+                self.master_crypto_universe = head[:80 - len(tail)] + tail
                 self.surge_slots = surge_syms
                 if surge_syms:
                     logger.info(f"⚡ [SIÇRAMA YUVALARI] Son 1 saatte hacimle sıçrayan {len(surge_syms)} varlık yarış havuzuna alındı: "
                                 f"{', '.join(s.replace('BINANCE:', '') for s in surge_syms)}")
+                if thin_syms or split["thin_rejected"]:
+                    logger.info(f"🔬 [İNCE LİKİDİTE KATMANI] $2M-$5M: {len(thin_candidates)} çift denetimi geçti, {len(thin_syms)} yuva: "
+                                f"{', '.join(t.replace('BINANCE:', '') for t in thin_syms) or '-'} | elenen: {split['thin_rejected']}")
                 logger.info(f"⚡ [BİNANCE KURUMSAL HAVUZ] $5M Hacim Barajı: Meme coinler temizlendi, 700+ çift tarandı: {len(discovered_symbols)} dinamik altyapı lideri havuza eklendi! (Toplam taranan havuz: {len(self.master_crypto_universe)})")
             except Exception as e:
                 from core.logger import logger

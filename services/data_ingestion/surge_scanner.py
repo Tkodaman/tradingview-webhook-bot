@@ -4,7 +4,7 @@ TÜM EVREN SIÇRAMA TARAYICISI — 80'lik yarış havuzunun DIŞINDA hacimle sı
 Sorun: asset_universe_manager 700+ çifti tarıyor ama havuzu 24 SAATLİK hacme göre sıralayıp 80'de kesiyordu. Yeni sıçramaya başlayan
 varlığın 24 sa hacmi henüz düşük olduğundan tam o anda listeden düşüyordu; 24 sa istatistikleri son saatteki hareketi de görmez.
 
-Bu modül: $5M likidite barajını geçen TÜM çiftler için Binance kayan pencereli 1 saatlik ticker'ı (windowSize=1h, type=MINI,
+Bu modül: $5M barajını geçen VE denetimden geçmiş $2M-$5M ince katman (liquidity_tier) TÜM çiftler için Binance kayan pencereli 1 saatlik ticker'ı (windowSize=1h, type=MINI,
 100 sembol/istek) çeker ve hareket radarının (surge_radar) eşikleriyle aynı tanımı uygular:
   saatlik hacim oranı = son 1 sa hacim / (24 sa hacim / 24) >= SURGE_VOL  VE  1 sa getiri >= CHG_1H["CRYPTO"]
 Seçilenler havuzdaki ayrılmış yuvalara (en çok MAX_SLOTS) girer; yarışta diğer satırlar gibi değerlendirilir.
