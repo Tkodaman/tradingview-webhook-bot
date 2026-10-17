@@ -155,6 +155,8 @@
 
         /* HEADER SECTION - MINIMALIST CYBER HUD */
         .header-section {
+            position: relative;
+            z-index: 10050;
             width: 100%;
             margin-bottom: 8px;
             background: linear-gradient(90deg, rgba(13, 17, 28, 0.94) 0%, rgba(18, 24, 38, 0.90) 50%, rgba(13, 17, 28, 0.94) 100%);
@@ -172,6 +174,8 @@
             box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
         }
         .header-top {
+            position: relative;
+            z-index: 10;
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -1368,17 +1372,17 @@
         <div class="header-top">
             <div class="header-brand">
                 {% if kodaman_logo_b64 %}
-                <div style="position:relative;display:inline-block;cursor:pointer;" id="ksLogoWrap"
-                     onmouseover="document.getElementById('ksTooltip').style.opacity='1';document.getElementById('ksTooltip').style.visibility='visible';"
-                     onmouseout="document.getElementById('ksTooltip').style.opacity='0';document.getElementById('ksTooltip').style.visibility='hidden';">
+                <div style="position:relative;display:inline-block;cursor:pointer;z-index:20;" id="ksLogoWrap"
+                     onmouseover="document.getElementById('ksTooltip').style.opacity='1';document.getElementById('ksTooltip').style.visibility='visible';document.querySelector('.header-section').style.zIndex='10050';"
+                     onmouseout="document.getElementById('ksTooltip').style.opacity='0';document.getElementById('ksTooltip').style.visibility='hidden';document.querySelector('.header-section').style.zIndex='1000';">
                     <img src="{{ kodaman_logo_b64 }}" alt="Kodaman Studio"
                          style="height:32px;width:auto;opacity:0.92;filter:drop-shadow(0 0 8px rgba(139,92,246,0.6));transition:transform 0.2s,opacity 0.2s;"
                          onmouseover="this.style.transform='scale(1.08)';this.style.opacity='1';"
                          onmouseout="this.style.transform='scale(1)';this.style.opacity='0.92';">
-                    <div id="ksTooltip" style="position:absolute;top:42px;left:0;width:280px;background:linear-gradient(135deg,#1c1f2e 0%,#0f1117 100%);border:1px solid rgba(139,92,246,0.4);border-radius:12px;padding:14px 16px;box-shadow:0 8px 32px rgba(0,0,0,0.6),0 0 20px rgba(139,92,246,0.15);opacity:0;visibility:hidden;transition:opacity 0.2s ease,visibility 0.2s ease;z-index:9999;pointer-events:none;">
+                    <div id="ksTooltip" style="position:absolute;top:42px;left:0;width:310px;background:linear-gradient(135deg,rgba(26,29,45,0.98) 0%,rgba(12,14,22,0.98) 100%);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(139,92,246,0.5);border-radius:12px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,0.85),0 0 25px rgba(139,92,246,0.25);opacity:0;visibility:hidden;transition:opacity 0.2s ease,visibility 0.2s ease;z-index:99999;pointer-events:none;">
                         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:8px;">
                             <span style="font-size:18px;">🚀</span>
-                            <span style="color:#c4b5fd;font-weight:700;font-size:13px;letter-spacing:0.5px;">KODAMAN&STUDIO</span>
+                            <span style="color:#c4b5fd;font-weight:700;font-size:13px;letter-spacing:0.5px;">KODAMAN&amp;STUDIO</span>
                         </div>
                         <div style="color:#94a3b8;font-size:11px;line-height:1.7;">
                             <div style="margin-bottom:6px;"><span style="color:#a78bfa;font-weight:600;">📊 Piyasa Kokpiti</span><br>Kripto, BIST ve NASDAQ icin 7/24 otonom izleme ve sinyal motoru</div>
@@ -1529,11 +1533,11 @@
                 display: flex;
                 flex-direction: column;
                 justify-content: center;
-                gap: 3px;
-                padding: 7px 12px;
-                border-radius: 6px;
-                border: 1px solid rgba(255, 255, 255, 0.07);
-                background: rgba(30, 41, 59, 0.4);
+                gap: 5px;
+                padding: 9px 14px;
+                border-radius: 8px;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                background: rgba(30, 41, 59, 0.55);
                 transition: all 0.3s ease;
                 min-width: 0;
             }
@@ -1541,19 +1545,19 @@
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-                gap: 6px;
+                gap: 8px;
             }
             .regime-market-name {
-                font-size: 11px;
+                font-size: 12.5px;
                 font-weight: 800;
-                letter-spacing: 0.3px;
+                letter-spacing: 0.4px;
                 display: flex;
                 align-items: center;
-                gap: 4px;
+                gap: 5px;
                 white-space: nowrap;
             }
             .regime-market-badge {
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 800;
                 font-family: 'JetBrains Mono', 'Segoe UI', monospace;
                 white-space: nowrap;
@@ -1561,13 +1565,15 @@
                 text-overflow: ellipsis;
             }
             .regime-market-detail {
-                font-size: 9px;
+                font-size: 11.5px;
+                font-weight: 600;
                 font-family: 'JetBrains Mono', monospace;
-                color: #94a3b8;
+                color: #ffffff;
                 white-space: nowrap;
                 overflow: hidden;
                 text-overflow: ellipsis;
-                line-height: 1.2;
+                line-height: 1.35;
+                letter-spacing: 0.2px;
             }
         </style>
 
@@ -6103,8 +6109,8 @@
                         box.style.background = info.bg;
                         box.style.border = `1px solid ${info.color}55`;
                         if (!isOpen) {
-                             box.style.opacity = '0.35';
-                             box.style.filter = 'grayscale(100%)';
+                             box.style.opacity = '0.82';
+                             box.style.filter = 'none';
                         } else {
                              box.style.opacity = '1';
                              box.style.filter = 'none';
@@ -6112,7 +6118,7 @@
                     }
                     if (lbl) {
                         if (!isOpen) {
-                            lbl.style.color = '#ef4444';
+                            lbl.style.color = '#fca5a5';
                             lbl.textContent = 'PİYASA KAPALI 🔴';
                         } else {
                             lbl.style.color = info.color;
@@ -6121,16 +6127,15 @@
                     }
                     if (prf && profile) {
                         if (!isOpen) {
-                            prf.textContent = '🚫 İşleme Kapalı (Seans Dışı)';
-                            prf.style.color = '#64748b';
+                            prf.innerHTML = '<span style="color:#f87171;font-weight:700;">🚫 İşleme Kapalı</span> <span style="color:#ffffff;font-weight:600;">(Seans Dışı)</span>';
                         } else {
+                            const entryColor = profile.entry_allowed ? '#4ade80' : '#f87171';
                             const entryStr = profile.entry_allowed ? '✅ Giriş AÇIK' : '🚫 Giriş KAPALI';
                             // Girdi özeti: rejimin NEDEN seçildiği (n = veri sayısı, değişim/RSI/CMF ortalamaları)
                             const st = (data.stats || {})[market] || {};
                             const f = (v, d) => (v === null || v === undefined) ? '—' : Number(v).toFixed(d);
-                            const inputStr = st.n ? ` | n=${st.n} Δ%${f(st.avg_chg, 2)} RSI${f(st.avg_rsi, 0)} CMF${f(st.avg_cmf, 2)}` : '';
-                            prf.textContent = `${entryStr} | TP:%${profile.tp_pct} SL:%${profile.sl_pct} | Max:${profile.max_global_pos} pos${inputStr}`;
-                            prf.style.color = profile.entry_allowed ? '#22c55e' : '#ef4444';
+                            const inputStr = st.n ? ` <span style="color:#94a3b8;">|</span> <span style="color:#ffffff;font-weight:600;">n=${st.n} Δ%${f(st.avg_chg, 2)} RSI${f(st.avg_rsi, 0)} CMF${f(st.avg_cmf, 2)}</span>` : '';
+                            prf.innerHTML = `<span style="color:${entryColor};font-weight:700;">${entryStr}</span> <span style="color:#94a3b8;">|</span> <span style="color:#ffffff;font-weight:700;">TP:%${profile.tp_pct} SL:%${profile.sl_pct}</span> <span style="color:#94a3b8;">|</span> <span style="color:#ffffff;font-weight:600;">Max:${profile.max_global_pos} pos</span>${inputStr}`;
                         }
                     }
                 }

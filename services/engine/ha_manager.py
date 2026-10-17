@@ -1,6 +1,7 @@
 import time
 import threading
 import socket
+import os
 from datetime import datetime, timezone
 from core.database import db_manager
 from core.logger import logger
@@ -8,23 +9,36 @@ from core.logger import logger
 class HAManager:
     def __init__(self):
         self.node_id = socket.gethostname() + "_bot"
-        self.is_leader = False
+        self.is_leader = True  # Başlangıçta lider olarak kabul et, ilk heartbeat anında kesinleştirir
         self.running = False
         self._thread = None
-        self.heartbeat_interval = 10
-        self.takeover_timeout = 90
+        self.heartbeat_interval = 5
+        self.takeover_timeout = 25
         
-        # Local is preferred leader, VPS is secondary
-        self.is_preferred_leader = "vps" not in self.node_id.lower() and "instance" not in self.node_id.lower()
+        # Varsayılan olarak her çalışan düğüm aktiftir ve lider adayıdır (True)
+        env_pref = os.environ.get("HA_PREFERRED_LEADER")
+        if env_pref is not None:
+            self.is_preferred_leader = env_pref.lower() in ("true", "1", "yes")
+        else:
+            self.is_preferred_leader = True
 
     def start(self):
         self.running = True
+        try:
+            self._run_heartbeat()
+        except Exception as e:
+            logger.error(f"[HA MANAGER] İlk kalp atışında hata (varsayılan Lider): {e}")
+            self._set_leader(True)
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
-        logger.info(f"[HA MANAGER] Started. Node ID: {self.node_id}. Preferred Leader: {self.is_preferred_leader}")
+        logger.info(f"[HA MANAGER] Started. Node ID: {self.node_id}. Preferred Leader: {self.is_preferred_leader}. Is Leader: {self.is_leader}")
 
     def stop(self):
         self.running = False
+        try:
+            db_manager.delete_heartbeat(self.node_id)
+        except Exception:
+            pass
         if self._thread:
             self._thread.join(timeout=2)
 

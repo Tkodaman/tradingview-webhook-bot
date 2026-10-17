@@ -114,6 +114,14 @@ class DatabaseManager:
                     ON CONFLICT(node_id) DO UPDATE SET last_seen=excluded.last_seen, is_preferred_leader=excluded.is_preferred_leader
                 ''', (node_id, last_seen, is_preferred))
             conn.commit()
+
+    def delete_heartbeat(self, node_id: str):
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if self.use_postgres:
+                cursor.execute('DELETE FROM heartbeats WHERE node_id = %s', (node_id,))
+            else:
+                cursor.execute('DELETE FROM heartbeats WHERE node_id = ?', (node_id,))
             conn.commit()
 
     def get_all_heartbeats(self) -> List[Dict[str, Any]]:
