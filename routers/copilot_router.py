@@ -27,7 +27,12 @@ def _build_system_context(user_text: str = "") -> str:
     positions = []
     for p in live_trade_manager.positions.values():
         if p.status in ["OPEN", "SHADOW_OPEN"]:
-            positions.append(f"- {p.symbol}: {p.side} | Giriş: ${p.entry_price:.2f} | Adet: {p.quantity} | PnL: ${p.unrealized_pnl:.2f}")
+            # TRY pozisyonu '$' ile ve 2 haneye yuvarlanarak gösteriliyordu (0.06'lık coin kayboluyordu): para birimi + anlamlı basamak
+            _try = str(p.symbol).upper().endswith("TRY") or bool(getattr(p, "is_binance_tr", False))
+            _cur = "₺" if _try else "$"
+            _kind = "GERÇEK" if (not getattr(p, "is_paper", False) and _try) else "kâğıt"
+            positions.append(f"- {p.symbol} ({_kind}): {p.side} | Giriş: {_cur}{p.entry_price:.6g} | Stop: {_cur}{float(p.stop_loss_price or 0):.6g} | "
+                             f"Hedef: {_cur}{float(p.target_profit_price or 0):.6g} | Adet: {p.quantity:.6g} | PnL: {_cur}{p.unrealized_pnl:.2f}")
     
     pos_str = "\n".join(positions) if positions else "Açık pozisyon yok."
     
@@ -64,6 +69,35 @@ def _build_system_context(user_text: str = "") -> str:
     if not trace_str:
         trace_str = "Mesajda canlı listedeki bir sembol yok."
 
+    # KÂR TEŞHİSİ: panel grafikleri ve düşünce sesiyle AYNI sayılar (services/engine/profit_insights)
+    profit_str = "Veri yok."
+    try:
+        from services.engine import profit_insights as _pi
+        profit_str = _pi.context_text(_pi.cached_snapshot())
+    except Exception:
+        pass
+
+    # OLASILIK ALANI: mesajda geçen semboller için varlığın kendi rejimindeki P(TP önce) ve başabaş (behavior_atlas)
+    pf_str = ""
+    try:
+        import re as _re2
+        from services.engine import rank_bridge as _rb
+        _seen = set()
+        for tok in _re2.findall(r"[A-Za-z0-9]{2,12}", user_text or ""):
+            t = tok.upper()
+            for cand in (t, t + "USDT"):
+                r = _rb.get_row(cand, 180.0)
+                if r and cand not in _seen and len(_seen) < 3:
+                    _seen.add(cand)
+                    pf = r.get("pfield") or {}
+                    plan = r.get("plan") or {}
+                    pf_str += (f"- {cand}: P(TP önce)={pf.get('p_tp_first', 'veri yok')} | başabaş={pf.get('breakeven', 'veri yok')} | "
+                               f"veto={pf.get('veto')} | n={pf.get('n', 0)} | plan TP %{plan.get('tp_pct', '?')} / SL %{plan.get('sl_pct', '?')}\n")
+    except Exception:
+        pass
+    if not pf_str:
+        pf_str = "Mesajda canlı listede olasılık alanı olan sembol yok."
+
     return f"""Sen 'Derin Masa'nın süper zeki Yapay Zeka Yardımcı Pilotusun (Co-Pilot).
 Görevin: Kullanıcıya kripto, borsa (BIST/NASDAQ) ve genel fon yönetimi konusunda en proaktif, net ve taktiksel tavsiyeleri vermek.
 Eğer analiz yaparsan, teknik (RSI, Trend, Hacim) ve temel (Psikoloji, Risk) detayları sentezle.
@@ -83,6 +117,16 @@ SON 2 SAATİN EN ÇOK YÜKSELENLERİ (panel şeridi, elenme nedenleriyle):
 
 KARAR İZİ (sorulan semboller; canlı matristen, kesin değerler — bunların dışında sayı UYDURMA, bilmiyorsan 'veri yok' de):
 {trace_str}
+
+KÂR TEŞHİSİ (paneldeki kâr şelalesi / karar hunisi / kanıt sayacı ile aynı sayılar):
+{profit_str}
+
+OLASILIK ALANI (sorulan semboller):
+{pf_str}
+
+KÂR SORULARINDA KURAL: "Neden kâr yok / ne yapmalı" sorularında önce KÂR ŞELALESİ (brüt mü kötü, maliyet mi yiyor?) ve KARAR HUNİSİ (en çok
+hangi aşama eliyor?) ile cevap ver. Her sayının yanında n'yi söyle. n<30 ya da hüküm 'kanıt yok/belirsiz' ise kesin öneri verme, "kanıt
+yetersiz, şu kadar işlem daha gerekiyor" de. Gerçek para (Binance TR) için kapı gevşetme önerme; öneriyi admin onayına bırak.
 ---
 """
 

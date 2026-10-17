@@ -58,6 +58,14 @@ def is_fresh(max_age: float = 120.0, now: Optional[float] = None) -> bool:
         return bool(_state["rows"]) and (now - _state["ts"]) <= max_age
 
 
+def all_rows(max_age: float = 120.0, now: Optional[float] = None) -> list:
+    """Son yayının tüm satırlarının kopyası; bayatsa boş (kâr teşhisi hunisi bunu kullanır, sayı uydurmaz)."""
+    if not is_fresh(max_age, now):
+        return []
+    with _lock:
+        return [dict(r) for r in _state["rows"].values()]
+
+
 def get_row(symbol: str, max_age: float = 120.0, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
     if not is_fresh(max_age, now):
         return None

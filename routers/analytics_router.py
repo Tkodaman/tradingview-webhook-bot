@@ -137,6 +137,15 @@ def _sync_autonomous_internal_monologue():
                 level="INFO", cooldown_sec=1800)
         except Exception:
             pass
+
+        # 5. Kâr teşhisi: Kanıt Sayacı / Maliyet Bekçisi / Maliyet Gerçeği (services/engine/profit_insights; yalnız ölçülmüş sayılar)
+        try:
+            from services.engine import profit_insights as _pi
+            for _t in _pi.thoughts(_pi.cached_snapshot()):
+                bot_thought_stream.add_throttled(category=_t["category"], symbol="GLOBAL", message=_t["message"],
+                                                 level=_t["level"], cooldown_sec=1800)
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -162,6 +171,14 @@ def get_thought_stream():
     _thought_stream_cache["ts"] = now
     _thought_stream_cache["data"] = res
     return res
+
+@router.get("/profit-insights")
+def get_profit_insights():
+    """Kâr teşhisi: kâr şelalesi (arena/gerçek/kâğıt), karar hunisi, kanıt sayacı, maliyet bekçisi, maliyet kaynağı, veri sağlığı."""
+    from services.engine import profit_insights as _pi
+    s = _pi.cached_snapshot()
+    return {**s, "thoughts": _pi.thoughts(s)}
+
 
 @router.get("/ai-opportunities")
 async def get_ai_opportunities():
