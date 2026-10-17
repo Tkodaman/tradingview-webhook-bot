@@ -10,6 +10,7 @@ from typing import Dict, Any, List, Optional
 from core.logger import logger
 from services.data_ingestion.asset_universe_manager import asset_universe_manager
 from services.data_ingestion.nasdaq_fresh import get_nasdaq_fresh
+from services.engine.feed_health import feed_health
 
 # [R12] Zaman dilimine özel ham veriler (ORTALAMA ALINMAZ): mikro 5m/15m, ara 1h, makro 4h/günlük. Mevcut sütunların SONUNA eklenir.
 VOL_D_IDX = 16   # columns_mtf içinde 'Volatility.M' (NASDAQ listesi columns_mtf ile başlar -> aynı indeks).
@@ -409,6 +410,8 @@ class TradingViewLiveClient:
                 res_us = _settle(fut_us, "US")
                 res_tr = _settle(fut_tr, "BIST")
                 res_crypto = _settle(fut_crypto, "CRYPTO")
+                for _fh_name, _fh_res in (("TV_US", res_us), ("TV_BIST", res_tr), ("TV_CRYPTO", res_crypto)):
+                    feed_health.beat(_fh_name, _fh_res is not None and getattr(_fh_res, "status_code", 0) == 200)   # veri akışı sağlığı (HTTP düzeyi)
         except Exception as net_err:
             logger.warning(f"[TRADINGVIEW PARALLEL FETCH WARN] {net_err}")
 

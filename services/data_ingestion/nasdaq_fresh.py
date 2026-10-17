@@ -172,6 +172,15 @@ class AlpacaBars:
         return out
 
 
+def _health_beat(ok: bool) -> None:
+    """Veri akışı sağlığı (services/engine/feed_health): başarılı tur = canlı; hata = ardışık hata sayacı."""
+    try:
+        from services.engine.feed_health import feed_health
+        feed_health.beat("NASDAQ_FRESH", ok)
+    except Exception:
+        pass
+
+
 class NasdaqFresh:
     def __init__(self, fetcher: Any, session_fn: Any = None):
         self.f = fetcher
@@ -235,8 +244,10 @@ class NasdaqFresh:
         while True:
             now = time.time()
             try:
-                self.step(now)
+                if self.step(now) == "ok":
+                    _health_beat(True)
             except Exception as e:                       # ağ/format hatası: TradingView değeri kalır; kısa aralıkla tekrar denenir
+                _health_beat(False)
                 self.last_error = f"{type(e).__name__}: {str(e)[:120]}"
                 if now - last_warn > 300:
                     last_warn = now

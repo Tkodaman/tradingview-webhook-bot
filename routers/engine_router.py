@@ -206,6 +206,13 @@ def get_behavior_atlas(symbol: str = ""):
     return behavior_atlas.summary()
 
 
+@router.get("/engine/feed-health")
+def get_feed_health():
+    """Veri akışı sağlığı: kaynak başına son başarılı veri yaşı ve durum (OK/BAYAT/VERI_YOK/BEKLEMEDE/ISINMA). Bayatlıkta Telegram uyarısı ayrıca gider."""
+    from services.engine.feed_health import feed_health
+    return feed_health.status()
+
+
 @router.get("/engine/source-scorecard")
 def get_source_scorecard():
     """Haber/sosyal kaynak karnesi: kaynak (ve takip edilen kişi) başına 2 sa sonraki fiyatla doğrulanmış isabet/alfa, kanıt düzeyi ve ağırlık çarpanı."""
