@@ -9,7 +9,8 @@ Yeni davranış (admin: "kapatmadan hallet"):
   * Yalnız GERÇEK taker verisi (xray_feed; pencere >= MIN_WINDOW_MIN) ve XR < XR_WEAK iken çalışır.
   * Açık (OPEN) pozisyonun stop'unu yalnız SIKILAŞTIRIR, asla gevşetmez; stop her zaman güncel fiyatın GERİSİNDE kalır
     (BUY için fiyatın en az %0.5 altında / SELL için üstünde) -> bu fonksiyon tek başına pozisyonu kapattırmaz.
-  * Kârdaysa (>%0.5) stop en az başa-baş (giriş) seviyesine çekilir (kâr kilidi).
+  * Kâr kilidi yalnız fiyat canlı başa-baş tabanını (be_floor, kripto >= %2) gördükten sonra: stop >= giriş + maliyet + %0.1.
+    Taban görülmeden stop girişin üstüne çekilmez (doktrin: '+%2 görmeden başa-baş yok').
   * Sembol başına 5 dk kısma; Telegram bilgi mesajı.
 """
 from __future__ import annotations
@@ -26,7 +27,8 @@ THROTTLE_S = 300.0
 _last: Dict[str, float] = {}
 
 
-def new_stop(side: str, entry: float, price: float, old_sl: float, atr_pct: float = 0.0) -> Optional[float]:
+def new_stop(side: str, entry: float, price: float, old_sl: float, atr_pct: float = 0.0,
+             be_min_pct: float = 0.0, cost_pct: float = 0.0) -> Optional[float]:
     """Sıkılaştırılmış stop; sıkılaştırma mümkün değilse None. Dönen değer güncel fiyatı ASLA geçmez.
     Mesafe en az 0.8*ATR: kripto gürültüsü (%1.6) altındaki %0.5'lik stop her dalgalanmada vurulurdu."""
     if entry <= 0 or price <= 0:
@@ -34,14 +36,20 @@ def new_stop(side: str, entry: float, price: float, old_sl: float, atr_pct: floa
     gap = max(GAP, 0.8 * float(atr_pct or 0.0) / 100.0)
     if side == "BUY":
         cand = price * (1.0 - gap)
-        if price > entry * (1.0 + GAP):
-            cand = max(cand, entry)                      # kâr kilidi: en az başa-baş
+        # Kâr kilidi canlı tabana uyar (dynamic_exit.be_floor, kripto >= %2): taban görülmeden stop girişin üstüne çıkmaz;
+        # görülünce en az giriş + gidiş-dönüş maliyeti + %0.1 (eski: maliyetsiz başa-baş -> vurulunca net -%0.4).
+        if price >= entry * (1.0 + max(GAP, be_min_pct / 100.0)):
+            cand = max(cand, entry * (1.0 + (cost_pct + 0.1) / 100.0) if cost_pct > 0 else entry)
+        else:
+            cand = min(cand, entry * 0.999)
         cand = round(cand, 8)
         return cand if (old_sl is None or old_sl <= 0 or cand > old_sl) and cand < price else None
     if side == "SELL":
         cand = price * (1.0 + gap)
-        if price < entry * (1.0 - GAP):
-            cand = min(cand, entry)
+        if price <= entry * (1.0 - max(GAP, be_min_pct / 100.0)):
+            cand = min(cand, entry * (1.0 - (cost_pct + 0.1) / 100.0) if cost_pct > 0 else entry)
+        else:
+            cand = max(cand, entry * 1.001)
         cand = round(cand, 8)
         return cand if (old_sl is None or old_sl <= 0 or cand < old_sl) and cand > price else None
     return None
@@ -60,7 +68,19 @@ def protect(positions: Dict[str, Any], symbol: str, price: float, xr: float, win
         if getattr(pos, "symbol", None) != symbol or getattr(pos, "status", None) != "OPEN":
             continue
         _atr = (float(getattr(pos, "atr_value", 0.0) or 0.0) / float(pos.entry_price) * 100.0) if float(pos.entry_price) > 0 else 0.0
-        ns = new_stop(getattr(pos, "side", ""), float(pos.entry_price), price, float(getattr(pos, "stop_loss_price", 0) or 0), _atr)
+        _mkt = str(getattr(pos, "market", "CRYPTO") or "CRYPTO")
+        try:
+            from services.risk_engine.dynamic_exit import be_floor
+            _be = be_floor(symbol, _mkt, float(pos.entry_price), float(getattr(pos, "atr_value", 0.0) or 0.0))
+        except Exception:
+            _be = 2.0 if _mkt.upper() == "CRYPTO" else 0.0
+        try:
+            from core.markets import get_profile
+            _cost = float(get_profile(_mkt).round_trip_cost_pct)
+        except Exception:
+            _cost = 0.4 if _mkt.upper() == "CRYPTO" else 0.1
+        ns = new_stop(getattr(pos, "side", ""), float(pos.entry_price), price, float(getattr(pos, "stop_loss_price", 0) or 0), _atr,
+                      be_min_pct=_be, cost_pct=_cost)
         if ns is None:
             continue
         old = pos.stop_loss_price

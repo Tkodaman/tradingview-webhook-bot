@@ -227,9 +227,10 @@ class ExperienceMemoryEngine:
             self.live_action_logs_crypto.append(log_entry)
         self.save_memory()
 
-    def record_completed_trade(self, symbol: str, action: str, entry_price: float, exit_price: float, pnl_pct: float, market_regime: str, indicators: Dict[str, Any], duration_minutes: int = None, exit_reason: str = None, ai_confidence: Optional[float] = None, pnl_amount: Optional[float] = None, strategy_type: str = "UNKNOWN", ai_score_raw: Optional[float] = None) -> TradePostMortem:
-        # Alpaca Webhook Simülasyonu: Alım-Satım çift yönlü tahmini komisyon ve kayma (slippage) maliyeti %0.30
-        alpaca_fee_pct = 0.30
+    def record_completed_trade(self, symbol: str, action: str, entry_price: float, exit_price: float, pnl_pct: float, market_regime: str, indicators: Dict[str, Any], duration_minutes: int = None, exit_reason: str = None, ai_confidence: Optional[float] = None, pnl_amount: Optional[float] = None, strategy_type: str = "UNKNOWN", ai_score_raw: Optional[float] = None, pnl_is_net: bool = False) -> TradePostMortem:
+        # Brüt gelen getiriden tahmini gidiş-dönüş maliyeti (%0.30) düşülür. Çağıran NET verdiyse (pnl_is_net: canlı/kâğıt kapanış,
+        # komisyon zaten düşülmüş) ikinci kez düşülmez (eskiden düşülüyordu: kayıtlar fiyattan ~%0.3 kötü görünüyordu).
+        alpaca_fee_pct = 0.0 if pnl_is_net else 0.30
         net_pnl_pct = round(pnl_pct - alpaca_fee_pct, 2)
         is_win = net_pnl_pct > 0
         if pnl_amount is None:
@@ -277,9 +278,11 @@ class ExperienceMemoryEngine:
             trade_id=t_id, symbol=symbol, action=action, entry_price=entry_price, exit_price=exit_price,
             pnl_amount=pnl_amount, pnl_pct=net_pnl_pct, is_win=is_win, market_regime=market_regime,
             indicators_at_entry=indicators, lesson_learned=lesson, timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            duration_minutes=duration_minutes if duration_minutes is not None else (int(abs(net_pnl_pct) * 5) + 6),
-            max_drawdown_percent=0.0 if is_win else round(abs(net_pnl_pct) * 0.45, 2),
-            exit_reason=exit_reason if exit_reason is not None else ("TAKE_PROFIT" if is_win else "STOP_LOSS"),
+            # UYDURMA YOK: süre bilinmiyorsa 0 (eskiden |net|*5+6 uyduruluyordu); düşüş en az gerçekleşen zarar kadardır (alt sınır,
+            # eskiden |net|*0.45); neden bilinmiyorsa 'BILINMIYOR' (eskiden K/Z işaretinden TAKE_PROFIT/STOP_LOSS etiketi üretiliyordu).
+            duration_minutes=int(duration_minutes) if duration_minutes is not None else 0,
+            max_drawdown_percent=round(abs(min(float(pnl_pct), 0.0)), 2),
+            exit_reason=exit_reason if exit_reason is not None else "BILINMIYOR",
             error_margin_pct=round(error_margin, 2),
             algorithmic_action_plan=action_plan,
             ai_confidence=ai_confidence,

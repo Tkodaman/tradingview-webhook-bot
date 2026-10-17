@@ -1984,7 +1984,7 @@ class LiveTradeManager:
             total_comm = 0.0
             net_pnl = round(gross_pnl, 2)
         else:
-            comm_details = self.calculate_alpaca_commission(pos.symbol, pos.market, pos.entry_price, curr_price, pos.quantity, pos.nominal_value)
+            comm_details = self.calculate_alpaca_commission(pos.symbol, pos.market, pos.entry_price, curr_price, pos.quantity, pos.entry_price * pos.quantity)
             total_comm = comm_details["total_commission"]
             net_pnl = round(gross_pnl - total_comm, 2)
 
@@ -2076,17 +2076,26 @@ class LiveTradeManager:
         # Y2 DÜZELTİLDİ: Öğrenme döngüsü — kapanan pozisyon deneyim hafizasına kaydediliyor
         try:
             from services.engine.experience_memory_engine import experience_memory_engine
-            market_regime = "GÜÇLÜ BOĞA" if net_pnl > 0 else "ZARAR REJİM"
+            # Rejim GİRİŞ/kapanış anındaki piyasa durumundan gelir; eskiden SONUÇTAN üretiliyordu ("GÜÇLÜ BOĞA" if net>0) ve
+            # kümelere sonucu sızdırıyordu (kazanan her zaman 'boğa', kaybeden 'zarar rejimi' kümesine yazılıyordu).
+            try:
+                from services.engine.darwin_evolution_engine import DarwinEvolutionEngine as _DEE
+                market_regime = str(getattr(_DEE, "_last_known_regime", "") or "BILINMIYOR")
+            except Exception:
+                market_regime = "BILINMIYOR"
             experience_memory_engine.record_completed_trade(
                 symbol=pos.symbol,
                 action=pos.side,
                 entry_price=pos.entry_price,
                 exit_price=curr_price,
-                pnl_pct=round((net_pnl / pos.nominal_value) * 100.0, 2) if pos.nominal_value > 0 else 0.0,
+                pnl_pct=round((net_pnl / (pos.entry_price * pos.quantity)) * 100.0, 2) if pos.entry_price * pos.quantity > 0 else 0.0,   # pay ile aynı para birimi (TRY pozisyonda nominal USD'dir)
                 market_regime=market_regime,
                 indicators={**(pos.entry_indicators or {}), "market": pos.market, "reason": reason, "is_shadow": pos.id.startswith("SHADOW")},
                 ai_confidence=pos.confidence_score,
-                pnl_amount=net_pnl
+                pnl_amount=net_pnl,
+                pnl_is_net=True,                      # net_pnl komisyon düşülmüş: ikinci kez düşülmez
+                exit_reason=str(reason),
+                duration_minutes=_shadow_age_min(pos),
             )
         except Exception as me:
             # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)
@@ -2100,7 +2109,7 @@ class LiveTradeManager:
                 _band = float(_gp(pos.market).round_trip_cost_pct) + 0.20   # maliyet + %0.20: bu bandın içindeki zarar yön hatası değil komisyondur
             except Exception:
                 _band = 0.0
-            _pct = (net_pnl / pos.nominal_value * 100.0) if getattr(pos, "nominal_value", 0) else None
+            _pct = (net_pnl / (pos.entry_price * pos.quantity) * 100.0) if pos.entry_price * pos.quantity > 0 else None
             consecutive_loss_breaker.record_trade_result(pos.symbol, net_pnl, pnl_pct=_pct, scratch_band_pct=_band)
         except Exception as clb_e:
             pass
@@ -2360,8 +2369,10 @@ class LiveTradeManager:
                 pos.unrealized_pnl_pct = pct
 
                 # === KURUMLARIN GEMİYİ TERK ETMESİ (SMART MONEY DUMP / INSTITUTIONAL EXIT) ===
+                # KAPSAM: yalnız otonom KÂĞIT defter. Gerçek TR / elle alınan pozisyonu kâr-zarara bakmadan kapatmak 'alakasız satış
+                # yasak' doktrinine aykırıydı (SL/TP dışı çıkış); gerçek pozisyonda koruma stop ve yedek borsa stopudur.
                 cmf = self.market_prices.get(search_sym, {}).get("cmf")
-                if cmf is not None and float(cmf) <= -0.15:
+                if cmf is not None and float(cmf) <= -0.15 and _time_stop_eligible(pos):
                     if is_open:
                         logger.warning(f"🚨 [SMART MONEY DUMP] {pos.symbol} için CMF {float(cmf):.3f} seviyesine çakıldı! Kurumlar boşaltıyor. Kâr/Zarar: %{pct:.2f}. ACİL ÇIKIŞ (Kaos öncesi kaçış).")
                         from services.engine.bot_thought_stream import bot_thought_stream
@@ -2732,11 +2743,13 @@ class LiveTradeManager:
             is_sim = settings.trading_mode == "SIMULATION" or pos.status == "SHADOW_OPEN"
             est_comm = 0.0
             if not is_sim:
-                comm_details = self.calculate_alpaca_commission(pos.symbol, pos.market, pos.entry_price, curr_price, pos.quantity, pos.nominal_value)
+                comm_details = self.calculate_alpaca_commission(pos.symbol, pos.market, pos.entry_price, curr_price, pos.quantity, pos.entry_price * pos.quantity)
                 est_comm = comm_details["total_commission"]
             
             pos.commission_fees = est_comm
             pos.unrealized_pnl = round(gross - est_comm, 2)
-            pos.unrealized_pnl_pct = round((pos.unrealized_pnl / pos.nominal_value) * 100.0, 2) if pos.nominal_value > 0 else 0.0
+            # Taban pozisyonla AYNI para biriminde: elle sahiplenilen X_TRY'de nominal_value USD'dir, K/Z TRY -> yüzde ~USDTRY kat şişiyordu
+            _base = pos.entry_price * pos.quantity
+            pos.unrealized_pnl_pct = round((pos.unrealized_pnl / _base) * 100.0, 2) if _base > 0 else 0.0
 
 live_trade_manager = LiveTradeManager()

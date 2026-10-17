@@ -316,13 +316,22 @@ async def get_live_buy_sell_wait_matrix():
                 _cost = _lg2.round_trip_cost_pct(shadow_p.market)
             except Exception:
                 _cost = 0.4
-            _in_profit = shadow_p.unrealized_pnl_pct >= 1.5 * _cost
+            # CANLIYLA HİZALI (17 Eki denetimi): kilit eskiden +%0.6'da tam maliyet seviyesine (+%0.40 = net 0 tavanı) konuyor, 40 sn
+            # gecikme + kaba fiyat tikiyle 146 kilidin net ortalaması -%0.15 çıkıyordu; 60 dk rotasyon ise işlemleri maliyeti çıkaramadan
+            # kesiyordu (kripto arena kaybının ~%80'i maliyet). Canlı: başa-baş yalnız tepe >= be_floor (kripto >= %2), tutuş 180 dk.
+            _peak = (shadow_p.highest_price_seen / shadow_p.entry_price - 1.0) * 100.0 if shadow_p.entry_price > 0 else 0.0
+            try:
+                from services.risk_engine.dynamic_exit import be_floor as _bef
+                _floor = float(_bef(shadow_p.symbol, shadow_p.market, shadow_p.entry_price))
+            except Exception:
+                _floor = max(3.0 * _cost, 1.2)
+            _in_profit = _peak >= max(_floor, 3.0 * _cost)
             if _in_profit:
-                _be = round(shadow_p.entry_price * (1 + _cost / 100.0), 8)
-                if _be > shadow_p.stop_loss_price:
+                _be = round(shadow_p.entry_price * (1 + (_cost + 0.15) / 100.0), 8)
+                if _be > shadow_p.stop_loss_price and price * 0.998 >= _be:
                     shadow_p.stop_loss_price = _be
                     shadow_p.break_even_activated = True
-            hold_limit = 150 if (_in_profit or getattr(shadow_p, "break_even_activated", False)) else 60
+            hold_limit = 240 if (_in_profit or getattr(shadow_p, "break_even_activated", False)) else 180
             is_timeout = (duration_mins >= hold_limit)
             is_tp = price >= shadow_p.target_profit_price
             is_sl = price <= shadow_p.stop_loss_price
@@ -332,8 +341,8 @@ async def get_live_buy_sell_wait_matrix():
                 # Kazanç artık MALİYET düşülmüş getiriye göre (eskiden çıkış>=giriş: 0 getiri bile "kazanç" sayılıyordu)
                 is_win = (shadow_p.unrealized_pnl_pct - _cost) > 0.0
                 if is_timeout and not is_tp and not is_sl:
-                    exit_reason = f"Zaman Stopu & 1 Saatlik Podyum Rotasyonu ({duration_mins} dk)"
-                    lesson = f"Gölge Arena: 1 saatlik yarış süresi doldu. Pozisyon kapatıldı, podyumdaki yeni aday yarışa alınıyor ({'Kâr: %' if is_win else 'Zarar: %'}{shadow_p.unrealized_pnl_pct:.2f})."
+                    exit_reason = f"Zaman Stopu & Podyum Rotasyonu ({duration_mins} dk)"
+                    lesson = f"Gölge Arena: yarış süresi doldu. Pozisyon kapatıldı, podyumdaki yeni aday yarışa alınıyor ({'Kâr: %' if is_win else 'Zarar: %'}{shadow_p.unrealized_pnl_pct:.2f})."
                 elif is_tp:
                     exit_reason = "Otonom TP (Kâr Alındı)"
                     lesson = f"Gölge Arena: Hedef kâr seviyesine ulaşıldı (+%{shadow_p.unrealized_pnl_pct:.2f})."
@@ -1750,6 +1759,15 @@ async def get_live_buy_sell_wait_matrix():
             })
     except Exception as e:
         print("Reversal Engine Entegrasyon Hatası:", e)
+
+    # KOVALAMA FİLTRESİ (17 Eki konseyi; GÖZLEM modunda, bkz. chase_filter.ENFORCE): kesitte son 1 saatin en güçlü %20'si işaretlenir.
+    # Kanıt: 174 gün x 83 kripto, 3 sa göreli getiri iki rejimde de negatif (BTC7g yukarı -0.05 t-3.0 / aşağı -0.03 t-2.0); podyum
+    # ve ilk-4 tam bu kümeyi seçiyordu. Büyüklük maliyetin onda biri: kâr kuralı DEĞİL, kayıp azaltıcı.
+    try:
+        from services.engine import chase_filter as _cf
+        _cf.apply([m for m in matrix_results if m.get("market") == "CRYPTO" and not m.get("is_reversal")])
+    except Exception as _cfe:
+        print("Kovalama filtresi hatası:", _cfe)
 
     # Varlıkları market bazında ayır
     crypto_all = [m for m in matrix_results if m["market"] == "CRYPTO"]

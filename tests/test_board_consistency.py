@@ -91,9 +91,31 @@ def test_surge_scanner():
     assert SS.scan(pairs, fetch=boom) == [] and "ağ yok" in SS.snapshot()["error"]
 
 
+def test_chase_filter():
+    from services.engine import chase_filter as CF
+    rows = [{"symbol": f"S{i}USDT", "podium_eligible": True, "reason": "r", "mtf_raw": {"chg_1h": float(i) / 10}} for i in range(10)]
+    rows.append({"symbol": "NOMEAS", "podium_eligible": True, "mtf_raw": {}})          # ölçülmemiş: dokunulmaz
+    assert CF.ENFORCE is False, "gözlem modu: podyum değişmez (öz-denetim)"
+    n = CF.apply(rows)
+    blocked = [r["symbol"] for r in rows if r.get("chase_block")]
+    assert blocked == ["S8USDT", "S9USDT"] and n == 0, blocked                          # en güçlü %20 işaretli, podyum aynı
+    assert rows[9]["podium_eligible"] is True
+    CF.ENFORCE = True
+    try:
+        rows2 = [{"symbol": f"S{i}USDT", "podium_eligible": True, "reason": "r", "mtf_raw": {"chg_1h": float(i) / 10}} for i in range(10)]
+        assert CF.apply(rows2) == 2 and rows2[9]["podium_eligible"] is False and rows2[9]["reason"].startswith("🏃 KOVALAMA")
+    finally:
+        CF.ENFORCE = False
+    assert rows[0]["podium_eligible"] is True and rows[-1]["podium_eligible"] is True
+    few = [{"podium_eligible": True, "mtf_raw": {"chg_1h": 5.0}} for _ in range(5)]
+    assert CF.apply(few) == 0 and all(r["podium_eligible"] for r in few), "az satırda eşik yok"
+    neg = [{"podium_eligible": True, "mtf_raw": {"chg_1h": -float(i)}} for i in range(1, 12)]
+    assert CF.apply(neg) == 0, "düşüşte olan 'kovalama' sayılmaz"
+
+
 if __name__ == "__main__":
     for fn in (test_rank_bridge_top, test_learning_curve_no_fake, test_arena_curve_rolling_net, test_arena_curve_fallback,
-               test_recorder_keeps_surge_outside_top_n, test_surge_scanner):
+               test_recorder_keeps_surge_outside_top_n, test_surge_scanner, test_chase_filter):
         fn()
         print("OK", fn.__name__)
     print("TÜMÜ GEÇTİ")

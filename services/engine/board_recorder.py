@@ -35,7 +35,8 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "vol_d": it.get("vol_d"), "band_scale": (it.get("band") or {}).get("scale"), "band_k": (it.get("band") or {}).get("k_vol"),
             "band_src": (it.get("band") or {}).get("src"), "band_tape": (it.get("band") or {}).get("tape"),
             "accel_static": it.get("accel_static") or [],
-            "surge": _surge(it)}
+            "surge": _surge(it),
+            "chase": bool(it.get("chase_block"))}   # kovalama filtresi (chase_filter): podyumdan çıkarıldı mı
 
 
 def _surge(it: Dict[str, Any]) -> bool:

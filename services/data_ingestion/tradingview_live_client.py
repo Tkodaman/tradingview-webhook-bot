@@ -16,6 +16,15 @@ VOL_D_IDX = 16   # columns_mtf içinde 'Volatility.M' (NASDAQ listesi columns_mt
 # sınırını genişletirdi: STRK günlük %37.5 / aylık %19.5). Aylık ortalama günlük oynaklık = varlığın TİPİK davranışı.
 
 
+
+def _price_prec(price_val: float) -> int:
+    """En az 6 anlamlı basamak. Eski kural (>=1$ -> 2 hane, <1$ -> 4 hane) XRP 1.34'te tik adımını %0.75, GRT 0.025'te %4 yapıyordu:
+    kâr kilidi / stop çözünürlüğün altında kalıyor, kaba tikli gölge işlemlerin yarısı tam %0.00 ile kapanıyordu."""
+    import math
+    if price_val <= 0:
+        return 8
+    return max(2, 5 - int(math.floor(math.log10(price_val))))
+
 def _vol_d(vals):
     """Varlığın tipik günlük oynaklığı (% , aylık ortalama). Eksik / sıfır / NaN -> None (uydurma yok; dinamik bant ölçeği 1.0'a düşer)."""
     try:
@@ -59,7 +68,7 @@ class TradingViewLiveClient:
         if len(vals) < 37: return None
         price_val = float(vals[1] or 0.0)
         if price_val <= 0.0: return None
-        prec = 8 if price_val < 0.0001 else (4 if price_val < 1.0 else 2)
+        prec = _price_prec(price_val)
         price = round(price_val, prec)
         chg = round(float(vals[2] or 0.0), 2)
         
@@ -799,7 +808,7 @@ class TradingViewLiveClient:
                             price_val = float(vals[1] or 0.0)
                             if price_val <= 0.0:
                                 continue
-                            prec = 8 if price_val < 0.0001 else (4 if price_val < 1.0 else 2)
+                            prec = _price_prec(price_val)
                             price = round(price_val, prec)
                             chg = round(float(vals[2] or 0.0), 2)
                             high = round(float(vals[3] or price), prec)
