@@ -1,19 +1,19 @@
 {
-    "generation": 8,
+    "generation": 9,
     "active_stance": "GUARD",
     "stance_label": "\ud83d\udee1\ufe0f DEFANS (\u00c7EL\u0130K KALKAN / NAK\u0130T KORUMA)",
     "market_regime": "PANIC_CRASH",
-    "market_sniff_summary": "\ud83d\udea8 \u00c7\u00d6K\u00dc\u015e & BAL\u0130NA \u0130\u011eNES\u0130 PAN\u0130\u011e\u0130: 5 a\u011f\u0131r \u00e7\u00f6k\u00fc\u015f, Ortalama \u0130\u011fne: %3.23, En Derin \u0130\u011fne: STRKUSDT (%11.83). 0 aktif d\u00fc\u015fen b\u0131\u00e7ak engellendi!",
+    "market_sniff_summary": "\ud83d\udea8 \u00c7\u00d6K\u00dc\u015e & BAL\u0130NA \u0130\u011eNES\u0130 PAN\u0130\u011e\u0130: 3 a\u011f\u0131r \u00e7\u00f6k\u00fc\u015f, Ortalama \u0130\u011fne: %4.58, En Derin \u0130\u011fne: STRKUSDT (%12.79). 0 aktif d\u00fc\u015fen b\u0131\u00e7ak engellendi!",
     "cash_preservation_active": true,
-    "last_analysis_timestamp": 1792244764.345627,
-    "last_analysis_time_str": "2026-10-17 13:46 UTC",
-    "next_analysis_due_str": "15:46 UTC (veya +2 MB)",
-    "last_analysis_size_bytes": 140749,
-    "current_data_size_bytes": 140749,
-    "current_data_size_mb": 0.134,
-    "cumulative_trades_count": 87,
-    "win_rate_cumulative": 80.5,
-    "total_pnl_cumulative": -2429.85,
+    "last_analysis_timestamp": 1792270053.6204958,
+    "last_analysis_time_str": "2026-10-17 20:47 UTC",
+    "next_analysis_due_str": "22:47 UTC (veya +2 MB)",
+    "last_analysis_size_bytes": 153606,
+    "current_data_size_bytes": 153606,
+    "current_data_size_mb": 0.146,
+    "cumulative_trades_count": 92,
+    "win_rate_cumulative": 80.4,
+    "total_pnl_cumulative": -2614.08,
     "learned_mutations": [
         {
             "rule": "\u00c7\u00d6K\u00dc\u015e_\u00c7EL\u0130K_KALKANI",
@@ -23,7 +23,7 @@
         },
         {
             "rule": "BAL\u0130NA_\u0130\u011eNES\u0130_MESAFES\u0130_SAVUNMASI",
-            "trigger": "Ortalama Balina \u0130\u011fnesi Derinli\u011fi: %3.23",
+            "trigger": "Ortalama Balina \u0130\u011fnesi Derinli\u011fi: %4.58",
             "action": "Balinalar likidasyonu temizleyene ve WAI >= 65 olana kadar dip aramak yasakland\u0131.",
             "status": "AKT\u0130F"
         },
@@ -72,7 +72,7 @@
         "capital_risk_multiplier": 1.2,
         "trailing_profit_expansion": true
     },
-    "avg_needle_depth_pct": 3.23,
+    "avg_needle_depth_pct": 4.58,
     "panic_score": 100.0,
     "podium_accuracy_rate": 0.0,
     "podium_hard_target_rate": 0.0,
