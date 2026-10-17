@@ -99,6 +99,17 @@ GENE_MIN, GENE_MAX = 0.4, 2.5
 # grubun SIRADAKİ en iyi adayları (router'da podyum-dışı ama geç kalınmamış tier>=1 dahil) boş yuvalara alınır -> her piyasa/rejimde
 # daha çok örnek. Dalga başına sınırlı (girişler zamana yayılır). fill=True işaretlidir: elit isabetine/evrime KATILMAZ, ayrı raporlanır.
 FILL_PER_WAVE = {"CRYPTO": 6, "NASDAQ": 6, "BIST": 3}
+
+
+def _evidence_tags(symbol: str) -> Dict[str, bool]:
+    """Kanıtı en az olan havuz katmanları: ince likidite ($2M-$5M, denetimli) ve sıçrama yuvası. Doldurma (fill) bunları önce alır;
+    öğrenme/evrim zaten fill'i dışlar, yani bu öncelik kâr kapılarını ve elit karneyi etkilemez, yalnız n>=30 kanıtını hızlandırır."""
+    try:
+        from services.data_ingestion.asset_universe_manager import asset_universe_manager as _aum
+        k = "BINANCE:" + str(symbol).upper()
+        return {"thin": k in _aum.thin_members, "surge_slot": k in set(getattr(_aum, "surge_slots", []) or [])}
+    except Exception:
+        return {"thin": False, "surge_slot": False}
 PROBE_QUOTA = {"CRYPTO": 1, "NASDAQ": 1, "BIST": 0}   # tier-1 keşif slotu (BIST: kesit küçük, MTF kanıtı güvenilir değil -> yok)
 PROBE_PHASES = ("NEUTRAL", "PULLBACK")                 # tier-1 içinde yalnız nötr/geri çekilme; LATE/TRAP/PANIC probe olamaz
 PROBE_MICRO_MIN = 0.35                                 # mikro katman yüzdeliği (-1..+1) tetik yoksa asgari (TAHMİN; probe karnesiyle ayarlanır)
@@ -450,7 +461,7 @@ class DarwinArenaRotation:
             tf["confidence"] = min(float(brow_.get("rank_key") or brow_.get("confidence_score") or 50.0), 110.0)
             self._apply_plan(tf, brow_)
             scf = self.score_asset(tf, genes, regime, use_momentum=False)
-            scf.update({"tier": int(brow_.get("tier") or 0), "source": "ROUTER_FILL", "late": bool(late_)})
+            scf.update({"tier": int(brow_.get("tier") or 0), "source": "ROUTER_FILL", "late": bool(late_), **_evidence_tags(sym_)})
             fill_pool[g_].append({"symbol": sym_, "group": g_, "tick": tf, "ctx": ctx_, "feat": feat_of(brow_), **scf})
         # Hisse/ETF'in kripto "tokenı" (GOOGLBUSDT, QQQBUSDT...) kripto adayı DEĞİLDİR: gerçek hissenin sembolüyle eşleşen 'B' sonekli taban elenir
         stock_syms = {str(v.get("symbol") or k).upper() for k, v in ticks.items() if isinstance(v, dict) and group_of(v) == "NASDAQ"}
@@ -535,7 +546,7 @@ class DarwinArenaRotation:
             out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
         for g in out:
             out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
-            fill_pool[g].sort(key=lambda r: (not r.get("late"), r.get("tier", 1), r["score"]), reverse=True)   # önce geç kalınmamış
+            fill_pool[g].sort(key=lambda r: (bool(r.get("thin") or r.get("surge_slot")), not r.get("late"), r.get("tier", 1), r["score"]), reverse=True)   # önce kanıtı az katman (ince/sıçrama), sonra geç kalınmamış
         self.last_fill_pool = fill_pool
         return out
 
@@ -773,6 +784,7 @@ class DarwinArenaRotation:
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
                     "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")), "late": bool(r.get("late")),
+                    "thin": bool(r.get("thin")), "surge_slot": bool(r.get("surge_slot")),
                     "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
                     "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
@@ -1426,6 +1438,9 @@ class DarwinArenaRotation:
                 "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill") and not r.get("late")]),
                                   "fill_late": agg([r for r in rows if r.get("fill") and r.get("late")]),
                                   "elite": agg([r for r in rows if not r.get("fill")])},
+                "fill_thin_surge": {"thin": agg([r for r in rows if r.get("thin")]),
+                                    "surge_slot": agg([r for r in rows if r.get("surge_slot")]),
+                                    "other_fill": agg([r for r in rows if r.get("fill") and not r.get("thin") and not r.get("surge_slot")])},
                 "by_entry_chg_4h": {lab: agg([r for r in rows if self._bucket4h(r) == lab]) for lab in ("<0", "0-1", "1-3", ">3", "?")},
                 "accel_blocked": self.state.get("accel_blocked", {}),
                 "early_detection": self.early_detection_report(),

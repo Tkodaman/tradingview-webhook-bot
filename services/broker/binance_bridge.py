@@ -4,6 +4,20 @@ import math
 from decimal import Decimal, ROUND_DOWN
 
 
+def append_fill_log(symbol: str, side: str, fill: dict, path: str = None) -> None:
+    """GÖZLEM: gerçek Binance TR dolumunun ham borsa yanıtını (komisyon/ücret alanları dahil) bir dosyaya ekler. Emir davranışını
+    etkilemez, hata verirse yutulur. Amaç: gidiş-dönüş maliyeti VARSAYIM (bugün %0.15/bacak) yerine ölçülsün; limit (maker) emir kararı buna bağlı."""
+    try:
+        import json as _json, os as _os, time as _time
+        path = path or _os.path.join(_os.getcwd(), "data", "tr_fill_log.jsonl")
+        row = {"ts": round(_time.time(), 1), "symbol": symbol, "side": side, "status": fill.get("status"),
+               "executed_qty": fill.get("executed_qty"), "executed_quote": fill.get("executed_quote"), "raw": fill.get("raw")}
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        pass
+
+
 def _floor_step(qty: float, step: float, precision: int) -> float:
     """qty'yi step'in tam katına AŞAĞI yuvarla (Decimal: float modulo 0.0025 -> 0.00249 gibi adım kaybı yapıyordu)."""
     try:
@@ -482,6 +496,7 @@ class BinanceBroker(BaseBroker):
             order = self.client.create_order(symbol=sym, side="SELL", type="MARKET", quantity=fmt_qty)
         order_id = order.get("orderId") or order.get("id")
         fill = self._confirm_fill(order_id)
+        append_fill_log(sym, bside, fill)
         exq = fill["executed_qty"]
         if fill["status"] not in ("FILLED", "PARTIALLY_FILLED") or (exq is not None and exq <= 0):
             logger.error(f"[BINANCE TR] Emir {order_id} borsada DOLMADI ({fill['status']}): {fill.get('raw')}")

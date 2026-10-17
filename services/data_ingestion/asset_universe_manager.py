@@ -172,6 +172,16 @@ class AssetUniverseManager:
                 
         return False
 
+    def _thin_slot_count(self) -> int:
+        """İnce katman yuva sayısı: gölge arenanın kapanmış ince işlemlerinin ölçülmüş net getirisine göre (kanıt yoksa temel kota)."""
+        from services.data_ingestion import liquidity_tier
+        try:
+            from services.engine.darwin_arena_rotation import darwin_arena_rotation as _arena
+            nets = [p.get("net_pct") for p in list(_arena.closed_picks) if p.get("thin")]
+            return liquidity_tier.slots_for(nets)
+        except Exception:
+            return liquidity_tier.THIN_MAX_SLOTS
+
     def _refresh_dynamic_binance_universe(self):
         """
         KURUMSAL BİNANCE SPOT ETKİLEŞİMİ (Meme Coinler Filtrelendi):
@@ -225,7 +235,7 @@ class AssetUniverseManager:
                     discovered_symbols.add("BINANCE:" + v["symbol"])
 
                 # İnce likidite katmanı: en çok THIN_MAX_SLOTS yuva, ana havuzda zaten olanlar sayılmaz
-                thin_syms = ["BINANCE:" + p["symbol"] for p in liquidity_tier.pick_thin(thin_candidates)]
+                thin_syms = ["BINANCE:" + p["symbol"] for p in liquidity_tier.pick_thin(thin_candidates, self._thin_slot_count())]
                 self.thin_tier_slots = thin_syms
                 self.thin_members = {"BINANCE:" + p["symbol"] for p in thin_candidates}
 

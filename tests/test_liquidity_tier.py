@@ -46,6 +46,19 @@ def test_pick_thin_corridor_order_and_cap():
     assert all(g["symbol"] not in ("UP", "FLAT") for g in got), "koridor dışı (aşırı sıçramış/yatay) girmez"
 
 
+def test_slots_scale_with_evidence_only():
+    import random
+    rnd = random.Random(1)
+    assert LT.slots_for([]) == LT.THIN_MAX_SLOTS and LT.slots_for([1.0] * 29) == LT.THIN_MAX_SLOTS, "n<30: temel kota"
+    good = [0.8 + rnd.gauss(0, 0.5) for _ in range(60)]
+    bad = [-0.8 + rnd.gauss(0, 0.5) for _ in range(60)]
+    noise = [1.0, -1.0] * 30                      # ortalama 0: kanıt yok
+    assert LT.slots_for(good) > LT.THIN_MAX_SLOTS and LT.slots_for(good) <= LT.SLOTS_CEIL
+    assert LT.slots_for(bad) == LT.SLOTS_FLOOR
+    assert LT.slots_for(noise) == LT.THIN_MAX_SLOTS, "anlamsız örnek kotayı oynatmaz"
+    assert LT.slots_for([0.5] * 40) == LT.THIN_MAX_SLOTS, "sıfır varyans: ölçülemez"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

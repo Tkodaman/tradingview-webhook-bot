@@ -10,7 +10,9 @@ ticker'ında ölçülür; ölçülemeyen satır elenir (uydurma yok).
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, Tuple
+import math
+import statistics
+from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple
 
 MAIN_MIN_QV = 5_000_000.0      # ana havuz barajı (değişmedi)
 THIN_MIN_QV = 2_000_000.0      # ince katman tabanı
@@ -79,3 +81,29 @@ def pick_thin(thin_pairs: Iterable[Dict[str, Any]], k: int = THIN_MAX_SLOTS) -> 
     hits = [p for p in thin_pairs if lo <= p["chg"] <= hi]
     hits.sort(key=lambda p: p["vol"] * (1.0 + p["chg"] / 10.0), reverse=True)
     return hits[:k]
+
+
+# Kanıta bağlı yuva sayısı: ince katman işlemlerinin (gölge arena, maliyet düşülmüş net %) ölçümü. Aynı döngüdeki satırlar
+# birbirine bağlı olduğundan (küme düzeltmesi yok) eşikler bilerek sıkı tutulur; n<30 iken temel kota.
+EVIDENCE_MIN_N = 30
+SLOTS_FLOOR, SLOTS_CEIL = 3, 12
+SLOT_STEPS = ((3.3, 12), (2.6, 10), (2.0, 8))   # (t eşiği, yuva)
+T_BAD = -2.0
+
+
+def slots_for(nets: Sequence[float], base: int = THIN_MAX_SLOTS) -> int:
+    """Net getiri örneklerinden (ince katman, %) yuva sayısı: yeterli kanıt yoksa temel; anlamlı pozitifse artar, anlamlı negatifse tabana iner."""
+    xs = [float(x) for x in nets if x is not None]
+    n = len(xs)
+    if n < EVIDENCE_MIN_N:
+        return base
+    sd = statistics.stdev(xs)
+    if sd <= 0:
+        return base
+    t = statistics.fmean(xs) / (sd / math.sqrt(n))
+    if t <= T_BAD:
+        return SLOTS_FLOOR
+    for thr, slots in SLOT_STEPS:
+        if t >= thr:
+            return min(SLOTS_CEIL, max(base, slots))
+    return base

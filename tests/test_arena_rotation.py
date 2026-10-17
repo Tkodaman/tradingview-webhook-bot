@@ -671,6 +671,18 @@ def test_loss_autopsy_end_to_end_and_plan_used():
     RB.clear()
 
 
+def test_evidence_tags_for_thin_and_surge_slots():
+    from services.data_ingestion.asset_universe_manager import asset_universe_manager as aum
+    old = (aum.thin_members, getattr(aum, "surge_slots", []))
+    aum.thin_members, aum.surge_slots = {"BINANCE:KMNOUSDT"}, ["BINANCE:ERAUSDT"]
+    try:
+        assert R._evidence_tags("kmnousdt") == {"thin": True, "surge_slot": False}
+        assert R._evidence_tags("ERAUSDT") == {"thin": False, "surge_slot": True}
+        assert R._evidence_tags("BTCUSDT") == {"thin": False, "surge_slot": False}
+    finally:
+        aum.thin_members, aum.surge_slots = old
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns:
