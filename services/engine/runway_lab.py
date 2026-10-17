@@ -34,6 +34,9 @@ BASE = "https://data-api.binance.vision/api/v3"
 LAB_PATH = os.path.join(os.getcwd(), "data", "runway_lab.json")
 RADAR_PATH = os.path.join(os.getcwd(), "data", "runway_radar.json")
 TP, SL, H = 4.0, 2.0, 24
+# Etiket çeşitleri (17 Eki ilk koşu: +4/-2'de üst dilim isabeti x1.28 ama stop da arttı, net tabandan kötü -> öncüller OYNAKLIK öngörüyor).
+# 4/4 saf YÖN sınamasıdır (simetrik). Radar testte en iyi neti veren etiketin modelini kullanır.
+LEVELS = [(4.0, 2.0), (4.0, 4.0), (5.0, 3.0)]
 COST = 0.40
 EVERY = 3
 DAYS = 75
@@ -109,10 +112,15 @@ def samples_for(sym: str, bars: Sequence[Bar], btc: Sequence[Bar], bidx: Dict[in
         f = features(bars, i, btc, bidx)
         if not f:
             continue
-        oc = outcome(bars, i)
-        if not oc:
+        lv = {}
+        for tp, sl in LEVELS:
+            oc = outcome(bars, i, tp, sl)
+            if oc:
+                lv[f"{tp:g}/{sl:g}"] = oc
+        if len(lv) != len(LEVELS):
             continue
-        out.append({"ts": int(bars[i][0]) // 1000, "sym": sym, "f": f, "o": oc[0], "net": oc[1]})
+        p0 = lv[f"{TP:g}/{SL:g}"]
+        out.append({"ts": int(bars[i][0]) // 1000, "sym": sym, "f": f, "o": p0[0], "net": p0[1], "lv": lv})
     return out
 
 
@@ -188,7 +196,7 @@ def breakeven_hit(tp: float = TP, sl: float = SL, cost: float = COST) -> float:
     return round((sl + cost) / (tp + sl), 4)
 
 
-def evaluate(samples: Sequence[Dict[str, Any]], train_frac: float = TRAIN_FRAC) -> Dict[str, Any]:
+def evaluate(samples: Sequence[Dict[str, Any]], train_frac: float = TRAIN_FRAC, tp: float = TP, sl: float = SL) -> Dict[str, Any]:
     ss = sorted(samples, key=lambda s: s["ts"])
     if len(ss) < 500:
         return {"ok": False, "error": f"örnek az ({len(ss)})"}
@@ -228,8 +236,9 @@ def evaluate(samples: Sequence[Dict[str, Any]], train_frac: float = TRAIN_FRAC) 
     verdict = _verdict(st_top, st_all, by_rg)
     return {"ok": True, "n": len(ss), "n_train": len(train), "n_test": len(test), "cut_ts": cut_ts, "threshold": thr,
             "base_train": model["base"], "test_all": st_all, "test_top": st_top, "by_regime": by_rg, "top_profile": prof,
-            "breakeven_hit": breakeven_hit(), "features": feat_rows, "verdict": verdict, "model": model,
-            "rule": f"+%{TP:g} önce / -%{SL:g} önce / {H} sa; maliyet %{COST:g}; hüküm yalnız TEST döneminde (zamanda ayrık)"}
+            "breakeven_hit": breakeven_hit(tp, sl), "features": feat_rows, "verdict": verdict, "model": model, "tp": tp, "sl": sl,
+            "level": f"{tp:g}/{sl:g}",
+            "rule": f"+%{tp:g} önce / -%{sl:g} önce / {H} sa; maliyet %{COST:g}; hüküm yalnız TEST döneminde (zamanda ayrık)"}
 
 
 def _verdict(top: Dict[str, Any], allt: Dict[str, Any], by_rg: Dict[str, Any]) -> str:
@@ -241,7 +250,29 @@ def _verdict(top: Dict[str, Any], allt: Dict[str, Any], by_rg: Dict[str, Any]) -
         return "POZİTİF (testte kârlı)" + ("; iki rejimde de tabandan iyi" if both else "; tek rejim — radar teyidi şart")
     if top["hit"] > allt.get("hit", 1) and top["net_mean"] > allt.get("net_mean", 0):
         return "SIRALAMA VAR ama kâr yok (tabandan iyi, maliyet sonrası negatif/anlamsız)"
+    if top["hit"] > allt.get("hit", 1) * 1.1 and top.get("sl", 0) > allt.get("sl", 1):
+        return "OYNAKLIK SEÇİYOR (hedef isabeti tabandan iyi ama stop da arttı; net tabandan kötü — yön öngörüsü yok)"
     return "NEGATİF/ayırmıyor (testte üst dilim tabandan iyi değil)"
+
+
+def evaluate_levels(samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Her etiket çeşidi ayrı eğitilip ayrı test edilir; radar testte en iyi üst-dilim netini veren çeşidin modelini kullanır."""
+    reps = []
+    for tp, sl in LEVELS:
+        key = f"{tp:g}/{sl:g}"
+        view = [dict(s, o=s["lv"][key][0], net=s["lv"][key][1]) for s in samples if key in (s.get("lv") or {})]
+        if not view:
+            view = [s for s in samples] if (tp, sl) == (TP, SL) else []
+        reps.append(evaluate(view, tp=tp, sl=sl))
+    ok = [r for r in reps if r.get("ok")]
+    if not ok:
+        return reps[0]
+    best = max(ok, key=lambda r: (r["test_top"].get("net_mean") or -99))
+    out = dict(best)
+    out["variants"] = [{"level": r.get("level"), "test_all": r.get("test_all"), "test_top": r.get("test_top"), "by_regime": r.get("by_regime"),
+                        "breakeven_hit": r.get("breakeven_hit"), "verdict": r.get("verdict"),
+                        "consistent": [f["label"] for f in r.get("features") or [] if f.get("consistent")]} for r in ok]
+    return out
 
 
 # ── IO ────────────────────────────────────────────────────────────────────────────────────────────
@@ -308,7 +339,7 @@ def run_lab(days: int = DAYS, n: int = UNIVERSE_N, path: str = LAB_PATH) -> Dict
         except Exception:
             continue
         time.sleep(0.05)
-    rep = evaluate(samples)
+    rep = evaluate_levels(samples)
     rep.update({"ts": time.time(), "symbols": len(syms), "days": days})
     _save(path, rep)
     return rep
@@ -353,7 +384,8 @@ class RunwayRadar:
         picks = [x for x in ranked if x["score"] >= thr][:RADAR_TOP]
         rest = [x for x in scored if x not in picks]
         ctrl = random.Random(int(now // 3600)).sample(rest, min(RADAR_CTRL, len(rest)))
-        rows = [dict(x, kind="RADAR", ts=round(now)) for x in picks] + [dict(x, kind="KONTROL", ts=round(now)) for x in ctrl]
+        tp, sl = float(self.lab.get("tp") or TP), float(self.lab.get("sl") or SL)
+        rows = [dict(x, kind="RADAR", ts=round(now), tp=tp, sl=sl) for x in picks] + [dict(x, kind="KONTROL", ts=round(now), tp=tp, sl=sl) for x in ctrl]
         with self._lock:
             self.data["rows"] = (self.data.get("rows") or []) + rows
             self.data["rows"] = self.data["rows"][-6000:]
@@ -377,7 +409,7 @@ class RunwayRadar:
             if len(bars) < H + 1 or int(bars[0][0]) // 1000 != r["bar_ts"]:
                 r["o"], r["net"] = "VERİ_YOK", None
                 continue
-            oc = outcome(bars, 0)
+            oc = outcome(bars, 0, float(r.get("tp") or TP), float(r.get("sl") or SL))
             if oc:
                 r["o"], r["net"] = oc
                 done += 1
@@ -406,7 +438,7 @@ class RunwayRadar:
         return {"radar": rad, "control": ctl, "pending": pend, "verdict": v, "last_scan": self.data.get("last_scan"),
                 "candidates": self.data.get("candidates") or [], "threshold": self.data.get("threshold"),
                 "lab": {k: lab.get(k) for k in ("ok", "ts", "n", "n_test", "symbols", "days", "base_train", "test_all", "test_top", "by_regime",
-                                                 "top_profile", "breakeven_hit", "verdict", "rule", "error")}
+                                                 "top_profile", "breakeven_hit", "verdict", "rule", "error", "level", "variants")}
                        | {"features": (lab.get("features") or [])[:13]}}
 
     def _maybe_lab(self) -> None:
@@ -463,6 +495,10 @@ def context_text(rep: Optional[Dict[str, Any]]) -> str:
                      f"başabaş isabet ~%{(lab.get('breakeven_hit') or 0) * 100:.0f}; hüküm: {lab.get('verdict')}")
         good = [f"{f['label']} (dilim {f['best_bucket'] + 1}: eğitim x{f['best_train_lift']}, test x{f['best_test_lift']})" for f in lab.get("features") or [] if f.get("consistent")]
         lines.append("- Testte de tutan öncül özellikler: " + (", ".join(good[:6]) if good else "yok"))
+        for v in lab.get("variants") or []:
+            a, t = v.get("test_all") or {}, v.get("test_top") or {}
+            lines.append(f"- Etiket +%{v['level'].replace('/', ' / -%')}: taban isabet %{(a.get('hit') or 0) * 100:.1f} net %{a.get('net_mean')} | "
+                         f"üst %10 isabet %{(t.get('hit') or 0) * 100:.1f} net %{t.get('net_mean')} (t={t.get('t')}) | başabaş ~%{(v.get('breakeven_hit') or 0) * 100:.0f} | {v.get('verdict')}")
     else:
         lines.append(f"- Laboratuvar: {lab.get('error') or 'henüz koşmadı'}")
     lines.append(f"- Radar (ileriye dönük kâğıt): n={rad.get('n', 0)} isabet %{(rad.get('hit') or 0) * 100:.1f} net %{rad.get('net_mean')} t={rad.get('t')} gün={rad.get('days')} | "

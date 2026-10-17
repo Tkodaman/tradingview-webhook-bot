@@ -72,6 +72,26 @@ def test_fit_score_and_evaluate_find_planted_signal_out_of_sample():
     assert RL.evaluate(samples[:100])["ok"] is False
 
 
+def test_evaluate_levels_picks_best_variant_and_volatility_verdict():
+    rnd = random.Random(9)
+    samples = []
+    for k in range(3000):
+        f = {x: rnd.gauss(0, 1) for x in RL.FEATS}
+        f["adr"] = rnd.random() * 10
+        f["regime"] = "YUKARI" if k % 2 else "AŞAĞI"
+        vol = f["adr"] > 8                                       # oynak: iki yöne de sert (4/2'de TP de SL de artar)
+        r = rnd.random()
+        o42 = ("TP" if r < 0.30 else "SL") if vol else ("TP" if r < 0.15 else ("SL" if r < 0.45 else "TO"))
+        o44 = "TP" if rnd.random() < (0.6 if f["ret1h"] > 1.0 else 0.3) else "SL"     # yön öncülü yalnız 4/4'te
+        lv = {"4/2": (o42, 3.6 if o42 == "TP" else (-2.4 if o42 == "SL" else -0.4)),
+              "4/4": (o44, 3.6 if o44 == "TP" else -4.4), "5/3": ("TO", -0.4)}
+        samples.append({"ts": 1_700_000_000 + k * 3600, "sym": "X", "f": f, "o": lv["4/2"][0], "net": lv["4/2"][1], "lv": lv})
+    rep = RL.evaluate_levels(samples)
+    assert rep["level"] == "4/4" and len(rep["variants"]) == 3, rep.get("level")
+    v42 = next(v for v in rep["variants"] if v["level"] == "4/2")
+    assert v42["verdict"].startswith("OYNAKLIK"), v42["verdict"]
+
+
 def test_radar_scan_resolve_report_with_fake_exchange():
     now_s = 1_800_000_000
     t0 = (now_s - 20 * 86400) * 1000 // H * H

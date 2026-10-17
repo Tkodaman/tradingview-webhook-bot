@@ -525,6 +525,8 @@
                 <span>Başabaş isabet (kaba)</span><b>${hp(L.breakeven_hit)}</b>
                 <span>Üst %10'un tipik profili</span><b>24 sa getiri %${pr.ret24h ?? '—'} · zirveden %${pr.off_hi24 ?? '—'} aşağıda · hacim ×${pr.vol_ratio ?? '—'} · sıkışma ${pr.squeeze ?? '—'}</b>
                 <span>Hüküm</span><b>${esc(L.verdict || '—')}</b></div>
+              ${(L.variants || []).length ? `<table class="pi-tbl"><tr><th>Etiket (hedef / stop, 24 sa)</th><th>Test tabanı</th><th>Puan üst %10</th><th>Başabaş isabet</th><th>Hüküm</th></tr>` +
+                L.variants.map((v) => `<tr><td>+%${esc(String(v.level).replace('/', ' / −%'))}${v.level === L.level ? ' <span class="pi-sub">(radar)</span>' : ''}</td><td>${st(v.test_all)}</td><td>${st(v.test_top)}</td><td>${hp(v.breakeven_hit)}</td><td>${esc(v.verdict)}</td></tr>`).join('') + '</table>' : ''}
               <details><summary>Öncül özellikler — en iyi dilimin kaldıracı (eğitim → test)</summary><table class="pi-tbl"><tr><th>Özellik</th><th>Dilim</th><th>Eğitim</th><th>Test</th><th>Tutarlılık</th></tr>${feats}</table></details>`;
         }
         const cands = (rw.candidates || []).map((c) => `<tr><td>${esc(c.sym)}</td><td>${c.score}</td><td>${pct(c.f && c.f.ret24h)}</td><td>${pct(c.f && c.f.off_hi24, false)}</td><td>×${c.f ? Number(c.f.vol_ratio).toFixed(2) : '—'}</td><td>${esc(c.f && c.f.regime)}</td></tr>`).join('');
