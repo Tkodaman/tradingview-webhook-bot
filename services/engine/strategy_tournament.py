@@ -110,6 +110,17 @@ def _recent_snaps(path: str, since: float) -> List[Dict[str, Any]]:
     return rows
 
 
+_CUR_CACHE: Dict[str, Any] = {"ts": 0.0, "v": None}
+
+
+def current_cached(ttl_s: float = 300.0) -> Dict[str, Any]:
+    """current() en çok 5 dk'da bir (tahta döngüsü ve danışman sık çağırır; etiket dosyası her turda okunmaz)."""
+    now = time.time()
+    if _CUR_CACHE["v"] is None or now - _CUR_CACHE["ts"] > ttl_s:
+        _CUR_CACHE["v"], _CUR_CACHE["ts"] = current(), now
+    return _CUR_CACHE["v"]
+
+
 def current() -> Dict[str, Any]:
     """Canlı: board_learner etiketlerinden karar (hata yutulur). Ailesiz eski etiketler anlık görüntüden tamamlanır."""
     try:

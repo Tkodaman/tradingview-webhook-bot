@@ -128,6 +128,21 @@ def test_comment_is_dynamic_and_grounded():
     assert AA.comment_of("CRYPTO", dec, None, None, None, None, None, None, None, None) is None, "seviye yoksa yorum uydurulmaz"
 
 
+def test_darwin_cash_stance_is_shared_context_not_veto():
+    lv = {"sl_pct": 2.0, "tp_pct": 3.0, "rr": 1.5, "cost": 0.4, "wick_deep": False}
+    pos = {"all": {"n": 200, "tp_pct": 50, "sl_pct": 20, "to_pct": 30, "net_mean": 0.6, "t": 3.0}, "regime": {"n": 0}}
+    row = {"podium_eligible": True, "decision_gate": "ALLOW_ENTRY", "rank_index": 2}
+    tod = {"chg_pct": 1.0, "range_pos": 0.5, "falling_knife": False}
+    base = AA.decide("CRYPTO", lv, pos, tod, row, None, 9.0, None, None, "YUKARI")
+    cash = AA.decide("CRYPTO", lv, pos, tod, row, None, 9.0, None, None, "YUKARI", stance="NAKİT")
+    assert base["verdict"] == "AL" and cash["verdict"] == "AL" and cash["soft"] == base["soft"] + 0.5, (base["soft"], cash["soft"])
+    assert any("NAKİT" in r["t"] for r in cash["reasons"] if r["k"] == "con")
+    both = AA.decide("CRYPTO", lv, pos, tod, row, None, 9.0, None, None, "AŞAĞI", stance="NAKİT")
+    assert both["verdict"] != "AL", "aşağı rejim + Darwin NAKİT birlikte AL vermez"
+    mom = AA.decide("CRYPTO", lv, pos, tod, row, None, 9.0, None, None, "YUKARI", stance="MOM")
+    assert mom["soft"] == base["soft"] and any("MOM" in r["t"] for r in mom["reasons"] if r["k"] == "info")
+
+
 if __name__ == "__main__":
     fails = 0
     for k, v in list(globals().items()):

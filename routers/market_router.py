@@ -1923,6 +1923,12 @@ async def get_live_buy_sell_wait_matrix():
     # Artık yalnız DURUM DEĞİŞİMİ yazılır: faz/rütbe/giriş-hazır değişti mi? İlk görülen varlık yalnız rütbe>=2 ise yazılır.
     try:
         from services.engine.bot_thought_stream import bot_thought_stream
+        # Darwin duruşu (strateji turnuvası): NAKİT derken yeşil 'Aday / Onay' basmak çelişkidir (ileri turnuva: NAKİT kovalarında tüm varyantlar en kötü)
+        try:
+            from services.engine.strategy_tournament import current_cached as _stc
+            _stance = str((_stc() or {}).get("stance") or "")
+        except Exception:
+            _stance = ""
         for rank_idx, c in enumerate(final_crypto[:8]):
             c_sym = c.get("symbol", "")
             if not c_sym:
@@ -1944,10 +1950,22 @@ async def get_live_buy_sell_wait_matrix():
                 head = f"#{rank_idx + 1} sıraya yarış adayı olarak girdi ({c_phase}, rütbe {c_tier})."
             else:
                 head = f"#{rank_idx + 1}: {prev[0]} (rütbe {prev[1]}) → {c_phase} (rütbe {c_tier})" + (" — giriş-hazır" if c_ready and not prev[2] else "") + "."
+            # 'Aday / Onay' (SUCCESS) yalnız GERÇEKTEN podyuma uygun (olasılık alanı vetosu sonrası) ve Darwin NAKİT demiyorken.
+            # Eskiden rütbe>=2 her satır yeşil kart oluyordu; aynı kartta 'OLASILIK ALANI: bunu yapmıyor' yazıyordu (çelişki).
+            _ok_pod = bool(c.get("podium_eligible")) and not c.get("is_late_fomo")
+            _veto = bool((c.get("pfield") or {}).get("veto"))
+            if _stance:
+                facts += f" | Darwin duruşu: {_stance}"
+            if c_tier >= 2 and not _ok_pod:
+                head += " Podyum dışı" + (" (olasılık alanı vetosu)" if _veto else "") + "."
+            if c_tier >= 2 and _ok_pod and _stance == "NAKİT":
+                head += " Darwin NAKİT diyor: bu duruşta seçimler ileri turnuvada en kötü."
+            _lvl = ("SUCCESS" if (c_tier >= 2 and _ok_pod and _stance != "NAKİT") else
+                    "INFO" if c_tier >= 1 else "WARNING")
             bot_thought_stream.add_throttled(
                 category=c.get("badge", "KRİPTO"), symbol=c_sym,
                 message=f"{head} {c.get('reason', '')} [{facts}]",
-                level="SUCCESS" if c_tier >= 2 else ("INFO" if c_tier == 1 else "WARNING"), cooldown_sec=90)
+                level=_lvl, cooldown_sec=90)
     except Exception:
         pass
 

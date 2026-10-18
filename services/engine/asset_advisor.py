@@ -215,7 +215,8 @@ def own_history(symbol: str, arena_closed: Sequence[Dict[str, Any]], trades: Seq
 
 def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any]], today: Optional[Dict[str, Any]],
            row: Optional[Dict[str, Any]], hist: Optional[Dict[str, Any]], wall_pct: Optional[float],
-           arms: Optional[Dict[str, Any]], weekly: Optional[Dict[str, Any]], regime_now: Optional[str]) -> Dict[str, Any]:
+           arms: Optional[Dict[str, Any]], weekly: Optional[Dict[str, Any]], regime_now: Optional[str],
+           stance: Optional[str] = None) -> Dict[str, Any]:
     """AL / BEKLE / ALMA + gerekçeler. 'con' sert (ALMA) ya da yumuşak (BEKLE); 'pro' destek; 'info' bağlam."""
     R: List[Dict[str, str]] = []
     hard = 0
@@ -262,6 +263,14 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
             R.append({"k": "con", "t": f"Önünde %{wall_pct:.2f} uzaklıkta 48 sa pivot tepesi (direnç) var; hedef %{lv['tp_pct']:.2f}. Yol kısa."})
         else:
             R.append({"k": "pro", "t": f"En yakın 48 sa direnci %{wall_pct:.2f} uzakta; hedefe yol açık."})
+    if market == "CRYPTO":
+        _st = stance
+        if _st == "NAKİT":
+            soft += 0.5        # Darwin strateji turnuvası 'nakitte kal' diyor: ortak bağlam (rejim gibi 0.5); ileri turnuvada NAKİT kovaları tüm varyantlarda en kötü
+            R.append({"k": "con", "t": "Darwin strateji turnuvası şu an NAKİT diyor (hiçbir giriş ailesi son 24 saatte maliyeti karşılamıyor). "
+                                       "İleri sıralama turnuvasında NAKİT kovalarındaki seçimler tüm varyantlarda en kötü sonucu verdi (kanıt birikiyor)."})
+        elif _st in ("MOM", "DIP"):
+            R.append({"k": "info", "t": f"Darwin strateji turnuvası duruşu: {_st} ({'momentum' if _st == 'MOM' else 'dip'} ailesi son 24 saatte pozitif kenarlı)."})
     if regime_now == "AŞAĞI" and market == "CRYPTO":
         soft += 0.5        # tüm kripto varlıklara ortak bağlam: tek başına her varlığı 'AL değil' yapmamalı
         R.append({"k": "con", "t": "BTC 7 günlük getirisi negatif (AŞAĞI rejim): arena yeniden oynatmasında aynı giriş kuralları bu rejimde zarar etti."})
@@ -473,8 +482,13 @@ class AssetAdvisor:
         today = today_state(core["d1_tail"], None if ccy == "TRY" else price, core.get("daily_wick"))
         lv = core.get("levels")
         wall = ctx.get("wall_pct")
+        try:
+            from services.engine.strategy_tournament import current_cached as _stc
+            _stance = (_stc() or {}).get("stance")
+        except Exception:
+            _stance = None
         dec = decide(market, lv, core.get("base_rate"), today, ctx.get("row"), ctx.get("history"), wall, ctx.get("arms"),
-                     core.get("weekly_wick"), core.get("regime_now"))
+                     core.get("weekly_wick"), core.get("regime_now"), stance=_stance)
         out = {k: v for k, v in core.items() if k not in ("d1_tail",)}
         out.update({"price": price, "price_ccy": ccy,
                     "price_src": "canlı" if live_price else ("TRY fiyatı alınamadı (yalnız yüzdeler)" if price is None else "son 1 sa kapanışı"),
