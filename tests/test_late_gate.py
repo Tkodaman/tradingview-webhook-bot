@@ -17,13 +17,16 @@ def ok(name, cond, extra=""):
 
 
 def row(**kw):
-    d = dict(symbol="AMPUSDT", market="CRYPTO", is_late_fomo=True, momentum_phase="LATE_MOMENTUM", podium_eligible=False,
+    d = dict(symbol="AMPUSDT", market="CRYPTO", rank_key=60.0, is_late_fomo=True, momentum_phase="LATE_MOMENTUM", podium_eligible=False,
              decision_gate="ALLOW_ENTRY", runway_real=3.5, rsi=61.0, reason="eski")
     d.update(kw)
     return d
 
 
 ok("geç + yol %3.5 + RSI 61: aday", LG.candidate(row()))
+ok("puanı düşük (29, ERA vakası): aday değil", not LG.candidate(row(rank_key=29.1)))
+ok("puan yok: aday değil (uydurma yok)", not LG.candidate(row(rank_key=None, confidence_score=None)))
+ok("puan eşikte (45): aday", LG.candidate(row(rank_key=45.0)))
 ok("yol %1.8 (AMP canlı): aday değil", not LG.candidate(row(runway_real=1.8)))
 ok("yol ölçülmemiş: aday değil (uydurma yok)", not LG.candidate(row(runway_real=None)))
 ok("RSI 75: aday değil", not LG.candidate(row(rsi=75.0)))

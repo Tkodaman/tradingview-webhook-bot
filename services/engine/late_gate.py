@@ -24,6 +24,9 @@ from typing import Any, Dict, List, Optional
 LATE_RUNWAY_MIN = 3.0          # kullanıcı hedefi: "en az %3-%4 daha yükselecek" -> önünde >= %3 gerçek yol (ATR payı ile duvarın küçüğü)
 LATE_RUNWAY_RELAXED = 2.0
 LATE_RSI_MAX = 72.0
+# PUAN TABANI (18 Eki, kullanıcı: "güven skoru az olan en başta olmasın"): kapı yalnız yol/faza bakıyordu; puanı 29 olan aday
+# podyumda 67 puanlı adayın önüne geçiyordu. Tahta: kripto podyum-dışı en yüksek puan 54-67 aralığında. 45 bir TAHMİN; kanıtla ayarlanacak.
+LATE_SCORE_MIN = 45.0
 BAD_PHASES = {"TRAP_DISTRIBUTION", "PANIC_DUMP"}
 MIN_N, MIN_DAYS = 30, 3
 CACHE_S = 600.0
@@ -116,7 +119,11 @@ def candidate(m: Dict[str, Any], runway_min: float = LATE_RUNWAY_MIN) -> bool:
     """SAF: satır 'geç kalınmış ama önünde gerçek yol var' adayı mı."""
     late = bool(m.get("is_late_fomo")) or m.get("momentum_phase") == "LATE_MOMENTUM"
     rr, rsi = _f(m.get("runway_real")), _f(m.get("rsi"))
+    score = _f(m.get("rank_key"))
+    if score is None:
+        score = _f(m.get("confidence_score"))
     return bool(late and not m.get("podium_eligible") and str(m.get("market")) == "CRYPTO"
+                and score is not None and score >= LATE_SCORE_MIN
                 and m.get("decision_gate") == "ALLOW_ENTRY" and not m.get("is_reversal")
                 and m.get("momentum_phase") not in BAD_PHASES
                 and rr is not None and rr >= runway_min and (rsi is None or rsi < LATE_RSI_MAX))
