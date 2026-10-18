@@ -98,7 +98,7 @@ GENE_MIN, GENE_MAX = 0.4, 2.5
 # DOLDURMA (kullanıcı kararı 2026-10-16): gölge arena TEST alanıdır; elit+keşif seçimi gölge kotasını (shadow_quota_*) doldurmuyorsa
 # grubun SIRADAKİ en iyi adayları (router'da podyum-dışı ama geç kalınmamış tier>=1 dahil) boş yuvalara alınır -> her piyasa/rejimde
 # daha çok örnek. Dalga başına sınırlı (girişler zamana yayılır). fill=True işaretlidir: elit isabetine/evrime KATILMAZ, ayrı raporlanır.
-FILL_PER_WAVE = {"CRYPTO": 6, "NASDAQ": 6, "BIST": 3}
+FILL_PER_WAVE = {"CRYPTO": 8, "NASDAQ": 8, "BIST": 3}   # 18 Eki: gölge "bi tık gevşek" (6->8; yalnız gölge, gerçek para yok; fill_vs_elite ile ölçülür)
 
 
 def _evidence_tags(symbol: str) -> Dict[str, bool]:
