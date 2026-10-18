@@ -98,6 +98,7 @@ GENE_MIN, GENE_MAX = 0.4, 2.5
 # DOLDURMA (kullanıcı kararı 2026-10-16): gölge arena TEST alanıdır; elit+keşif seçimi gölge kotasını (shadow_quota_*) doldurmuyorsa
 # grubun SIRADAKİ en iyi adayları (router'da podyum-dışı ama geç kalınmamış tier>=1 dahil) boş yuvalara alınır -> her piyasa/rejimde
 # daha çok örnek. Dalga başına sınırlı (girişler zamana yayılır). fill=True işaretlidir: elit isabetine/evrime KATILMAZ, ayrı raporlanır.
+FLASH_PER_WAVE = {"CRYPTO": 3, "NASDAQ": 0, "BIST": 0}   # 18 Eki: FLASH adaylarına garantili gölge yuvası (flash_lane; ayrı etiketle ölçülür, öğrenmeyi/elit karneyi etkilemez)
 FILL_PER_WAVE = {"CRYPTO": 8, "NASDAQ": 8, "BIST": 3}   # 18 Eki: gölge "bi tık gevşek" (6->8; yalnız gölge, gerçek para yok; fill_vs_elite ile ölçülür)
 
 
@@ -273,6 +274,7 @@ class DarwinArenaRotation:
         # Gölge kotasında grup başına boş yer {grup: n}. None + gerçek gölge fonksiyonu = canlı defterden hesaplanır; test sahtesinde doldurma kapalı.
         self.shadow_room_fn: Optional[Callable[[], Dict[str, int]]] = None
         self.last_fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+        self.last_flash_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
         self.boot_note = ""              # açılış ısınma kapısının son durumu (run_loop yazar)
 
         store = _read_json(self.picks_file, {})
@@ -451,6 +453,7 @@ class DarwinArenaRotation:
         now = time.time()
         out: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
         fill_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
+        flash_pool: Dict[str, List[Dict[str, Any]]] = {"CRYPTO": [], "NASDAQ": [], "BIST": []}
 
         def _to_fill(g_, sym_, t_, ctx_, brow_, late_):
             # Gölge arena TEST alanı: router'da podyum-dışı tier>=1 aday (geç kalınmış dahil, late=True ile EN SONA) doldurmaya girer.
@@ -495,6 +498,17 @@ class DarwinArenaRotation:
                 continue                      # kapalı piyasa çöp veri üretir
             ctx = entry_context(t)
             brow = bridge_row(sym)
+            # FLASH adayı (flash_lane ortak tanımı): ana podyum/ivme kapılarından BAĞIMSIZ ayrı havuz; garantili gölge yuvası (_select_flash)
+            if g == "CRYPTO" and brow is not None and brow.get("is_flash") and brow.get("decision_gate") != "DATA_BLOCKED":
+                try:
+                    tfl = dict(t)
+                    tfl["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
+                    self._apply_plan(tfl, brow)
+                    scfl = self.score_asset(tfl, genes, regime, use_momentum=False)
+                    scfl.update({"tier": int(brow.get("tier") or 0), "source": "FLASH_LANE", "flash": True, "late": bool(brow.get("is_late_fomo")), **_evidence_tags(sym)})
+                    flash_pool[g].append({"symbol": sym, "group": g, "tick": tfl, "ctx": ctx, "feat": feat_of(brow), **scfl})
+                except Exception:
+                    pass
             # DEVAM adayı (router: 'yükselmiş ama bitmemiş'): ivme kapısını router zaten ÖĞRENİLMİŞ genişlikte (cont_limits) uyguladı.
             # Arena burada daha dar (1.0x) limitle tekrar elerse iki karar mercii çelişir (podyumdaki aday arenada hiç seçilmez).
             _cont = bool(brow and brow.get("momentum_phase") == "CONTINUATION" and brow.get("podium_eligible"))
@@ -548,6 +562,9 @@ class DarwinArenaRotation:
             out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
             fill_pool[g].sort(key=lambda r: (bool(r.get("thin") or r.get("surge_slot")), not r.get("late"), r.get("tier", 1), r["score"]), reverse=True)   # önce kanıtı az katman (ince/sıçrama), sonra geç kalınmamış
         self.last_fill_pool = fill_pool
+        for g in flash_pool:
+            flash_pool[g].sort(key=lambda r: r["score"], reverse=True)
+        self.last_flash_pool = flash_pool
         return out
 
     @staticmethod
@@ -700,6 +717,22 @@ class DarwinArenaRotation:
                 need -= 1
         return extra
 
+    def _select_flash(self, chosen: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """FLASH yuvası: flash adayları ana seçimde zaten seçildiyse sayılır; eksik kalan yuvalar flash havuzunun en iyileriyle dolar (fill=True: öğrenme dışı)."""
+        taken = {r["symbol"] for r in chosen}
+        extra: List[Dict[str, Any]] = []
+        for g in ("CRYPTO", "NASDAQ", "BIST"):
+            need = FLASH_PER_WAVE.get(g, 0) - sum(1 for r in chosen if r["group"] == g and (r.get("flash") or r["symbol"] in {x["symbol"] for x in self.last_flash_pool.get(g, [])}))
+            for r in self.last_flash_pool.get(g, []):
+                if need <= 0:
+                    break
+                if r["symbol"] in taken:
+                    continue
+                extra.append(dict(r, explore=True, fill=True, flash_slot=True))
+                taken.add(r["symbol"])
+                need -= 1
+        return extra
+
     def _wave_quota(self, kind: str) -> Dict[str, int]:
         q = dict(QUOTA)
         rg = self._regime()
@@ -751,6 +784,9 @@ class DarwinArenaRotation:
             # Elit çekirdek ÖNCE (tavan daralırsa keşif slotları düşer, elit değil); aynı sınıfta skora göre
             fill = [] if staged else self._select_fill(chosen, self._shadow_room())
             chosen += fill
+            flash_extra = self._select_flash(chosen)
+            fill = fill + flash_extra            # tavan hesabında doldurma gibi sayılır
+            chosen += flash_extra
             chosen.sort(key=lambda r: (bool(r.get("fill")), bool(r.get("explore")), -r["score"]))
             chosen = chosen[:min(TOTAL_MAX + sum(explore.values()) + len(fill), max(0, room))]
             if not chosen:                       # veri yok / tavan dolu: SS ve seq üretme
@@ -785,6 +821,7 @@ class DarwinArenaRotation:
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
                     "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")), "late": bool(r.get("late")),
                     "thin": bool(r.get("thin")), "surge_slot": bool(r.get("surge_slot")),
+                    "flash": bool(r.get("flash")) or r["symbol"] in {x["symbol"] for x in self.last_flash_pool.get(g, [])}, "flash_slot": bool(r.get("flash_slot")),
                     "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
                     "source": r.get("source", "?"), "entry": price, "peak": price, "trough": price,
@@ -1160,7 +1197,7 @@ class DarwinArenaRotation:
         now = now or time.time()
         if now - float(self.state.get("last_weights_export", 0.0)) < throttle_s:
             return False
-        rows = [p for p in self.closed_picks if p.get("learn", True) and now - float(p.get("closed_ts", 0)) <= window_s]
+        rows = [p for p in self.closed_picks if p.get("learn", True) and not p.get("flash_slot") and now - float(p.get("closed_ts", 0)) <= window_s]
         by: Dict[str, List[Dict[str, Any]]] = {}
         for p in rows:
             by.setdefault(str(p["symbol"]).upper(), []).append(p)
@@ -1435,12 +1472,17 @@ class DarwinArenaRotation:
                 "by_kind": {k: agg([r for r in rows if r["kind"] == k]) for k in ("ROTATION", "EXTRA")},
                 "muazzam_only": agg([r for r in rows if r.get("muazzam")]),
                 "probe_vs_main": {"probe": agg([r for r in rows if r.get("probe")]), "main": agg([r for r in rows if not r.get("probe")])},
-                "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill") and not r.get("late")]),
-                                  "fill_late": agg([r for r in rows if r.get("fill") and r.get("late")]),
+                "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill") and not r.get("late") and not r.get("flash_slot")]),
+                                  "fill_late": agg([r for r in rows if r.get("fill") and r.get("late") and not r.get("flash_slot")]),
                                   "elite": agg([r for r in rows if not r.get("fill")])},
                 "fill_thin_surge": {"thin": agg([r for r in rows if r.get("thin")]),
                                     "surge_slot": agg([r for r in rows if r.get("surge_slot")]),
-                                    "other_fill": agg([r for r in rows if r.get("fill") and not r.get("thin") and not r.get("surge_slot")])},
+                                    "other_fill": agg([r for r in rows if r.get("fill") and not r.get("thin") and not r.get("surge_slot") and not r.get("flash_slot")])},
+                # FLASH YARIŞI karnesi: flash adayları (ana seçimde ya da garantili yuvada) diğerlerine karşı; hüküm kuralı: n>=30, >=3 gün, deneme barajı
+                "flash_report": {"flash": agg([r for r in rows if r.get("flash")]), "rest": agg([r for r in rows if not r.get("flash")]),
+                                 "lane_slot": agg([r for r in rows if r.get("flash_slot")]),
+                                 "in_main_selection": agg([r for r in rows if r.get("flash") and not r.get("flash_slot")]),
+                                 "days": len({int(float(r.get("closed_ts", 0)) // 86400) for r in rows if r.get("flash")})},
                 "by_entry_chg_4h": {lab: agg([r for r in rows if self._bucket4h(r) == lab]) for lab in ("<0", "0-1", "1-3", ">3", "?")},
                 "accel_blocked": self.state.get("accel_blocked", {}),
                 "early_detection": self.early_detection_report(),

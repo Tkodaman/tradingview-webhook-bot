@@ -419,6 +419,17 @@ def council_report_send():
     return {"sent": res["sent"], "chars": res["chars"]}
 
 
+@router.get("/engine/flash-lane")
+def get_flash_lane():
+    """FLASH YARIŞI: ani hacimli yükselen adayların ayrı şeridi (sıra, neden ana podyumda değil) + gölge arenanın flash karnesi.
+    Hüküm kuralı: n>=30, >=3 gün, deneme barajı; kanıt yokken ana podyum sıralaması değişmez."""
+    from services.engine.flash_lane import flash_lane, summary_text
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    snap = flash_lane.get()
+    rep = arena.accuracy_report().get("flash_report")
+    return {"lane": snap, "summary": summary_text(snap), "arena": rep}
+
+
 @router.get("/engine/darwin-arena/status")
 def darwin_arena_status():
     """Doğruluk karnesi: grup / sıra kutusu / dalga türü / alfa; açık seçimler; aktif genler."""
@@ -459,6 +470,13 @@ def system_truth():
                            if _snap.get("ts") else None)
     except Exception:
         out["pipeline"] = None
+    try:
+        from services.engine.flash_lane import flash_lane as _fll, summary_text as _fst
+        _fs = _fll.get()
+        _ft = _fst(_fs) if _fs.get("items") else ""
+        out["flash"] = ({"summary": _ft, "age_s": int(time.time() - _fs["ts"])} if _ft else None)
+    except Exception:
+        out["flash"] = None
     try:
         from services.engine import fair_rank as _fr
         p = os.path.join(os.getcwd(), "data", "darwin_learned_weights.json")

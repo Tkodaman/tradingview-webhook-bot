@@ -274,6 +274,9 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
         if pf.get("veto"):
             hard += 1
             R.append({"k": "con", "t": f"Olasılık alanı ÇÖKTÜ: bu varlık {pf.get('regime')} rejiminde hedefe stoptan önce gitmiyor (n={pf.get('n')})."})
+        if row.get("is_flash"):
+            R.append({"k": "info", "t": "⚡ Flash adayı (hacim ≥1.8x, kurumsal onay, RSI ≤72, iğne ≤%2.5, 1s yeşil): ani yükseliş koşulu sağlandı. Kâr kanıtı değil; "
+                                        "ana podyumda olmayabilir (yükselmiş sayılır). Gölge arenada flash etiketiyle ayrı ölçülüyor; hükme etkisi yok."})
         if row.get("podium_eligible") and not row.get("is_late_fomo"):
             pro += 1
             R.append({"k": "pro", "t": f"Botun canlı sıralamasında podyuma uygun (kapı {gate or '-'}, sıra {row.get('rank_index')})."})

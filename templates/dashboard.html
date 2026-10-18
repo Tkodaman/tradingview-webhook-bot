@@ -4626,6 +4626,11 @@
                     if (isDataBlocked) {
                         phaseBadgeHtml = "<span title='" + _escHtml((item.missing_fields || []).join(', ')) + "' style='color:#fbbf24; font-weight:800; font-size:8px;'>⛔ VERİ EKSİK</span>";
                     }
+                    // ⚡ FLASH (services/engine/flash_lane): hacimli ani yükseliş adayı; ana podyum sırasını değiştirmez, Flash Yarışı şeridinde yarışır
+                    if (item.is_flash === true && !isDataBlocked) {
+                        phaseBadgeHtml = (phaseBadgeHtml ? phaseBadgeHtml + "<span style='height:2px;'></span>" : "") +
+                            "<span class='opp-blink-text' title='Flash adayı: hacim ≥1.8x, kurumsal onay, RSI ≤72, iğne ≤%2.5, 1s yeşil. Gölge arenada ayrı ölçülür.' style='color:#fbbf24; font-weight:800; font-size:8px;'>⚡ FLASH</span>";
+                    }
                     const confStr = isDataBlocked ? "—" : (hasConf ? confScore.toFixed(1) : "-");
                     // ⏱ GİRİŞ-HAZIR: kesintisiz podyum-uygun >= 2 dk ve sırası düşmemiş (backend: services/engine/persistence.py)
                     const readyHtml = (item.entry_ready === true)
@@ -8369,6 +8374,10 @@ function toggleTradingMode() {
                     `${k} ${s.n ? 'n=' + s.n + ' isabet %' + s['isabet_%'] + ' net %' + s['ort_net_%'] : 'veri yok'}${s.terfi && s.terfi !== 'taban' ? ' (' + _escHtml(s.terfi) + ')' : ''}`).join(' | ');
                 const scope = (pick === rv.ileri) ? 'ileri kovalar' : 'geriye dönük (örneklem içi, karar için sayılmaz)';
                 pools.council.push(`> 🏎️ <span style='color:#fb923c; font-weight:700;'>[Sıralama Turnuvası]</span> ${scope}: ${txt}. ${_escHtml(rv.mode || '')}.`);
+            }
+            if (st.flash && st.flash.summary && st.flash.age_s < 300) {
+                // Flash Yarışı (services/engine/flash_lane): yavaşça yanıp sönen fırsat satırı; kanıt değil öneridir, gerekçesi akışta
+                pools.market.push(`> ⚡ <span class='highlight opp-blink-text' style='color:#fbbf24; font-weight:800;'>[Flash Fırsatı]</span> ${_escHtml(st.flash.summary)} — ana podyumda olmayabilir; gölge arenada ayrı ölçülüyor.`);
             }
             if (st.pipeline && st.pipeline.summary && st.pipeline.age_s < 600) {
                 // Fırsat olgunlaşma hattı: DYL ile aynı satırlardan; varlık alıma ne kadar yakın, ne eksik (services/engine/opportunity_pipeline)

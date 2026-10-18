@@ -64,17 +64,9 @@ def bucket(v, edges, labels):
 
 
 def is_flash(r):
-    """auto_runner FLASH IMPULSE kapısının tahta kaydından yaklaşığı: hacim>=1.8, kurumsal onay (CMF>=0.04 ya da XR>=1.10), RSI<=72,
-    iğne (peak_dd)<=2.5, son 1 sa yeşil. Alanlardan biri kayıtta yoksa False (uydurma yok)."""
-    def f(k):
-        try:
-            return float(r.get(k))
-        except (TypeError, ValueError):
-            return None
-    vol, cmf, xr, rsi, dd, c1 = f("vol"), f("cmf"), f("xr"), f("rsi"), f("peak_dd"), f("chg_1h")
-    if None in (vol, rsi, dd, c1) or (cmf is None and xr is None):
-        return False
-    return vol >= 1.8 and ((cmf is not None and cmf >= 0.04) or (xr is not None and xr >= 1.10)) and rsi <= 72.0 and dd <= 2.5 and c1 > 0
+    """Tanım tek yerde: services/engine/flash_lane.is_flash_row (canlı satır ve tahta kaydı alan adlarını ikisini de okur)."""
+    from services.engine.flash_lane import is_flash_row
+    return is_flash_row(r)
 
 
 DIMS = {

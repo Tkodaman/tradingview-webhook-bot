@@ -683,6 +683,35 @@ def test_evidence_tags_for_thin_and_surge_slots():
         aum.thin_members, aum.surge_slots = old
 
 
+def test_flash_lane_gets_guaranteed_shadow_slot_tagged_and_outside_learning():
+    """FLASH adayı (geç kalınmış, ana podyum dışı, ivme kapısına takılmış olsa bile) gölge arenada garantili yuva alır; fill=True (öğrenme dışı),
+    flash=True / flash_slot=True etiketli; diğer doldurma ve elit karnesi değişmez. Flash olmayan varlık flash yuvası almaz."""
+    from services.engine import rank_bridge as RB
+    a, _ = fresh()
+    a.shadow_room_fn = lambda: {"CRYPTO": 0, "NASDAQ": 0, "BIST": 0}          # sıradan doldurma kapalı: yuva yalnız flash'a
+    u = universe(n_c=4)
+    rows = [_bridge_row(f"C{i}USDT", 3, "EARLY_EXPLOSION", True) for i in range(4)]
+    for sym, c1 in (("FL1USDT", 3.5), ("FL2USDT", 0.4), ("NOFLUSDT", 0.4)):
+        u[sym] = mk(sym, "CRYPTO", 10, change_pct=2.0, mtf={"chg_1h": c1, "chg_4h": 1.0})
+    rows.append(_bridge_row("FL1USDT", 1, "LATE_MOMENTUM", False, is_late_fomo=True, is_flash=True, rank_key=70))   # 1s ivme kapısına da takılır
+    rows.append(_bridge_row("FL2USDT", 1, "NEUTRAL", False, is_flash=True, rank_key=65))
+    rows.append(_bridge_row("NOFLUSDT", 1, "NEUTRAL", False, rank_key=90))
+    RB.clear(); RB.publish(rows, now=time.time())
+    res = a.run_cycle(u, "ROTATION", NOW)
+    crypto = [p for p in res["picks"] if p["group"] == "CRYPTO"]
+    slot = [p for p in crypto if p.get("flash_slot")]
+    assert {p["symbol"] for p in crypto if p.get("flash")} == {"FL1USDT", "FL2USDT"}, [(p["symbol"], p.get("flash")) for p in crypto]
+    assert {p["symbol"] for p in slot} == {"FL1USDT"}, "FL2 ana seçime (keşif yolundan) zaten girdi: etiketli, yuva gerekmedi; FL1 (geç kalınmış) garantili yuvadan"
+    assert all(p["fill"] and p["flash"] and p["source"] == "FLASH_LANE" for p in slot)
+    assert not any(p["symbol"] == "NOFLUSDT" for p in crypto), "flash olmayan aday yuva almaz"
+    assert {p["symbol"] for p in crypto if not p["fill"]} == {"C0USDT", "C1USDT", "C2USDT", "FL2USDT"}, "ana kota 4: elit 3 + mevcut keşif(probe) yuvası (FL2 NEUTRAL tier-1)"
+    assert len(crypto) == 5 and len(slot) == 1, "flash yuvası ana kotayı büyütmez, ek yuvadır"
+    assert any(p.get("late") for p in slot if p["symbol"] == "FL1USDT"), "geç kalınmış işareti korunur (ayrı okunur)"
+    rep = a.accuracy_report()
+    assert "flash_report" in rep and rep["flash_report"]["flash"]["n"] == 0
+    RB.clear()
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns:

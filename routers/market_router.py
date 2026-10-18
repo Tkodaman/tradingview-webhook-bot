@@ -1852,6 +1852,14 @@ async def get_live_buy_sell_wait_matrix():
                 _it["rank_delta"], _it["entry_ready"] = _ps["rank_delta"], bool(_ps["entry_ready"] and _it.get("podium_eligible"))
         except Exception:
             pass
+        # FLASH YARIŞI: ortak flash tanımı (services/engine/flash_lane) -> satır bayrağı (DYL rozeti, gölge arena yuvası) + şerit + admin önerisi
+        try:
+            from services.engine.flash_lane import flash_lane as _fl_, is_flash_row as _isf_
+            for _fit in matrix_results:
+                _fit["is_flash"] = bool(_isf_(_fit))
+            _fl_.update(matrix_results)
+        except Exception as _fe:
+            print("Flash şeridi hatası:", _fe)
         rank_bridge.publish(matrix_results)
         # FIRSAT OLGUNLAŞMA HATTI: DYL ile AYNI satırlar -> aşama (izlemede/olgunlaşıyor/ramak kala/hazır) + eksik koşul; akışa yalnız değişim
         try:
