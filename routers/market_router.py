@@ -1866,6 +1866,12 @@ async def get_live_buy_sell_wait_matrix():
         except Exception as _ope:
             print("Fırsat hattı hatası:", _ope)
         try:
+            from services.engine.thesis_ledger import thesis_ledger as _tl_
+            from services.market_feed.live_stream import live_trade_manager as _ltm_
+            _tl_.observe(matrix_results, positions=_ltm_.positions, history=_ltm_.trade_history[:300])   # tez defteri: koşul bozulması (yalnız ölçer)
+        except Exception:
+            pass
+        try:
             from services.engine.board_recorder import board_recorder as _br_
             _br_.maybe_record(matrix_results)           # etiketleme raporu için tahta anlık görüntüsü (5 dk'da bir, jsonl)
         except Exception:

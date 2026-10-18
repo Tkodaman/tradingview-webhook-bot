@@ -109,13 +109,19 @@ class LLMChiefJusticeAgent:
                 conf = res.get("confidence", 50)
                 bull_case = res.get("bull_case", "")
                 bear_case = res.get("bear_case", "")
-                
+                # Baş Yargıç defteri (cj_ledger): hangi sağlayıcı (Claude / yedek Gemini) cevapladı -> oyun kararı çevirip çevirmediği ölçülür
+                try:
+                    from services.ai.claude_agent import claude_agent as _ca
+                    meta = {"provider": _ca.last_provider, "action": llm_action, "conf": conf}
+                except Exception:
+                    meta = {"provider": None, "action": llm_action, "conf": conf}
+
                 if llm_action in ["BUY", "LONG"]:
-                    return {"approved": True, "score": conf, "reason": f"YZ ONAYI (Boğa Argümanı): {bull_case[:50]}..."}
+                    return {"approved": True, "score": conf, "reason": f"YZ ONAYI (Boğa Argümanı): {bull_case[:50]}...", **meta}
                 elif llm_action == "SELL":
-                    return {"approved": True, "score": 100 - conf, "reason": f"YZ VETO (Ayı Argümanı): {bear_case[:50]}..."}
+                    return {"approved": True, "score": 100 - conf, "reason": f"YZ VETO (Ayı Argümanı): {bear_case[:50]}...", **meta}
                 else:
-                    return {"approved": True, "score": 50, "reason": "YZ Kararsız (WAIT). Tartışma nötr sonuçlandı."}
+                    return {"approved": True, "score": 50, "reason": "YZ Kararsız (WAIT). Tartışma nötr sonuçlandı.", **meta}
         except Exception as e:
             logger.warning(f"[CHIEF JUSTICE] Hata: {e}")
         return {"approved": True, "score": 50, "reason": "Baş Yargıç çevrimdışı."}
@@ -200,6 +206,12 @@ class AutonomousCouncil:
         # Katı 75 barajı ortalama 63-70 alan yüksek potansiyelli işlemleri gereksiz eliyordu.
         # Yeni Eşik: Standart varlıklar için 60.0, FÜZE ADAYLARI için 52.0
         min_pass_score = 52.0 if is_missile_candidate else 60.0
+        try:
+            from services.engine import cj_ledger
+            cj_ledger.record(getattr(signal, "symbol", "?"), price, dict(results.get("CHIEF_JUSTICE") or {}), total_score,
+                             weights.get("CHIEF_JUSTICE", 0.0), min_pass_score)
+        except Exception:
+            pass
 
         # HUMMINGBOT GRID MODE KONTROLÜ
         if results["REGIME"].get("mode") == "GRID" and total_score >= min_pass_score:

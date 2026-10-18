@@ -920,6 +920,11 @@ def _process_order_impl(signal: WebhookSignal, risk_override: float = None) -> D
     )
 
     if pos:
+        try:
+            from services.engine.thesis_ledger import thesis_ledger
+            thesis_ledger.open(pos)        # geçersizlik koşulları (yalnız ölçer; çıkış vermez)
+        except Exception:
+            pass
         exec_message = f"TradingView Canlı Alış Tetiklendi: {pos.symbol} @ ${pos.entry_price} (Hedef: ${pos.target_profit_price}, Stop: ${pos.stop_loss_price})"
         try:
             from services.engine.trade_journal_learning import trade_journal_engine

@@ -185,6 +185,20 @@ def get_shadow_cache():
     from services.analyzer.agent import analyzer_agent
     return {"status": "success", "shadow_cache": analyzer_agent.shadow_analysis_cache}
 
+@router.get("/engine/thesis-ledger")
+def get_thesis_ledger():
+    """Tez defteri: giriş geçersizlik koşulları, bozulma sıklığı ve 'bozulunca çıksaydık' farkı (yalnız ölçüm; hüküm n>=30 + deneme barajı)."""
+    from services.engine.thesis_ledger import thesis_ledger
+    return thesis_ledger.report()
+
+
+@router.get("/engine/cj-ledger")
+def get_cj_ledger():
+    """Baş Yargıç (konsey LLM oyu) defteri: sağlayıcı (Claude / yedek Gemini) başına oy dağılımı ve kararı çevirme oranı."""
+    from services.engine import cj_ledger
+    return cj_ledger.report()
+
+
 @router.get("/engine/darwin-journal")
 def get_darwin_journal(limit: int = 4):
     """Darwin Ar-Ge günlüğü: her 2 saatlik dalgada arenanın bulguları, teşhisleri ve bota yapılandırdıkları (en yeni önce).
