@@ -95,9 +95,32 @@ def pick_temiz_yol(rows):        # önünde gerçek yol (ATR + duvarlar) açık,
                 lambda r: (-(_f(r.get("runway_real"), 0.0) or 0.0), _rank(r)))
 
 
+# YÜKSELİŞ POTANSİYELİ varyantları (kullanıcı hedefi 2026-10-18: DYL'nin tepesi 'yükselecek en iyi aday' olmalı).
+# Ölçüm: DYL sırası IC~0, yüksek RSI ters çıktı. Bu varyantlar eklendikleri andan itibaren YALNIZ ileriye dönük yarışır
+# (kova bazlı yeniden hesap yok: geriye veri görülerek tasarlanmadı sayılmaz, yine de karar n>=30 + iki rejim + deneme barajı).
+LOW_RSI_MAX = 55.0
+RISE_RSI_MAX = 68.0
+
+
+def pick_dusuk_rsi(rows):        # ulaşılabilir, aşırı ısınmamış (RSI<55); en düşük RSI önce
+    return _top([r for r in rows if _reachable(r) and (_f(r.get("rsi"), 99.0) or 99.0) < LOW_RSI_MAX],
+                lambda r: (_f(r.get("rsi"), 99.0), _rank(r)))
+
+
+def pick_ivme_1s(rows):          # ulaşılabilir, son 1 saat pozitif ivme, RSI<68 (tepede değil); en güçlü 1 sa önce
+    return _top([r for r in rows if _reachable(r) and (_f(r.get("chg_1h"), 0.0) or 0.0) > 0
+                 and (_f(r.get("rsi"), 99.0) or 99.0) < RISE_RSI_MAX],
+                lambda r: (-(_f(r.get("chg_1h"), 0.0) or 0.0), _rank(r)))
+
+
+def pick_flash_once(rows):       # flash satırları önce (ulaşılabilir), kalan yerler router sırasıyla
+    return _top([r for r in rows if _reachable(r)], lambda r: (0 if r.get("is_flash") else 1, _rank(r)))
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
     "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
+    "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once,
 }
 
 

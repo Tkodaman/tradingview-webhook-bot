@@ -34,6 +34,12 @@ board2 = [row("P", 3, T0, peak_dd=0.9), row("Q", 1, T0, peak_dd=0.1), row("R", 2
 ok("GERİ_ÇEKİLMİŞ: dd>=0.4 ve ulaşılabilir, en derin önce", [r["symbol"] for r in R.pick_geri_cekilmis(board2)] == ["P"])
 ok("TEMİZ_YOL: yol>=1.5 ve ulaşılabilir, en açık önce", [r["symbol"] for r in R.pick_temiz_yol(board2)] == ["S", "U"])
 ok("yeni varyantlar turnuvada", "GERİ_ÇEKİLMİŞ" in R.VARIANTS and "TEMİZ_YOL" in R.VARIANTS)
+board3 = [row("L", 1, T0, rsi=40.0), row("M", 2, T0, rsi=52.0, chg_1h=1.5), row("N", 3, T0, rsi=72.0, chg_1h=3.0),
+          row("O", 4, T0, rsi=50.0, chg_1h=0.4, is_flash=True), row("W", 5, T0, rsi=30.0, vol=0.5)]
+ok("DÜŞÜK_RSI: RSI<55 ve ulaşılabilir, en düşük önce", [r["symbol"] for r in R.pick_dusuk_rsi(board3)] == ["L", "O", "M"])
+ok("İVME_1S: pozitif 1 sa ivme, RSI<68, en güçlü önce", [r["symbol"] for r in R.pick_ivme_1s(board3)] == ["M", "O"])
+ok("FLASH_ÖNCE: flash satırı rütbesinden bağımsız öne", [r["symbol"] for r in R.pick_flash_once(board3)][0] == "O")
+ok("yükseliş varyantları turnuvada", all(v in R.VARIANTS for v in ("DÜŞÜK_RSI", "İVME_1S", "FLASH_ÖNCE")))
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))
 
