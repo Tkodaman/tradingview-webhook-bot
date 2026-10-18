@@ -39,6 +39,13 @@ board3 = [row("L", 1, T0, rsi=40.0), row("M", 2, T0, rsi=52.0, chg_1h=1.5), row(
 ok("DÜŞÜK_RSI: RSI<55 ve ulaşılabilir, en düşük önce", [r["symbol"] for r in R.pick_dusuk_rsi(board3)] == ["L", "O", "M"])
 ok("İVME_1S: pozitif 1 sa ivme, RSI<68, en güçlü önce", [r["symbol"] for r in R.pick_ivme_1s(board3)] == ["M", "O"])
 ok("FLASH_ÖNCE: flash satırı rütbesinden bağımsız öne", [r["symbol"] for r in R.pick_flash_once(board3)][0] == "O")
+board4 = [row("H1", 1, T0, vol=2.0, runway_real=1.0), row("H2", 2, T0, vol=1.5, runway_real=4.0), row("H3", 3, T0, vol=1.0, runway_real=9.0),
+          row("H4", 4, T0, vol=3.0, runway_real=3.0), row("H5", 5, T0, vol=2.5, runway_real=None), row("H6", 6, T0, vol=2.2, runway_real=2.0, atr_pct=0.3)]
+ok("HACİM_YOL: vol>=1.3 ve ulaşılabilir; hacim+yol yüzdeliği toplamı", [r["symbol"] for r in R.pick_hacim_yol(board4)] == ["H4", "H2", "H5", "H1"],
+   [r["symbol"] for r in R.pick_hacim_yol(board4)])
+ok("HACİM_YOL: hacmi 1.3 altı ve yavaş varlık seçilmez", not {"H3", "H6"} & {r["symbol"] for r in R.pick_hacim_yol(board4)})
+ok("HACİM_YOL: ölçülmemiş yol uydurma pay almaz (açık yollu H2, yolsuz H5'in önünde)", [r["symbol"] for r in R.pick_hacim_yol(board4)].index("H2") < [r["symbol"] for r in R.pick_hacim_yol(board4)].index("H5"))
+ok("HACİM_YOL turnuvada", "HACİM_YOL" in R.VARIANTS)
 ok("yükseliş varyantları turnuvada", all(v in R.VARIANTS for v in ("DÜŞÜK_RSI", "İVME_1S", "FLASH_ÖNCE")))
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))

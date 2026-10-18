@@ -117,10 +117,26 @@ def pick_flash_once(rows):       # flash satırları önce (ulaşılabilir), kal
     return _top([r for r in rows if _reachable(r)], lambda r: (0 if r.get("is_flash") else 1, _rank(r)))
 
 
+VOL_MIN = 1.3
+
+
+def _pctile(rows: List[Dict[str, Any]], key: str) -> Dict[int, float]:
+    """Kova içi yüzdelik sıra (0..1); ölçülmemiş = 0 (uydurma pay yok)."""
+    vals = sorted((_f(r.get(key)), i) for i, r in enumerate(rows) if _f(r.get(key)) is not None)
+    return {i: (j / (len(vals) - 1) if len(vals) > 1 else 0.0) for j, (_, i) in enumerate(vals)}
+
+
+def pick_hacim_yol(rows):        # 72 sa tahta ipucu (18 Eki): +%4 yükselişlerin başında hacim>=1.3x %51 (tüm satır %13), yol>=%3 %14 (%2)
+    cand = [r for r in rows if _reachable(r) and (_f(r.get("vol"), 0.0) or 0.0) >= VOL_MIN]
+    pv, pr = _pctile(cand, "vol"), _pctile(cand, "runway_real")
+    order = sorted(range(len(cand)), key=lambda i: (-(pv.get(i, 0.0) + pr.get(i, 0.0)), _rank(cand[i])))
+    return [cand[i] for i in order[:PODIUM_N]]
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
     "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
-    "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once,
+    "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once, "HACİM_YOL": pick_hacim_yol,
 }
 
 
