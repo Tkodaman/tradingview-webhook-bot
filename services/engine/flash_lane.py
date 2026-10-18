@@ -54,6 +54,9 @@ def is_flash_row(row: Dict[str, Any]) -> bool:
 
 def why_not_podium(row: Dict[str, Any]) -> str:
     """Flash adayının ana podyumda olmama nedeni (satırdaki gerçek bayraklardan)."""
+    if row.get("flash_override"):
+        return ("klasik kural eliyordu (" + ("geç kalınmış / yükselmiş" if row.get("was_late") else "rütbe/güven barajı")
+                + "); flash önceliğiyle podyuma alındı")
     if row.get("podium_eligible") and not row.get("is_late_fomo"):
         return "ana podyuma uygun"
     r = []
@@ -109,7 +112,8 @@ class FlashLane:
                 self.first_seen.setdefault(sym, now)
                 it = {"symbol": sym, "lane_rank": i, "price": r.get("price"), "vol": _num(r, "volume_ratio"), "cmf": _num(r, "cmf"),
                       "xr": _num(r, "xray_ratio"), "rsi": _num(r, "rsi"), "wick": _num(r, "peak_drawdown_pct"),
-                      "main_rank": r.get("rank_index"), "main_podium": bool(r.get("podium_eligible")) and not r.get("is_late_fomo"),
+                      "main_rank": r.get("rank_index"), "main_podium": bool(r.get("classic_podium", bool(r.get("podium_eligible")) and not r.get("is_late_fomo"))),
+                      "flash_priority": bool(r.get("flash_override")),
                       "why_not_podium": why_not_podium(r), "seen_s": int(now - self.first_seen[sym])}
                 items.append(it)
                 last = self.last_emit.get(sym)
@@ -139,7 +143,8 @@ class FlashLane:
 def recommendation_text(it: Dict[str, Any]) -> str:
     """Admin'e öneri: koşul sayıları + ana podyumda olmama nedeni + ne yapıldığı. Sonuç iddiası yok (kanıt ayrı raporda)."""
     f = lambda v, d=2, sg=False: ("—" if v is None else (f"{v:+.{d}f}" if sg else f"{v:.{d}f}"))
-    where = "ana podyumda" if it["main_podium"] else f"ana podyumda değil: {it['why_not_podium']}"
+    where = ("ana podyumda" if it["main_podium"] else
+             (f"DYL'de flash önceliğiyle podyumda ({it['why_not_podium']})" if it.get("flash_priority") else f"ana podyumda değil: {it['why_not_podium']}"))
     return (f"{it['symbol']}: flash adayı (Flash Yarışı #{it['lane_rank']}) — hacim {f(it['vol'], 1)}x, CMF {f(it['cmf'], 2, True)}, XR {f(it['xr'])}, "
             f"RSI {f(it['rsi'], 0)}, iğne %{f(it['wick'], 1)}. {where}. Gölge arenaya flash etiketiyle alınır; gerçek giriş önerisi için 1-Tık pencerede "
             f"SL/TP ve hükmü görün. Flash'ın kâr kanıtı henüz yok (ölçülüyor).")

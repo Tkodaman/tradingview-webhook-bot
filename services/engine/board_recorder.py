@@ -29,6 +29,8 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "accel": it.get("accel") or [], "tape": it.get("tape"), "rs_4h": it.get("rs_4h"), "squeeze_pct": it.get("squeeze_pct"),
             "catalyst": it.get("catalyst"), "persist_s": it.get("persist_s"), "cell_pts": it.get("cell_pts"), "entry_ready": it.get("entry_ready"),
             "rank_delta": it.get("rank_delta"), "podium": bool(it.get("podium_eligible")), "late": bool(it.get("is_late_fomo")),
+            "classic_podium": it.get("classic_podium"), "is_flash": bool(it.get("is_flash")), "flash_override": bool(it.get("flash_override")),
+            "was_late": it.get("was_late"),
             "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h"),
             "social": it.get("social_pulse"), "news_pulse": it.get("news_pulse"),   # sosyal/haber nabzı: puana etkisiz gözlem (etki ölçülecek)
             # dinamik bant (dynamic_bands): ölçek + kaynağı + statik kuralın hükmü -> rapor bandın etkisini ayırır
@@ -77,6 +79,9 @@ class BoardRecorder:
             # ('ilk tetikte binilseydi?') yoksa canlıda hiç yapılamaz. Rapor bunu 'hareketli' diliminde ayrı gösterir.
             if _surge(it):
                 out.append(it)
+                continue
+            if it.get("is_flash"):
+                out.append(it)             # flash adayı ilk-N dışında / kapı kapalı da yazılır: flash yakalama ölçümü tahtayla sınırlı kalmasın
                 continue
             if it.get("decision_gate") != "ALLOW_ENTRY":
                 continue

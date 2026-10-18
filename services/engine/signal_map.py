@@ -25,6 +25,9 @@ def is_muazzam_row(row: Dict[str, Any]) -> bool:
 
 
 def is_podium_row(row: Dict[str, Any]) -> bool:
+    """KLASİK podyum (flash önceliğiyle sonradan alınanlar sayılmaz): ölçümde 'yalnız-podyum' ile 'flash' karışmasın."""
+    if "classic_podium" in row:
+        return bool(row.get("classic_podium"))
     pod = row.get("podium_eligible") if "podium_eligible" in row else row.get("podium")
     late = row.get("is_late_fomo") if "is_late_fomo" in row else row.get("late")
     return bool(pod) and not late

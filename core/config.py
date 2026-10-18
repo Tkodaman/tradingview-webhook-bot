@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     active_broker: str = "ALPACA" # ALPACA, INTERACTIVE_BROKERS, MIDAS
     allowed_ips: str = "127.0.0.1,localhost,testclient,52.89.214.238,34.212.75.30,54.218.53.128,52.32.178.7,192.168.49.1"
     crypto_paper_budget: float = 2000.0
+    flash_rank_priority: bool = True           # 18 Eki: flash adayları DYL'de önce sıralanır, 'geç kalınmış' dışlaması flash'a uygulanmaz (FLASH_RANK_PRIORITY=false ile geri alınır)
     opportunity_runway_min: float = 4.0        # Fırsat hattı 'yol' koşulu eşiği (%). Varsayılan 4.0 = eski davranış; düşürme kararı kanıta bağlı (tahta yol kovaları)
     crypto_max_positions: int = 6              # ESKİ ayar (.env'de CRYPTO_MAX_POSITIONS=6 bunu ezer); kâğıt kotası için paper_crypto_max_positions kullanılır
     paper_crypto_max_positions: int = 8        # KÂĞIT kripto defteri eşzamanlı pozisyon (kullanıcı kararı 2026-10-15; gerçek Binance TR ayrı: tr_live_max_positions)

@@ -75,6 +75,8 @@ class SignalLedger:
     def record(self, kind: str, symbol: str, price: Any, row: Optional[Dict[str, Any]] = None, now: Optional[float] = None,
                extra: Optional[Dict[str, Any]] = None) -> bool:
         """Olay anında diğer sinyallerin durumu satırdan (köprü satırı) okunur; satır yoksa 'bilinmiyor' (uydurma yok)."""
+        if os.environ.get("FEED_HEALTH_NO_THREAD") == "1" and self.path == PATH:
+            return False                                   # test modu: gerçek deftere (data/signal_ledger.json) sentetik olay yazılmaz
         try:
             px = float(price)
         except (TypeError, ValueError):
@@ -122,7 +124,7 @@ class SignalLedger:
 
     def maybe_resolve_async(self, now: Optional[float] = None) -> None:
         now = now or time.time()
-        if self._busy or now - self._last_resolve < RESOLVE_EVERY_S:
+        if self._busy or now - self._last_resolve < RESOLVE_EVERY_S or (os.environ.get("FEED_HEALTH_NO_THREAD") == "1" and self.path == PATH):
             return
         self._busy, self._last_resolve = True, now
 

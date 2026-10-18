@@ -176,7 +176,8 @@ def _hysteresis_sort(items, market_name: str):
 
     def sort_key(item):
         # [ADİL YARIŞ R5] (tier, KIRPILMAMIŞ rank_key + histerezis): 95 tavanında eşitlik olmaz.
-        return _fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999))
+        # FLASH ÖNCELİĞİ: flash_priority işaretli satırlar önce (kendi aralarında yine tier/skor); ayar kapalıysa bayrak hiç yazılmaz.
+        return (1 if item.get("flash_priority") else 0,) + tuple(_fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999)))
 
     # [R6] Tam eşitlikte sonuç girdi sırasına (dict sırası) bağlı olmasın: sembole göre deterministik ön sıra.
     items = sorted(items, key=lambda _i: str(_i.get("symbol", "")))
@@ -1524,6 +1525,24 @@ async def get_live_buy_sell_wait_matrix():
         m["is_late_fomo"] = bool(is_late_fomo and not is_coiled_spring and semantic_phase != "CONTINUATION")
         m["is_continuation"] = bool(semantic_phase == "CONTINUATION")
         m["podium_eligible"] = _fr.podium_eligible(m)
+        # FLASH ÖNCELİĞİ (18 Eki 2026; ölçüm: son 4 gün, 150 bağımsız sembol-gün kümesi, %0.4 maliyet, +%4/-%2): yalnız-podyum net -%0.87 (t=-7.6; 4 günün 4'ünde
+        # negatif), flash -%0.14; fark +%0.73 (Welch t=2.88; günlerin 2/4'ünde flash üstün). Kanıt DESTEKLEYİCİ ama sağlam değil ve MUTLAK kâr yok;
+        # bu yüzden yalnız GÖRELİ sıralama + kapatılabilir ayar (FLASH_RANK_PRIORITY). Veto'lar (veri bloklu, olasılık alanı çöktü) flash'ı da bağlar.
+        # Klasik podyum bilgisi (classic_podium) korunur: ölçüm 'yalnız-podyum' ile 'flash'ı karıştırmasın.
+        m["classic_podium"] = bool(m["podium_eligible"] and not m.get("is_late_fomo"))
+        try:
+            from services.engine.flash_lane import is_flash_row as _isf0
+            m["is_flash"] = bool(_isf0(m))
+            if (m["is_flash"] and getattr(_shadow_cfg, "flash_rank_priority", True) and not m.get("is_reversal")
+                    and str(m.get("market")) == "CRYPTO" and m.get("decision_gate") == "ALLOW_ENTRY"):
+                m["flash_priority"] = True
+                if not m["classic_podium"]:
+                    m["flash_override"] = True               # klasik kural eliyordu (geç kalınmış / rütbe barajı); flash önceliğiyle podyuma alındı
+                    m["was_late"] = bool(m.get("is_late_fomo"))
+                    m["podium_eligible"] = True
+                    m["is_late_fomo"] = False
+        except Exception:
+            m["is_flash"] = False
         # Erken-sinyal kanıt alanları (köprüye ve arena karnesine de gider)
         m["tape"] = (_tp_ or {}).get("state")
         m["tape_block"] = bool(tape_block)
