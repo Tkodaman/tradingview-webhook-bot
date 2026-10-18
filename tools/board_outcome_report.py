@@ -3,7 +3,7 @@ TAHTA ÇIKTI RAPORU — yarış listesindeki adaylar gerçekten NET +%X'e (stopa
 ====================================================================================================================
 Çalıştır:
   python tools/board_outcome_report.py [data/board_snapshots.jsonl] [--target 4.0] [--sl 2.0] [--hold 180] [--cost 0.2]
-                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json] [--band-exits]
+                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json] [--band-exits] [--flash-only]
 
 Girdi: services/engine/board_recorder.py'nin yazdığı jsonl (tahta anlık görüntüleri; VPS'te data/board_snapshots.jsonl).
 Her örnek için girişten sonraki 5 dk mumları alınır; etiket yol-bağımlıdır (önce TP mi SL mi; aynı mumda ikisi = SL, muhafazakâr).
@@ -63,7 +63,22 @@ def bucket(v, edges, labels):
     return labels[-1] if len(labels) > len(edges) else "?"
 
 
+def is_flash(r):
+    """auto_runner FLASH IMPULSE kapısının tahta kaydından yaklaşığı: hacim>=1.8, kurumsal onay (CMF>=0.04 ya da XR>=1.10), RSI<=72,
+    iğne (peak_dd)<=2.5, son 1 sa yeşil. Alanlardan biri kayıtta yoksa False (uydurma yok)."""
+    def f(k):
+        try:
+            return float(r.get(k))
+        except (TypeError, ValueError):
+            return None
+    vol, cmf, xr, rsi, dd, c1 = f("vol"), f("cmf"), f("xr"), f("rsi"), f("peak_dd"), f("chg_1h")
+    if None in (vol, rsi, dd, c1) or (cmf is None and xr is None):
+        return False
+    return vol >= 1.8 and ((cmf is not None and cmf >= 0.04) or (xr is not None and xr >= 1.10)) and rsi <= 72.0 and dd <= 2.5 and c1 > 0
+
+
 DIMS = {
+    "flash (hacim≥1.8, onaylı, RSI≤72, iğne≤2.5, 1s yeşil)": lambda r: "FLASH" if is_flash(r) else "flash değil",
     "faz": lambda r: r.get("phase") or "?",
     "sıra": lambda r: bucket(r.get("rank"), (5, 11), ("1-4", "5-10", "11+")),
     "giriş-hazır": lambda r: "hazır" if r.get("entry_ready") else "değil",
@@ -111,8 +126,10 @@ def main():
     hours, cap = arg("--hours", 72.0), int(arg("--max", 600))
     min_rank = int(arg("--min-rank", 0))
     band_exits = "--band-exits" in sys.argv
+    flash_only = "--flash-only" in sys.argv          # yalnız FLASH koşulunu sağlayan kayıtlar (seyreltme öncesi) -> az görülen dilim için yeterli n
     now = time.time()
-    rows = [r for r in load(path, now - hours * 3600) if r["ts"] + hold * 60 <= now and (not min_rank or (r.get("rank") or 9999) <= min_rank)]
+    rows = [r for r in load(path, now - hours * 3600) if r["ts"] + hold * 60 <= now and (not min_rank or (r.get("rank") or 9999) <= min_rank)
+            and (not flash_only or is_flash(r))]
     rows = OL.thin(rows)
     if len(rows) > cap:
         step = len(rows) / cap

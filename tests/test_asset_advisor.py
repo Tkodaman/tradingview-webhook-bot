@@ -112,6 +112,22 @@ def test_advise_end_to_end_with_fake_data():
     assert short.advise("XYZUSDT")["ok"] is False
 
 
+def test_comment_is_dynamic_and_grounded():
+    lv = {"sl_pct": 6.0, "tp_pct": 12.0, "rr": 2.0, "cost": 0.4, "wick_deep": False, "breakeven_p": 0.36}
+    br = {"regime_now": "AŞAĞI", "regime": {"n": 127, "tp_pct": 8.7, "sl_pct": 15.0, "to_pct": 76.4, "net_mean": 0.35, "t": 0.8}, "all": {"n": 300}}
+    arms = {"n_picks": 306, "arms": [{"id": "A0", "all": {"n": 306, "net_mean": -0.55, "t": -9.16}}]}
+    hist = {"arena": {"n": 4, "net_mean": -0.87, "win_pct": 25.0}}
+    dec = AA.decide("CRYPTO", lv, br, {"chg_pct": 0.9, "range_pos": 0.45, "falling_knife": False}, {"decision_gate": "ALLOW_ENTRY"}, hist, 1.4, arms, None, "AŞAĞI")
+    m = AA.money(100.0, lv, dec["basis"], dec.get("size_factor", 1.0))
+    c = AA.comment_of("CRYPTO", dec, lv, None, {"decision_gate": "ALLOW_ENTRY"}, hist, 1.4, arms, "AŞAĞI", m)
+    assert dec["verdict"] == "BEKLE" and c, dec["verdict"]
+    txt = c["summary"]
+    assert "127 örnekte" in txt and "t=0.8" in txt and "-0.55" in txt and "yalnız %12" in txt.replace("hedefin yalnız %12'ına", "yalnız %12") and "BTC 7 günlük" in txt, txt
+    assert any("BTC" in u for u in c["unlock"]) and any("tepeyi" in u for u in c["unlock"]) and any("arena" in u for u in c["unlock"]), c["unlock"]
+    assert AA.comment_of("CRYPTO", {"verdict": "VERİ YOK"}, lv, None, None, None, None, None, None, None) is None
+    assert AA.comment_of("CRYPTO", dec, None, None, None, None, None, None, None, None) is None, "seviye yoksa yorum uydurulmaz"
+
+
 if __name__ == "__main__":
     fails = 0
     for k, v in list(globals().items()):

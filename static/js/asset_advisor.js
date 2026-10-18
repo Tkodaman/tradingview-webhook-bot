@@ -129,6 +129,9 @@
             <div><div class="aa-k">Olası zarar (SL)</div><div class="aa-v" style="color:#f87171">${m ? cur + num(m.loss) : '—'}</div></div>
             <div><div class="aa-k">Beklenen (taban orana göre)</div><div class="aa-v">${m && m.expected != null ? cur + num(m.expected) : '—'}</div></div>
           </div>
+          ${a.comment && a.comment.summary ? `<div style="margin:8px 0;padding:8px 10px;border-left:3px solid ${v.color};background:rgba(255,255,255,0.04);border-radius:4px;font-size:12.5px;line-height:1.55;color:${C.text}">
+            <b>🧭 Bot yorumu</b><div style="margin-top:3px">${esc(a.comment.summary)}</div>
+            ${(a.comment.unlock || []).length ? `<div style="margin-top:5px;color:${C.text2}"><b>Hükmü ne değiştirir:</b> ${(a.comment.unlock || []).map((u) => '• ' + esc(u)).join(' &nbsp; ')}</div>` : ''}</div>` : ''}
           <ul>${reasons}</ul>
           ${d.verdict === 'ALMA' || d.verdict === 'BEKLE' ? `<div class="aa-warn">⚠️ Not: Bu hüküm öngörü değil; varlığın kendi geçmişi, balina iğneleri, botun canlı görüşü ve arena sonuçlarından çıkar. ${d.verdict === 'ALMA' ? 'Güçlü olumsuz kanıt var; alınırsa sermaye küçültülmeli.' : 'Koşullar karışık; acele edilmemeli.'} Kâr/zarar maliyet (%${num(lv.cost)}) dahildir.</div>` : ''}
           <details><summary>Nasıl hesaplandı? (menzil, balina iğneleri, kaynak)</summary>

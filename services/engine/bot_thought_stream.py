@@ -34,7 +34,7 @@ class BotThoughtStream:
             return True
         return False
 
-    def add(self, category: str, symbol: str, message: str, level: str = "INFO"):
+    def add(self, category: str, symbol: str, message: str, level: str = "INFO", blink: bool = False):
         # TOXIC FILTER / SPAM KESİCİ (Kesin Çözüm)
         # LLM veya diğer tarayıcılar tarafından "HYPERFDUSD" gibi stablecoin pariteleri için
         # inatla üretilen spamları tamamen susturur.
@@ -52,6 +52,8 @@ class BotThoughtStream:
             "message": message,
             "level": level,
         }
+        if blink:
+            item["blink"] = True      # gerçek fırsat işareti (flash impulse / girişe hazır): arayüz kartı yavaşça yanıp söndürür
 
         self._log.appendleft(item)
 
@@ -72,7 +74,8 @@ class BotThoughtStream:
         message: str, 
         level: str = "INFO", 
         cooldown_sec: int = 180,
-        category_cooldown_sec: int = 0
+        category_cooldown_sec: int = 0,
+        blink: bool = False
     ):
         """
         Ayni kategori+sembol icin belirtilen sure dolmadan tekrar akisa yazmaz.
@@ -97,7 +100,7 @@ class BotThoughtStream:
         if category_cooldown_sec > 0:
             self._last_seen[f"__GLOBAL_CAT__:{category}"] = now
 
-        self.add(category, symbol, message, level)
+        self.add(category, symbol, message, level, blink=blink)
 
     def get_recent(self, limit: int = 60) -> List[Dict[str, Any]]:
         """

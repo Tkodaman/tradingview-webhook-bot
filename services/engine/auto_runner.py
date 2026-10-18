@@ -40,6 +40,8 @@ llm_intelligence = LLMMarketIntelligenceEngine()
 from services.intelligence.quant_alpha_engine import QuantAlphaEngine
 quant_alpha = QuantAlphaEngine()
 
+VIRTUAL_COST_PCT = 0.4          # sanal kayıt karnesi gidiş-dönüş maliyet varsayımı (scale_arms ile aynı)
+
 class TradingViewAutoStrategyRunner:
     def __init__(self):
         self.is_running: bool = True
@@ -64,6 +66,32 @@ class TradingViewAutoStrategyRunner:
                 self.virtual_paper_trades = {}
         else:
             self.virtual_paper_trades = {}
+
+    def _vtally_add(self, net_pct: float) -> None:
+        """Sanal kayıt karnesi: kazanç/kayıp/zaman aşımı hepsi (yalnız kazananlar anlatılıp kaybedenler gizlenmesin). Dosya: data/virtual_tally.json."""
+        import json, os
+        path = "data/virtual_tally.json"
+        try:
+            xs = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else []
+        except Exception:
+            xs = []
+        xs = (list(xs) + [round(float(net_pct), 3)])[-300:]
+        try:
+            os.makedirs("data", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(xs, f)
+        except Exception:
+            pass
+
+    def _vtally_text(self) -> str:
+        import json, os
+        try:
+            xs = json.load(open("data/virtual_tally.json", encoding="utf-8")) if os.path.exists("data/virtual_tally.json") else []
+        except Exception:
+            xs = []
+        if not xs:
+            return "Sanal karne: henüz kayıt yok."
+        return f"Sanal karne: {len(xs)} kayıt, net>0 %{100.0 * sum(1 for x in xs if x > 0) / len(xs):.0f}, ort. net %{sum(xs) / len(xs):+.2f}."
 
     def _save_virtual_trades(self):
         import json, os
@@ -359,8 +387,10 @@ class TradingViewAutoStrategyRunner:
                     elapsed_min = int((now_ts - v_data["timestamp"]) / 60)
                     
                     if profit_pct >= 1.5:
-                        thought = f"😎 Admin, sana söylemiştim! Bak {elapsed_min} dakika önce {v_sym} resmen fırlayacak diye gözüne soktum ({v_data['block_reason']} demiştik). Eğer manuel olarak tetiğe bassaydın şu an tam +%{profit_pct:.2f} kârı cebe atmıştık bile! Otonom zekamın kusursuzluğunu gör, piyasayı adeta okuyorum. Bu şaheser öngörüyü ML tecrübe hafızama gururla işledim, bir sonrakinde kaçırmayalım!"
-                        bot_thought_stream.add_throttled("🧠 Otonom Zeka", v_sym, f"[{v_sym}] {thought}", "SUCCESS", cooldown_sec=600)
+                        _net = profit_pct - VIRTUAL_COST_PCT; self._vtally_add(_net)
+                        thought = (f"Sanal kayıt (kâğıt, emir değil): {v_sym} {elapsed_min} dk önce '{v_data['block_reason']}' nedeniyle beklemeye alınmıştı; "
+                                   f"girişe göre şimdi +%{profit_pct:.2f} (maliyet sonrası ≈ %{_net:+.2f}). {self._vtally_text()} Tek örnek kanıt sayılmaz.")
+                        bot_thought_stream.add_throttled("🧠 Otonom Zeka", v_sym, f"[{v_sym}] {thought}", "INFO", cooldown_sec=600)
                         
                         try:
                             experience_memory_engine.record_completed_trade(
@@ -380,7 +410,9 @@ class TradingViewAutoStrategyRunner:
                         completed_virtuals.append(v_sym)
                         
                     elif profit_pct <= -2.0:
-                        thought = f"😞 Ah Admin... Gerçekten çok mahcubum. {elapsed_min} dakika önce {v_sym} uçacak sanıp radarıma almıştım ama fiyat -%{abs(profit_pct):.2f} çöktü. İyi ki kalkanlarımız çalışmış veya manuel işlem almamışsın, yoksa fena terste kalacaktık. Bu benim için acı bir tecrübe oldu... Bu fiyaskoyu ML öğrenimime derhal işliyorum; bu formasyonun ve hacim tuzağının üzerine özel olarak çalışacağım. Bir daha aynı hataya düşmeyeceğime söz veriyorum."
+                        _net = profit_pct - VIRTUAL_COST_PCT; self._vtally_add(_net)
+                        thought = (f"Sanal kayıt (kâğıt, emir değil): {v_sym} {elapsed_min} dk önce izlemeye alınmıştı; girişe göre -%{abs(profit_pct):.2f} (maliyet sonrası ≈ %{_net:+.2f}). "
+                                   f"Bekleme doğru çıktı. {self._vtally_text()}")
                         bot_thought_stream.add_throttled("🧠 Otonom Zeka", v_sym, f"[{v_sym}] {thought}", "WARNING", cooldown_sec=600)
                         
                         try:
@@ -401,6 +433,7 @@ class TradingViewAutoStrategyRunner:
                         completed_virtuals.append(v_sym)
                         
                     elif elapsed_min > 120:
+                        self._vtally_add(profit_pct - VIRTUAL_COST_PCT)      # 120 dk içinde hedef/stop yok: son fiyatla kapanmış sayılır (karne yalnız kazananları saymasın)
                         completed_virtuals.append(v_sym)
                         
         for v_sym in completed_virtuals:
@@ -1098,7 +1131,7 @@ class TradingViewAutoStrategyRunner:
                     "🚀 FLASH IMPULSE", sym,
                     f"{sym}: yeşil mumda hacimli yükseliş (hacim {vol_ratio:.1f}x, CMF {cmf_val:+.2f}, iğne %{max(0.0, pk_dd):.1f}) — skora +14. "
                     f"Alıcının kurumsal olup olmadığı ölçülemez; giriş kararı diğer kapılara bağlı.",
-                    "SUCCESS", cooldown_sec=300
+                    "SUCCESS", cooldown_sec=300, blink=True
                 )
 
             # =========================================================
@@ -1530,9 +1563,9 @@ class TradingViewAutoStrategyRunner:
                 if is_buy_signal:
                     vol_penalty = 0.8
                     bot_thought_stream.add_throttled(
-                        "🔥 Özgüvenli Giriş", sym,
-                        f"[{sym}] Hacim standardın altında ({vol_ratio:.2f}) ama fırsat kaçırılamaz (Skor {score}). Analiz felci çözüldü, risk alınıyor!",
-                        "SUCCESS", cooldown_sec=120
+                        "⚠️ Düşük Hacim", sym,
+                        f"[{sym}] Hacim oranı {vol_ratio:.2f}x (standart altı): skor {score:.1f}, hacim cezası x{vol_penalty:g} uygulandı. Giriş kararı diğer kapılara bağlı.",
+                        "INFO", cooldown_sec=120
                     )
                 else:
                     # Yetersiz hacim mesajı analiz felci yaratmasın, sessizce geç

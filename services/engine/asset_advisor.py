@@ -318,6 +318,64 @@ def arms_note(rep: Dict[str, Any]) -> str:
     return head + (" Kabul edilmiş ölçek kolu: " + ", ".join(a["id"] for a in ok) if ok else " Kabul edilmiş ölçek/giriş kolu yok (dış örnek bekleniyor).")
 
 
+def comment_of(market: str, dec: Dict[str, Any], lv: Optional[Dict[str, Any]], today: Optional[Dict[str, Any]], row: Optional[Dict[str, Any]],
+               hist: Optional[Dict[str, Any]], wall_pct: Optional[float], arms: Optional[Dict[str, Any]], regime_now: Optional[str],
+               mny: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Alım penceresi yorumu (18 Eki 2026): hükmün NEDENİNİ ölçülmüş sayılardan dinamik yazar ve 'neyi değiştirir' maddelerini çıkarır.
+    Her cümle bir veri alanına dayanır; alan yoksa cümle yazılmaz. Danışmadır, emir vermez."""
+    v = dec.get("verdict")
+    if not lv or v not in ("AL", "TEMKİNLİ AL", "BEKLE", "ALMA"):
+        return None
+    sel = dec.get("basis") or {}
+    soft, pro = dec.get("soft", 0), dec.get("pro", 0)
+    head = {"AL": "Ölçülmüş veri bu girişi destekliyor", "TEMKİNLİ AL": "Taban oran pozitif ama itirazlar var; küçük sermaye mantıklı",
+            "BEKLE": "Şu an giriş için yeterli kanıt yok", "ALMA": "Sert olumsuz kanıt var"}[v]
+    parts = [f"{head} (itiraz ağırlığı {soft:g}, destek {pro})."]
+    unlock: List[str] = []
+    if sel.get("n"):
+        t = sel.get("t")
+        proof = ("kanıt eşiği geçildi" if sel["n"] >= EVIDENCE_N and (t or 0) >= T_SIG else "kanıt eşiğinin (n>=30, t>=2) altında")
+        parts.append(f"Zemin: bu TP/SL {dec.get('basis_label') or '90 g'} {sel['n']} örnekte maliyet sonrası ortalama %{sel['net_mean']:+.2f} (t={t}); {proof}.")
+        if sel["net_mean"] <= 0 or (t or 0) < 1.0:
+            unlock.append("taban oran maliyet sonrası pozitif ve t >= 1 olmalı (şu an " + f"%{sel['net_mean']:+.2f}, t={t})")
+    a0 = next((x for x in (arms or {}).get("arms") or [] if x.get("id") == "A0"), None)
+    s0 = (a0 or {}).get("all") or {}
+    if s0.get("n"):
+        parts.append(f"Botun arena yeniden oynatmasında mevcut giriş kuralı net %{s0['net_mean']:+.2f} (t={s0['t']}, {s0['n']} seçim): "
+                     + ("kural kendi başına kâr üretmiyor." if s0["net_mean"] <= 0 else "kural kâr üretiyor."))
+    if regime_now == "AŞAĞI" and market == "CRYPTO":
+        parts.append("BTC 7 günlük yönü aşağı; bu rejimde aynı giriş kuralları zarar etti (tüm kripto varlıklar için ortak bağlam).")
+        unlock.append("BTC 7 günlük getirisi pozitife dönmeli")
+    if wall_pct is not None:
+        ratio = wall_pct / lv["tp_pct"] if lv.get("tp_pct") else None
+        if ratio is not None and ratio < 0.6:
+            parts.append(f"Yol: hedef %{lv['tp_pct']:.2f} ama %{wall_pct:.2f} ötede 48 sa pivot tepesi var; hedefin yalnız %{ratio * 100:.0f}'ına kadar yol açık.")
+            unlock.append(f"fiyat %{wall_pct:.2f} ötedeki tepeyi hacimle kırmalı (yol açılır) ya da hedef küçültülmeli")
+        elif ratio is not None:
+            parts.append(f"Yol: en yakın direnç %{wall_pct:.2f} ötede, hedefe yol açık.")
+    if row and (row.get("is_late_fomo") or row.get("chase_block")):
+        parts.append("Bot varlığı 'yükselmiş / kovalama' olarak işaretledi: tepeden alma riski.")
+        unlock.append("geri çekilme beklenmeli (yerel tepeden alınmaz)")
+    if (today or {}).get("falling_knife"):
+        unlock.append("düşen bıçak: fiyat günün dibinden dönüp tutunmalı")
+    a = ((hist or {}).get("arena")) or {}
+    if a.get("n"):
+        neg = (a.get("net_mean") or 0) < 0
+        parts.append(f"Bu varlığın arenadaki geçmişi: {a['n']} seçim, ort. net %{a['net_mean']:+.2f}, isabet %{a.get('win_pct')}" + (" (olumsuz)." if neg else "."))
+        if neg and a["n"] >= 3:
+            unlock.append("arena geçmişi toparlanmalı (şu an negatif)")
+    if lv.get("wick_deep"):
+        unlock.append("günlük balina iğneleri stop tavanından derin: sermaye küçük tutulmalı")
+    if mny:
+        tail = f"Girersen olası kâr ${mny['win']:+.2f}, olası zarar ${mny['loss']:+.2f}"
+        if mny.get("expected") is not None:
+            tail += f"; taban orana göre beklenen ${mny['expected']:+.2f}"
+        if mny.get("suggested"):
+            tail += f"; önerilen sermaye ${mny['suggested']:.0f}"
+        parts.append(tail + ". Yalnız kaybetmeyi göze aldığın tutarla gir." if v in ("BEKLE", "ALMA", "TEMKİNLİ AL") else tail + ".")
+    return {"summary": " ".join(parts), "unlock": unlock[:5] if v != "AL" else []}
+
+
 def money(capital: Optional[float], lv: Optional[Dict[str, Any]], basis: Optional[Dict[str, Any]], size_factor: float = 1.0) -> Optional[Dict[str, Any]]:
     if not capital or not lv or capital <= 0:
         return None
@@ -419,9 +477,14 @@ class AssetAdvisor:
                     "price_src": "canlı" if live_price else ("TRY fiyatı alınamadı (yalnız yüzdeler)" if price is None else "son 1 sa kapanışı"),
                     "today": today, "wall_pct": wall,
                     "decision": dec, "money": money(capital, lv, dec.get("basis"), dec.get("size_factor", 1.0)),
+                    "comment": None,
                     "prices": ({"sl": round(price * (1 - lv["sl_pct"] / 100.0), 8), "tp": round(price * (1 + lv["tp_pct"] / 100.0), 8)}
                                if price and lv else None),
                     "own_history": ctx.get("history"), "row": ctx.get("row"), "age_s": round(now - core["computed_ts"])})
+        try:
+            out["comment"] = comment_of(market, dec, lv, today, ctx.get("row"), ctx.get("history"), wall, ctx.get("arms"), core.get("regime_now"), out.get("money"))
+        except Exception:
+            out["comment"] = None
         return out
 
     def _core(self, sym: str, market: str) -> Dict[str, Any]:

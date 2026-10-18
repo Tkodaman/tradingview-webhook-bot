@@ -609,6 +609,11 @@
             .ticker-bottom { font-size: 10px; }
         }
 
+        /* GERÇEK FIRSAT İŞARETİ (flash impulse / girişe hazır): yavaş yanıp sönme; yalnız backend 'blink' bayrağı olan kartlarda */
+        @keyframes oppBlink { 0%, 100% { box-shadow: 0 0 6px rgba(16,185,129,0.25); } 50% { box-shadow: 0 0 22px rgba(16,185,129,0.85); } }
+        @keyframes oppBlinkText { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+        .opp-blink { animation: oppBlink 2.4s ease-in-out infinite; }
+        .opp-blink-text { animation: oppBlinkText 2.4s ease-in-out infinite; }
         /* PRICE TICK FLASH ANIMATIONS */
         @keyframes tickUp {
             0% { background-color: rgba(8, 153, 129, 0.4); }
@@ -7319,7 +7324,7 @@ document.addEventListener("DOMContentLoaded", function() {
             let msgText = (t.message || '');
             
             return `
-            <div style="background: ${bgGradient}; border-left: 4px solid ${borderColor}; box-shadow: ${shadowGlow}; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); margin-bottom: 10px; padding: 12px 14px; border-radius: 4px 8px 8px 4px; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); animation: slideInRight 0.5s cubic-bezier(0.16, 1, 0.3, 1);">
+            <div class="${t.blink ? 'opp-blink' : ''}" style="background: ${bgGradient}; border-left: 4px solid ${borderColor}; box-shadow: ${shadowGlow}; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); margin-bottom: 10px; padding: 12px 14px; border-radius: 4px 8px 8px 4px; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); animation: slideInRight 0.5s cubic-bezier(0.16, 1, 0.3, 1);">
                 <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                     <span style="font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px; color: #94a3b8; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.05); padding: 3px 8px; border-radius: 6px; letter-spacing: 0.5px;">
                         <i class="fas fa-clock" style="color: ${levelColor}; opacity: 0.8;"></i> ${(t.timestamp || '').slice(11, 19) || t.timestamp}
@@ -8414,7 +8419,7 @@ function toggleTradingMode() {
                     else if (cat.includes('Karantina') || cat.includes('Zarar')) { prefix = '🧪'; col = '#ef4444'; }
                     
                     let cleanMsg = (t.message || '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/?[^>]+(>|$)/g, "");
-                    return `> ${prefix} <span class='highlight' style='color:${col};'>[${cat}]</span> ${cleanMsg}`;
+                    return `> ${prefix} <span class='highlight${t.blink ? " opp-blink-text" : ""}' style='color:${col};'>[${cat}]</span> ${cleanMsg}`;
                 });
             }
         } catch(e) {}

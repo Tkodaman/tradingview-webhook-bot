@@ -107,13 +107,13 @@ class OpportunityPipeline:
         self.snapshot: Dict[str, Any] = {"ts": 0.0, "items": [], "counts": {}}
         self._last_summary = 0.0
 
-    def _say(self, category: str, symbol: str, message: str, level: str) -> None:
+    def _say(self, category: str, symbol: str, message: str, level: str, blink: bool = False) -> None:
         try:
             if self._emit:
                 self._emit(category, symbol, message, level)
                 return
             from services.engine.bot_thought_stream import bot_thought_stream
-            bot_thought_stream.add_throttled(category=category, symbol=symbol, message=message, level=level, cooldown_sec=60)
+            bot_thought_stream.add_throttled(category=category, symbol=symbol, message=message, level=level, cooldown_sec=60, blink=blink)
         except Exception:
             pass
 
@@ -167,7 +167,7 @@ class OpportunityPipeline:
             msg = f"{prev} → {st}: {'; '.join(a['missing'][:2]) or 'koşul değişti'}. [{facts}]"
             lvl = "INFO"
         self.last_emit[sym] = now
-        self._say(f"🧭 {st.title()}" if st != "GİRİŞE HAZIR" else "🧭 Girişe Hazır", sym, msg, lvl)
+        self._say(f"🧭 {st.title()}" if st != "GİRİŞE HAZIR" else "🧭 Girişe Hazır", sym, msg, lvl, blink=(st == "GİRİŞE HAZIR" and up))
 
     def get(self) -> Dict[str, Any]:
         with self._lock:
