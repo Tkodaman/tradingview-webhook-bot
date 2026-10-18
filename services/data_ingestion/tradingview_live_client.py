@@ -924,12 +924,25 @@ class TradingViewLiveClient:
                                     
                                     def _fvol(v): return f"{v/1000000:.1f}M" if v >= 1000000 else f"{v/1000:.1f}K"
                                     
-                                    if xray_ratio >= 1.5:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Devasa hacim ve net TAKER BUY (Alıcı) üstünlüğü var. Kurumsal para fiyata yukarı yönlü basıyor. Momentuma dahil olmak nispeten güvenli."
-                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (GÜÇLÜ ALIM, GÜVENLİ)]\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
-                                    else:
-                                        ai_thought = "🧠 <b>[Otonom Yargı]:</b> Hacim artışı güçlü kurumsal alıcılarla destekleniyor. Para girişi net ve kırılım yukarı yönlü."
-                                        tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} (POZİTİF ALIM)]\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
+                                    # Ölçülen şey: pencere içi taker alış/satış oranı. 'Kurumsal', 'kırılım', 'güvenli' ölçülmez -> yazılmaz.
+                                    # Diğer sinyallerin (DYL podyumu, Flash) o anki durumu aynı mesajda: uyarılar birbirinden habersiz kalmasın.
+                                    try:
+                                        from services.engine.rank_bridge import get_row as _grow
+                                        from services.engine.signal_map import context_text as _ctxt
+                                        _brow = _grow(clean_sym)
+                                        _ctx_line = _ctxt(_brow)
+                                    except Exception:
+                                        _brow, _ctx_line = None, "diğer sinyallerle karşılaştırılamadı."
+                                    _strength = "güçlü alıcı üstünlüğü" if xray_ratio >= 1.5 else "alıcı üstünlüğü"
+                                    ai_thought = (f"🧠 <b>[Ölçüm]:</b> Hacim {vol_ratio:.1f}x, taker alış/satış oranı {xray_ratio} ({_strength}). Alıcıların kurumsal olup olmadığı "
+                                                  f"ve hareketin sürüp sürmeyeceği ölçülemez; bu tespittir, öngörü değil. Kâr kanıtı sinyal defterinde birikiyor.\n"
+                                                  f"🧭 <b>[Diğer sinyaller]:</b> {_ctx_line}")
+                                    tel_badge = f"🟢 [X-Ray Ratio: {xray_ratio} ({'GÜÇLÜ ' if xray_ratio >= 1.5 else ''}ALICI ÜSTÜNLÜĞÜ)]\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
+                                    try:
+                                        from services.engine.signal_ledger import signal_ledger as _sl
+                                        _sl.record("MUAZZAM", clean_sym, price, _brow, extra={"volume_ratio": vol_ratio, "xray_ratio": xray_ratio, "change_pct": chg})
+                                    except Exception:
+                                        pass
 
                                     xray_badge = f"<b>[X-Ray Ratio: {xray_ratio}]</b>\nMarket Alım: {buy_vol_str} | Market Satım: {sell_vol_str}"
                                         

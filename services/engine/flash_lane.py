@@ -116,7 +116,19 @@ class FlashLane:
                 if last is None or now - last >= EMIT_COOLDOWN_S:           # ilk görüşte her zaman öner; sonra 30 dk sessiz
                     self.last_emit[sym] = now
                     self._say(sym, recommendation_text(it))
+                    if self._emit is None:                                  # üretim yolu (testler gerçek deftere yazmaz)
+                        try:
+                            from services.engine.signal_ledger import signal_ledger
+                            signal_ledger.record("FLASH", sym, r.get("price"), r, now)
+                        except Exception:
+                            pass
             self.snapshot = {"ts": now, "items": items, "total": len(cand)}
+        if self._emit is None:
+            try:
+                from services.engine.signal_ledger import signal_ledger
+                signal_ledger.maybe_resolve_async(now)                      # 3 sa dolan olayları gerçek mumla etiketle (arka plan, 10 dk'da bir)
+            except Exception:
+                pass
         return self.snapshot
 
     def get(self) -> Dict[str, Any]:

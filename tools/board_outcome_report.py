@@ -3,7 +3,7 @@ TAHTA ÇIKTI RAPORU — yarış listesindeki adaylar gerçekten NET +%X'e (stopa
 ====================================================================================================================
 Çalıştır:
   python tools/board_outcome_report.py [data/board_snapshots.jsonl] [--target 4.0] [--sl 2.0] [--hold 180] [--cost 0.2]
-                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json] [--band-exits] [--flash-only]
+                                       [--hours 72] [--max 600] [--min-rank 0] [--json rapor.json] [--band-exits] [--flash-only] [--any-signal]
 
 Girdi: services/engine/board_recorder.py'nin yazdığı jsonl (tahta anlık görüntüleri; VPS'te data/board_snapshots.jsonl).
 Her örnek için girişten sonraki 5 dk mumları alınır; etiket yol-bağımlıdır (önce TP mi SL mi; aynı mumda ikisi = SL, muhafazakâr).
@@ -69,7 +69,13 @@ def is_flash(r):
     return is_flash_row(r)
 
 
+def combo(r):
+    from services.engine.signal_map import combo_of
+    return combo_of(r)
+
+
 DIMS = {
+    "sinyal kümesi (MUAZZAM / FLASH / PODYUM)": lambda r: combo(r),
     "flash (hacim≥1.8, onaylı, RSI≤72, iğne≤2.5, 1s yeşil)": lambda r: "FLASH" if is_flash(r) else "flash değil",
     "faz": lambda r: r.get("phase") or "?",
     "sıra": lambda r: bucket(r.get("rank"), (5, 11), ("1-4", "5-10", "11+")),
@@ -118,10 +124,11 @@ def main():
     hours, cap = arg("--hours", 72.0), int(arg("--max", 600))
     min_rank = int(arg("--min-rank", 0))
     band_exits = "--band-exits" in sys.argv
+    any_signal = "--any-signal" in sys.argv        # en az bir sinyal (MUAZZAM/FLASH/PODYUM) taşıyan kayıtlar: sinyal kümelerini kıyaslamak için
     flash_only = "--flash-only" in sys.argv          # yalnız FLASH koşulunu sağlayan kayıtlar (seyreltme öncesi) -> az görülen dilim için yeterli n
     now = time.time()
     rows = [r for r in load(path, now - hours * 3600) if r["ts"] + hold * 60 <= now and (not min_rank or (r.get("rank") or 9999) <= min_rank)
-            and (not flash_only or is_flash(r))]
+            and (not flash_only or is_flash(r)) and (not any_signal or combo(r) != "sinyal yok")]
     rows = OL.thin(rows)
     if len(rows) > cap:
         step = len(rows) / cap

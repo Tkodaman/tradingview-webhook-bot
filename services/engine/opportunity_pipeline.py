@@ -120,7 +120,8 @@ class OpportunityPipeline:
     def update(self, rows: Iterable[Dict[str, Any]], now: Optional[float] = None, radar: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         now = now or time.time()
         mr = runway_min()
-        items = [a for a in (assess(r, mr) for r in rows) if a]
+        rows_list = list(rows)
+        items = [a for a in (assess(r, mr) for r in rows_list) if a]
         radar = radar or {}
         for a in items:
             if a["symbol"] in radar:
@@ -130,6 +131,16 @@ class OpportunityPipeline:
         with self._lock:
             for a in items:
                 self._transition(a, now)
+            if self._emit is None:                                # üretim yolu; testler gerçek deftere yazmaz
+                try:
+                    from services.engine.signal_ledger import signal_ledger
+                    by_sym = {str(r.get("symbol") or "").upper(): r for r in rows_list}
+                    for a in items:
+                        if a.get("became_ready"):
+                            r = by_sym.get(a["symbol"].upper()) or {}
+                            signal_ledger.record("HAZIR", a["symbol"], r.get("price"), r, now)
+                except Exception:
+                    pass
             seen = {a["symbol"] for a in items}
             for sym in [s for s in self.last if s not in seen]:
                 self.last.pop(sym, None)
@@ -167,6 +178,8 @@ class OpportunityPipeline:
             msg = f"{prev} → {st}: {'; '.join(a['missing'][:2]) or 'koşul değişti'}. [{facts}]"
             lvl = "INFO"
         self.last_emit[sym] = now
+        if st == "GİRİŞE HAZIR" and up:
+            a["became_ready"] = True                              # sinyal defterine (update sonunda) yazılır
         self._say(f"🧭 {st.title()}" if st != "GİRİŞE HAZIR" else "🧭 Girişe Hazır", sym, msg, lvl, blink=(st == "GİRİŞE HAZIR" and up))
 
     def get(self) -> Dict[str, Any]:

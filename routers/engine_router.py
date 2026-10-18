@@ -419,6 +419,14 @@ def council_report_send():
     return {"sent": res["sent"], "chars": res["chars"]}
 
 
+@router.get("/engine/signal-ledger")
+def get_signal_ledger():
+    """Sinyal defteri: MUAZZAM uyarısı / FLASH önerisi / GİRİŞE HAZIR olayları; o anda diğer sinyallerin durumu ve 3 sa sonra gerçek mumla sonuç
+    (önce +%4 net mi, -%2 stop mu), sinyal kümesine göre. Kanıt kuralı: n>=30, >=3 gün, deneme barajı."""
+    from services.engine.signal_ledger import signal_ledger
+    return signal_ledger.report()
+
+
 @router.get("/engine/flash-lane")
 def get_flash_lane():
     """FLASH YARIŞI: ani hacimli yükselen adayların ayrı şeridi (sıra, neden ana podyumda değil) + gölge arenanın flash karnesi.
