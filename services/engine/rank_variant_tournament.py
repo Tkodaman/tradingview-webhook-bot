@@ -124,6 +124,63 @@ VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
 }
 
 
+# ÖĞRENEN (kullanıcı hedefi 2026-10-18: "tüm bot yeteneği, öğrenim, karşılaştırma, değerlendirme sonucu sıralansın").
+# Tahtanın tüm özellikleri kova içinde yüzdelik sıraya çevrilir; ridge (numpy, kapalı form) YALNIZ seçim anından önce sonucu
+# KESİNLEŞMİŞ etiketlerle eğitilir (ileriye bakma yok) ve kovada beklenen neti en yüksek 4'ü seçer. Her turda yeniden eğitilir.
+# Çevrimdışı ölçüm (tools/rise_model_study.py, 4 gün, yürüyen pencere): hareket BÜYÜKLÜĞÜNÜ öngörüyor (IC +0.35) ama bu ATR'den
+# gelmiyor değil (ATR tek başına +0.43); YÖN/net için kanıt yok. Bu yüzden yalnız gölgede yarışır, terfi aynı kuralla.
+LEARN_NUM = ("rsi", "chg", "chg_1h", "chg_4h", "vol", "xr", "cmf", "atr_pct", "runway", "runway_real", "peak_dd", "persist_s",
+             "rs_4h", "squeeze_pct", "cell_pts", "rank_delta", "pf_p", "pf_be", "rank", "rank_key", "tier", "vol_d")
+LEARN_BOOL = ("is_flash", "podium", "late", "entry_ready", "classic_podium", "chase", "thin", "surge", "pf_veto")
+LEARN_MIN_N = 150
+LEARN_ALPHA = 10.0
+
+
+def feature_vectors(rows: List[Dict[str, Any]]) -> List[List[float]]:
+    """SAF: kova içi yüzdelik sıra (eksik=0.5 + eksiklik göstergesi) + bool'lar. Rejimden bağımsız göreli ölçek."""
+    n = len(rows)
+    cols: List[List[float]] = []
+    for k in LEARN_NUM:
+        vals = [_f(r.get(k)) for r in rows]
+        present = sorted((v, i) for i, v in enumerate(vals) if v is not None)
+        col = [0.5] * n
+        if len(present) >= 2:
+            for j, (_, i) in enumerate(present):
+                col[i] = j / (len(present) - 1)
+        cols.append(col)
+        cols.append([0.0 if v is not None else 1.0 for v in vals])
+    for k in LEARN_BOOL:
+        cols.append([1.0 if r.get(k) else 0.0 for r in rows])
+    return [[round(c[i], 3) for c in cols] for i in range(n)]
+
+
+def feature_names() -> List[str]:
+    out: List[str] = []
+    for k in LEARN_NUM:
+        out += [k, k + "_yok"]
+    return out + list(LEARN_BOOL)
+
+
+def fit_ridge(X: List[List[float]], y: List[float], alpha: float = LEARN_ALPHA) -> Optional[List[float]]:
+    """SAF: kesişimli ridge, kapalı form. Dönüş: [kesişim, w1..wn]; numpy yoksa / tekil ise None."""
+    try:
+        import numpy as np
+        A = np.hstack([np.ones((len(X), 1)), np.asarray(X, dtype=float)])
+        reg = alpha * np.eye(A.shape[1])
+        reg[0, 0] = 0.0
+        return [float(v) for v in np.linalg.solve(A.T @ A + reg, A.T @ np.asarray(y, dtype=float))]
+    except Exception:
+        return None
+
+
+def pick_ogrenen(rows: List[Dict[str, Any]], vecs: List[List[float]], w: Optional[List[float]]) -> List[Dict[str, Any]]:
+    if not w or not rows:
+        return []
+    sc = [w[0] + sum(a * b for a, b in zip(w[1:], v)) for v in vecs]
+    order = sorted(range(len(rows)), key=lambda i: (-sc[i], _rank(rows[i])))
+    return [rows[i] for i in order[:PODIUM_N]]
+
+
 def stance_at(labels: List[Dict[str, Any]], t: float) -> str:
     """t anında strateji turnuvası duruşu, yalnız t'den önce KESİNLEŞMİŞ etiketlerle (ileriye bakma yok)."""
     from services.engine.strategy_tournament import verdict
@@ -166,7 +223,7 @@ def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[st
     """SAF: varyant başına (toplam ve rejim/duruş başına) n, isabet, Wilson alt, ort. net; TABAN'a göre terfi adaylığı."""
     rows = [p for p in picks if p.get("out") and (not forward_only or p.get("fwd"))]
     per: Dict[str, Dict[str, Any]] = {}
-    names = list(VARIANTS) + ["AİLE_ANAHTARI"]
+    names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN"]
     for v in names:
         mine = [p for p in rows if p["v"] == v]
         n = len(mine)
@@ -256,16 +313,36 @@ class RankVariantTournament:
             done = set(self.state["done"])
             budget = [MAX_FETCH_PER_RUN]
             new_b = 0
-            for b, rows in sorted(buckets(snaps).items()):
+            cache = self.state["cache"]
+            feats = self.state.setdefault("feats", {})
+            all_b = buckets(snaps)
+            for rows in all_b.values():                              # etiketi olup özellik vektörü olmayan satırlar (ÖĞRENEN öncesi) tamamlanır
+                keys = [r["symbol"] + "|" + str(r["ts"]) for r in rows]
+                if any(k in cache and k not in feats for k in keys):
+                    for k, v in zip(keys, feature_vectors(rows)):
+                        if k in cache and k not in feats:
+                            feats[k] = v
+            for b, rows in sorted(all_b.items()):
                 if b in done or b + BUCKET_S + SETTLE_S > now:
                     continue
                 stance = stance_at(labels, b + BUCKET_S)
                 sel = {v: fn(rows) for v, fn in VARIANTS.items()}
                 sel["AİLE_ANAHTARI"] = pick_aile(rows, stance)
+                vecs = feature_vectors(rows)
+                t0 = min(float(r["ts"]) for r in rows)
+                train = [(v, cache[k][1]) for k, v in feats.items()
+                         if k in cache and cache[k][0] != "?" and float(k.rsplit("|", 1)[1]) + SETTLE_S <= t0]
+                w = fit_ridge([x for x, _ in train], [y for _, y in train]) if len(train) >= LEARN_MIN_N else None
+                if w:
+                    self.state["learn"] = {"n": len(train), "w": [round(x, 4) for x in w], "b": b}
+                sel["ÖĞRENEN"] = pick_ogrenen(rows, vecs, w)
                 need = {r["symbol"] + "|" + str(r["ts"]): r for lst in sel.values() for r in lst}
                 labs = {k: self._label(r, fetch, budget) for k, r in need.items()}
                 if any(v is None for v in labs.values()):
                     break                                            # bütçe bitti: kova sonraki turda bütünüyle işlenir
+                vec_of = {r["symbol"] + "|" + str(r["ts"]): v for r, v in zip(rows, vecs)}
+                for k in need:
+                    feats[k] = vec_of[k]
                 fwd = b >= CREATED_TS
                 for v, lst in sel.items():
                     if not lst:
@@ -282,6 +359,7 @@ class RankVariantTournament:
             self.state["picks"] = [p for p in self.state["picks"] if p["b"] >= cut]
             # yalnız zamana göre buda: yarım kalan kovanın etiketleri sonraki turda yeniden mum çekmesin
             self.state["cache"] = {k: v for k, v in self.state["cache"].items() if float(k.rsplit("|", 1)[1]) >= cut}
+            self.state["feats"] = {k: v for k, v in feats.items() if k in self.state["cache"]}
             self.state["last_run"] = now
             self.state["last_note"] = f"{new_b} yeni kova, {MAX_FETCH_PER_RUN - budget[0]} mum isteği"
             self._save()
@@ -291,7 +369,18 @@ class RankVariantTournament:
         picks = self.state.get("picks", [])
         return {"mode": "GÖLGE (girişleri değiştirmez; terfi kullanıcı kararı)", "son_tur": self.state.get("last_note"),
                 "ileri": summarize(picks, forward_only=True), "geriye_dahil": summarize(picks, forward_only=False),
-                "kural": f"terfi: iki farklı rejimde n>={PROMOTE_MIN_N} ile TABAN'dan yüksek ort. net (yalnız ileri kovalar)"}
+                "kural": f"terfi: iki farklı rejimde n>={PROMOTE_MIN_N} ile TABAN'dan yüksek ort. net (yalnız ileri kovalar)",
+                "ogrenen": self.learned_summary()}
+
+    def learned_summary(self, top: int = 6) -> Dict[str, Any]:
+        """ÖĞRENEN neyi öğrendi: en güçlü artı/eksi ağırlıklı özellikler (yüzdelik ölçek; + = yüksek değer daha iyi net)."""
+        L = self.state.get("learn") or {}
+        w = L.get("w") or []
+        if len(w) != len(feature_names()) + 1:
+            return {"durum": f"eğitim yok (en az {LEARN_MIN_N} kesinleşmiş etiket gerekir)"}
+        pairs = sorted(zip(feature_names(), w[1:]), key=lambda p: p[1])
+        return {"egitim_n": L.get("n"), "artı": [[k, v] for k, v in pairs[::-1][:top] if v > 0],
+                "eksi": [[k, v] for k, v in pairs[:top] if v < 0]}
 
 
 rank_variant_tournament = RankVariantTournament()

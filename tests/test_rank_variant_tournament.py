@@ -106,4 +106,38 @@ with open(os.path.join(tmp, "old.json"), "w", encoding="utf-8") as fh:
     _j.dump(_d, fh)
 t4 = R.RankVariantTournament(state_path=os.path.join(tmp, "old.json"))
 ok("eski sürüm durum: seçimler sıfırlanır, mum önbelleği korunur", not t4.state["picks"] and not t4.state["done"] and t4.state["cache"])
+
+# ÖĞRENEN: özellik vektörü, ridge, ileriye bakmadan eğitim
+vecs = R.feature_vectors(board3)
+ok("özellik vektörü boyu = özellik adları", all(len(v) == len(R.feature_names()) for v in vecs))
+ok("RSI kova içi yüzdelik (en düşük 0, en yüksek 1)", vecs[4][0] == 0.0 and vecs[2][0] == 1.0, [v[0] for v in vecs])
+ok("eksik alan 0.5 + eksiklik göstergesi", vecs[0][R.feature_names().index("chg_1h")] == 0.5
+   and vecs[0][R.feature_names().index("chg_1h_yok")] == 1.0)
+X = [[i / 99.0] + [0.0] * (len(R.feature_names()) - 1) for i in range(100)]
+w = R.fit_ridge(X, [4.0 - 6.0 * x[0] for x in X], alpha=0.1)
+ok("ridge eğimi öğrenir (düşük RSI -> yüksek net)", w is not None and w[1] < -4.0, w[:2])
+ok("ÖĞRENEN beklenen neti en yüksek olanı önce seçer", R.pick_ogrenen(board3, vecs, w)[0]["symbol"] == "W")
+ok("eğitim yoksa seçim yok (nakit)", R.pick_ogrenen(board3, vecs, None) == [])
+
+t5 = R.RankVariantTournament(state_path=os.path.join(tmp, "s5.json"))
+nf = len(R.feature_names())
+for i in range(200):                       # kesinleşmiş geçmiş: düşük RSI iyi
+    x = i / 199.0
+    k = f"Z{i}|{T0 - R.SETTLE_S - 100 - i}"
+    t5.state["cache"][k] = ["TP" if x < 0.5 else "SL", round(4.0 - 6.0 * x, 3)]
+    t5.state["feats"] = t5.state.get("feats") or {}
+    t5.state["feats"][k] = [x] + [0.0] * (nf - 1)
+for i in range(1000):                      # henüz sonucu belli olmayan gelecek: ters ilişki (sızarsa seçim döner)
+    x = i / 999.0
+    k = f"Y{i}|{T0 + 100 + i}"
+    t5.state["cache"][k] = ["TP", round(-4.0 + 6.0 * x, 3)]
+    t5.state["feats"][k] = [x] + [0.0] * (nf - 1)
+t5.run_once(now=now, fetch=fetch, snaps=[dict(r) for r in board3], labels=labels)
+og = [p for p in t5.state["picks"] if p["v"] == "ÖĞRENEN"]
+ok("ÖĞRENEN yalnız kesinleşmiş etiketle eğitildi (gelecek sızmadı)", t5.state["learn"]["n"] == 200, t5.state.get("learn", {}).get("n"))
+ok("ÖĞRENEN kovada en düşük RSI'lıyı seçti", og and og[0]["sym"] == "W", og)
+ok("seçilen satırların özellik vektörü saklandı (sonraki eğitim için)", all(f"{r['symbol']}|{r['ts']}" in t5.state["feats"] for r in board3 if any(p.get("sym") == r["symbol"] for p in t5.state["picks"])))
+lsum = t5.learned_summary()
+ok("öğrenilen özet: RSI eksi ağırlıkta", lsum["eksi"] and lsum["eksi"][0][0] == "rsi", lsum)
+ok("ÖĞRENEN raporda", "ÖĞRENEN" in t5.report()["ileri"])
 print(f"\n{n} kontrol geçti.")
