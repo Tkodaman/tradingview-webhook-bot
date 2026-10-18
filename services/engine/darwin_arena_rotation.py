@@ -99,6 +99,8 @@ GENE_MIN, GENE_MAX = 0.4, 2.5
 # grubun SIRADAKİ en iyi adayları (router'da podyum-dışı ama geç kalınmamış tier>=1 dahil) boş yuvalara alınır -> her piyasa/rejimde
 # daha çok örnek. Dalga başına sınırlı (girişler zamana yayılır). fill=True işaretlidir: elit isabetine/evrime KATILMAZ, ayrı raporlanır.
 FLASH_PER_WAVE = {"CRYPTO": 3, "NASDAQ": 0, "BIST": 0}   # 18 Eki: FLASH adaylarına garantili gölge yuvası (flash_lane; ayrı etiketle ölçülür, öğrenmeyi/elit karneyi etkilemez)
+FILL_MIN_RUNWAY = 1.0     # önünde < %1 gerçek yol: doldurmaya alınmaz
+FILL_ROOM_PREF = 3.0      # >= %3 yol: doldurmada önce (geç-kalma kapısıyla aynı eşik)
 FILL_PER_WAVE = {"CRYPTO": 8, "NASDAQ": 8, "BIST": 3}   # 18 Eki: gölge "bi tık gevşek" (6->8; yalnız gölge, gerçek para yok; fill_vs_elite ile ölçülür)
 
 
@@ -460,11 +462,16 @@ class DarwinArenaRotation:
             # Geç kalınmış adayların ölçülmesi 'yüksekten alınmaz' kuralının kendisini sınar (elit karnesine katılmaz).
             if int(brow_.get("tier") or 0) < 1:
                 return
+            # Önünde gerçek yol kalmamış aday (duvar dibinde / ATR payı tükenmiş) doldurmaya da girmez: anlamsız örnek (AMP vakası: yol %0.66)
+            _rr = _opt(brow_.get("runway_real"))
+            if _rr is not None and _rr < FILL_MIN_RUNWAY:
+                return
             tf = dict(t_)
             tf["confidence"] = min(float(brow_.get("rank_key") or brow_.get("confidence_score") or 50.0), 110.0)
             self._apply_plan(tf, brow_)
             scf = self.score_asset(tf, genes, regime, use_momentum=False)
-            scf.update({"tier": int(brow_.get("tier") or 0), "source": "ROUTER_FILL", "late": bool(late_), **_evidence_tags(sym_)})
+            scf.update({"tier": int(brow_.get("tier") or 0), "source": "ROUTER_FILL", "late": bool(late_), **_evidence_tags(sym_),
+                        "runway_real": _rr, "rank_key": _f(brow_.get("rank_key"), 0.0)})
             fill_pool[g_].append({"symbol": sym_, "group": g_, "tick": tf, "ctx": ctx_, "feat": feat_of(brow_), **scf})
         # Hisse/ETF'in kripto "tokenı" (GOOGLBUSDT, QQQBUSDT...) kripto adayı DEĞİLDİR: gerçek hissenin sembolüyle eşleşen 'B' sonekli taban elenir
         stock_syms = {str(v.get("symbol") or k).upper() for k, v in ticks.items() if isinstance(v, dict) and group_of(v) == "NASDAQ"}
@@ -512,6 +519,7 @@ class DarwinArenaRotation:
             # DEVAM adayı (router: 'yükselmiş ama bitmemiş'): ivme kapısını router zaten ÖĞRENİLMİŞ genişlikte (cont_limits) uyguladı.
             # Arena burada daha dar (1.0x) limitle tekrar elerse iki karar mercii çelişir (podyumdaki aday arenada hiç seçilmez).
             _cont = bool(brow and brow.get("momentum_phase") == "CONTINUATION" and brow.get("podium_eligible"))
+            _cont = _cont or bool(brow and brow.get("late_override") and brow.get("podium_eligible"))   # geç-kalma kapısı: ivme zaten bilinerek alındı
             # Dinamik bant (router ile AYNI ölçek): ivme limitleri varlığın oynaklığı / piyasa yönüyle; kripto alt'ta 4s ivme BTC paritesiyle.
             _bd = (brow or {}).get("band") or {}
             _c4 = ctx["chg_4h"]
@@ -547,7 +555,8 @@ class DarwinArenaRotation:
                     t["hedef_pct"] = _f(brow.get("runway_pct"))
                 sc = self.score_asset(t, genes, regime, use_momentum=False)
                 sc["tier"] = int(brow.get("tier") or 0)
-                sc["source"] = "ROUTER"
+                sc["source"] = "ROUTER_LATE_GATE" if brow.get("late_override") else "ROUTER"
+                sc["late_override"] = bool(brow.get("late_override"))
             else:
                 # Köprü bayat/yok (canlı matris hesaplanmıyor): eski skor YÜKSELMİŞ varlığı ödüllendirir (momentum). Gece yarısı bu yolla
                 # ZK(+%15), DUSK, PYTH gibi zaten yükselmiş coinler seçildi. İvmelenmiş/aşırı alımlı varlık seçilmez (yalnız yedek yol).
@@ -560,7 +569,11 @@ class DarwinArenaRotation:
             out[g].append({"symbol": sym, "group": g, "tick": t, "ctx": ctx, "feat": feat_of(brow), **sc})
         for g in out:
             out[g].sort(key=lambda r: (r.get("tier", 2), r["probe_key"] if r.get("probe") else r["score"]), reverse=True)
-            fill_pool[g].sort(key=lambda r: (bool(r.get("thin") or r.get("surge_slot")), not r.get("late"), r.get("tier", 1), r["score"]), reverse=True)   # önce kanıtı az katman (ince/sıçrama), sonra geç kalınmamış
+            # Botun merceği (18 Eki, kullanıcı: "cımbızla çekilsin"): önce önünde >= %3 gerçek yolu olan, sonra geç kalınmamış, sonra DYL puanı
+            # (rank_key) yüksek olan; kanıtı az katman (ince/sıçrama) ancak bunlardan sonra öncelik alır. (Geç ama yolu olan aday geç-kalma
+            # kapısıyla zaten ana seçime girer; doldurmada kalan 'geç' örnekler yolu kısa olanlardır.)
+            fill_pool[g].sort(key=lambda r: ((r.get("runway_real") or 0.0) >= FILL_ROOM_PREF, not r.get("late"), r.get("rank_key") or 0.0,
+                                             bool(r.get("thin") or r.get("surge_slot")), r["score"]), reverse=True)
         self.last_fill_pool = fill_pool
         for g in flash_pool:
             flash_pool[g].sort(key=lambda r: r["score"], reverse=True)
@@ -820,7 +833,7 @@ class DarwinArenaRotation:
                     "symbol": r["symbol"], "group": g, "rank": rank_in_group[g],
                     "score": r["score"], "components": r["components"], "signals": r["signals"],
                     "tier": r.get("tier"), "muazzam": muazzam, "probe": probe, "explore": bool(r.get("explore")), "fill": bool(r.get("fill")), "late": bool(r.get("late")),
-                    "thin": bool(r.get("thin")), "surge_slot": bool(r.get("surge_slot")),
+                    "thin": bool(r.get("thin")), "surge_slot": bool(r.get("surge_slot")), "late_override": bool(r.get("late_override")),
                     "flash": bool(r.get("flash")) or r["symbol"] in {x["symbol"] for x in self.last_flash_pool.get(g, [])}, "flash_slot": bool(r.get("flash_slot")),
                     "ctx": r.get("ctx") or entry_context(t), "feat": r.get("feat") or feat_of(None),
                     "btc_entry": btc_px,
@@ -1453,6 +1466,14 @@ class DarwinArenaRotation:
             return res
 
     # ------------------------------------------------------------------ raporlama
+    def _late_gate_status(self) -> Dict[str, Any]:
+        """Geç-kalma kapısı hükmü bu arenanın kapanan kayıtlarıyla (kilit içinde çağrılır; dosya okumaz)."""
+        try:
+            from services.engine import late_gate as _lg
+            return _lg.evaluate(self.closed_picks)
+        except Exception as e:
+            return {"error": str(e)}
+
     def accuracy_report(self) -> Dict[str, Any]:
         with self._lock:
             rows = [p for p in self.closed_picks if p.get("learn", True)]
@@ -1475,6 +1496,7 @@ class DarwinArenaRotation:
                 "fill_vs_elite": {"fill": agg([r for r in rows if r.get("fill") and not r.get("late") and not r.get("flash_slot")]),
                                   "fill_late": agg([r for r in rows if r.get("fill") and r.get("late") and not r.get("flash_slot")]),
                                   "elite": agg([r for r in rows if not r.get("fill")])},
+                "late_gate": self._late_gate_status(),
                 "fill_thin_surge": {"thin": agg([r for r in rows if r.get("thin")]),
                                     "surge_slot": agg([r for r in rows if r.get("surge_slot")]),
                                     "other_fill": agg([r for r in rows if r.get("fill") and not r.get("thin") and not r.get("surge_slot") and not r.get("flash_slot")])},

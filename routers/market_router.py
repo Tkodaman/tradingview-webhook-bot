@@ -1543,6 +1543,13 @@ async def get_live_buy_sell_wait_matrix():
                     m["is_late_fomo"] = False
         except Exception:
             m["is_flash"] = False
+        # GEÇ-KALMA KAPISI (services/engine/late_gate): 'geç kalınmış' ama önünde >= %3 gerçek yol olan kripto adayı yarışa geri alınır;
+        # mod (DENEME / GEVŞEK / SIKI) botun kendi arena sonuçlarıyla otomatik değişir. Veto'lar (olasılık alanı vb.) sonra yine uygulanır.
+        try:
+            from services.engine import late_gate as _lg
+            _lg.apply(m)
+        except Exception:
+            m["late_runway"] = False
         # Erken-sinyal kanıt alanları (köprüye ve arena karnesine de gider)
         m["tape"] = (_tp_ or {}).get("state")
         m["tape_block"] = bool(tape_block)

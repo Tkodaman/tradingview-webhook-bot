@@ -30,7 +30,7 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "catalyst": it.get("catalyst"), "persist_s": it.get("persist_s"), "cell_pts": it.get("cell_pts"), "entry_ready": it.get("entry_ready"),
             "rank_delta": it.get("rank_delta"), "podium": bool(it.get("podium_eligible")), "late": bool(it.get("is_late_fomo")),
             "classic_podium": it.get("classic_podium"), "is_flash": bool(it.get("is_flash")), "flash_override": bool(it.get("flash_override")),
-            "was_late": it.get("was_late"),
+            "was_late": it.get("was_late"), "late_runway": bool(it.get("late_runway")), "late_override": bool(it.get("late_override")),
             "chg_1h": raw.get("chg_1h"), "chg_4h": raw.get("chg_4h"),
             "social": it.get("social_pulse"), "news_pulse": it.get("news_pulse"),   # sosyal/haber nabzı: puana etkisiz gözlem (etki ölçülecek)
             # dinamik bant (dynamic_bands): ölçek + kaynağı + statik kuralın hükmü -> rapor bandın etkisini ayırır

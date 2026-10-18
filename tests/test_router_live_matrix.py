@@ -151,6 +151,8 @@ def reset_router():
 viol = {"order": 0, "blocked_tier": 0, "late_in_podium": 0, "perm": 0}
 top_chg, top_rsi, naive_chg, naive_rsi = [], [], [], []
 n_cont = 0
+n_late_gate = 0
+from services.engine import late_gate as LG
 n_snap = 0
 for k in range(150):
     LIVE.clear()
@@ -163,7 +165,12 @@ for k in range(150):
     if elig != sorted(elig, reverse=True): viol["order"] += 1                         # uygunlar listenin başında
     if any(r["decision_gate"] == "DATA_BLOCKED" and r["tier"] >= 0 for r in rows): viol["blocked_tier"] += 1
     pod = [r for r in rows if r["podium_eligible"]][:4]
-    if any(r["is_late_fomo"] or (r["rsi"] or 0) > 56 or r["change_pct"] > 1.8 for r in pod if not r["is_coiled_spring"] and not r.get("is_continuation")): viol["late_in_podium"] += 1
+    if any(r["is_late_fomo"] or (r["rsi"] or 0) > 56 or r["change_pct"] > 1.8 for r in pod
+           if not r["is_coiled_spring"] and not r.get("is_continuation") and not r.get("late_override")): viol["late_in_podium"] += 1
+    # GEÇ-KALMA KAPISI: podyuma alınan geç aday yalnız kapı şartlarıyla (önünde gerçek yol, RSI sınırı, kripto, tuzak değil)
+    if any(not ((r["runway_real"] or 0) >= LG.LATE_RUNWAY_RELAXED and (r["rsi"] or 0) < LG.LATE_RSI_MAX and r["market"] == "CRYPTO"
+                and r["momentum_phase"] not in LG.BAD_PHASES) for r in pod if r.get("late_override")): viol["perm"] += 100
+    n_late_gate += sum(1 for r in pod if r.get("late_override"))
     # DEVAM adayı (yükselmiş ama bitmemiş) podyuma girebilir; yalnız kanıt sınırları içinde (iğne yok, RSI/% sınırı, önü açık, akış baskın)
     if any(not (0 <= r["change_pct"] <= 8.0 and (r["rsi"] or 0) <= 66.0 and r["peak_drawdown_pct"] <= 1.2 and (r["runway_real"] or 0) >= 1.0
                and r["momentum_phase"] == "CONTINUATION" and not r["is_late_fomo"]) for r in pod if r.get("is_continuation")): viol["perm"] += 100
