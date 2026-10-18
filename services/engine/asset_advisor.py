@@ -218,7 +218,8 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
            arms: Optional[Dict[str, Any]], weekly: Optional[Dict[str, Any]], regime_now: Optional[str]) -> Dict[str, Any]:
     """AL / BEKLE / ALMA + gerekçeler. 'con' sert (ALMA) ya da yumuşak (BEKLE); 'pro' destek; 'info' bağlam."""
     R: List[Dict[str, str]] = []
-    hard = soft = 0
+    hard = 0
+    soft = 0.0          # ağırlıklı yumuşak itiraz: yalnız piyasa geneli ortak bağlam (rejim) 0.5; varlığa özgü engeller 1.0
     pro = 0
     if not lv:
         return {"verdict": "VERİ YOK", "reasons": [{"k": "info", "t": "Varlığın mum geçmişi alınamadı; SL/TP hesaplanamadı. Elle girerseniz botun ölçüsü yok."}]}
@@ -262,7 +263,7 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
         else:
             R.append({"k": "pro", "t": f"En yakın 48 sa direnci %{wall_pct:.2f} uzakta; hedefe yol açık."})
     if regime_now == "AŞAĞI" and market == "CRYPTO":
-        soft += 1
+        soft += 0.5        # tüm kripto varlıklara ortak bağlam: tek başına her varlığı 'AL değil' yapmamalı
         R.append({"k": "con", "t": "BTC 7 günlük getirisi negatif (AŞAĞI rejim): arena yeniden oynatmasında aynı giriş kuralları bu rejimde zarar etti."})
     if row:
         gate = str(row.get("decision_gate") or "")
@@ -292,15 +293,20 @@ def decide(market: str, lv: Optional[Dict[str, Any]], br: Optional[Dict[str, Any
             R.append({"k": "info", "t": f"Bu varlıkta {tr['n']} kapanmış pozisyon (brüt ort. %{tr['gross_mean']:+.2f})."})
     if arms:
         R.append({"k": "info", "t": arms_note(arms)})
-    # AL yalnız güçlü destekle: kanıtlı pozitif taban oran (2 puan) ya da pozitif taban oran + podyum; olumsuz gerekçe yok.
-    # Zayıf kanıt (t<2) tek başına AL değildir -> BEKLE ("kanıt zayıf"). Sert olumsuz kanıt -> ALMA.
+    # Kademeli hüküm (18 Eki 2026: eski kural 'hiç yumuşak itiraz yok' idi; AŞAĞI rejimde her kripto varlığa otomatik itiraz eklendiği için AL
+    # ulaşılamazdı ve pencere hep BEKLE diyordu). Sert olumsuz kanıt -> ALMA. İtiraz azsa + destek varsa AL. Orta itiraz ama taban oran maliyet
+    # sonrası POZİTİFSE -> TEMKİNLİ AL (yarım sermaye). Aksi BEKLE. Hüküm danışmadır; emir vermez, kimseyi bloklamaz.
+    sel_net = (sel or {}).get("net_mean")
+    size_factor = 1.0
     if hard:
         v = "ALMA"
-    elif soft == 0 and pro >= 2:
+    elif soft < 1.0 and pro >= 2:
         v = "AL"
+    elif soft <= 2.0 and pro >= 1 and sel_net is not None and sel_net > 0 and ((sel or {}).get("t") or 0) >= 1.0:
+        v, size_factor = "TEMKİNLİ AL", 0.5
     else:
         v = "BEKLE"
-    return {"verdict": v, "hard": hard, "soft": soft, "pro": pro, "reasons": R, "basis": sel, "basis_label": basis_label}
+    return {"verdict": v, "hard": hard, "soft": soft, "pro": pro, "size_factor": size_factor, "reasons": R, "basis": sel, "basis_label": basis_label}
 
 
 def arms_note(rep: Dict[str, Any]) -> str:
@@ -312,13 +318,15 @@ def arms_note(rep: Dict[str, Any]) -> str:
     return head + (" Kabul edilmiş ölçek kolu: " + ", ".join(a["id"] for a in ok) if ok else " Kabul edilmiş ölçek/giriş kolu yok (dış örnek bekleniyor).")
 
 
-def money(capital: Optional[float], lv: Optional[Dict[str, Any]], basis: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def money(capital: Optional[float], lv: Optional[Dict[str, Any]], basis: Optional[Dict[str, Any]], size_factor: float = 1.0) -> Optional[Dict[str, Any]]:
     if not capital or not lv or capital <= 0:
         return None
     c = lv["cost"]
     out = {"capital": capital, "win": round(capital * (lv["tp_pct"] - c) / 100.0, 2), "loss": round(-capital * (lv["sl_pct"] + c) / 100.0, 2)}
     if basis and basis.get("n"):
         out["expected"] = round(capital * basis["net_mean"] / 100.0, 2)
+    if size_factor < 1.0:
+        out["suggested"] = round(capital * size_factor, 2)      # TEMKİNLİ AL: önerilen sermaye (yarım)
     return out
 
 
@@ -410,7 +418,7 @@ class AssetAdvisor:
         out.update({"price": price, "price_ccy": ccy,
                     "price_src": "canlı" if live_price else ("TRY fiyatı alınamadı (yalnız yüzdeler)" if price is None else "son 1 sa kapanışı"),
                     "today": today, "wall_pct": wall,
-                    "decision": dec, "money": money(capital, lv, dec.get("basis")),
+                    "decision": dec, "money": money(capital, lv, dec.get("basis"), dec.get("size_factor", 1.0)),
                     "prices": ({"sl": round(price * (1 - lv["sl_pct"] / 100.0), 8), "tp": round(price * (1 + lv["tp_pct"] / 100.0), 8)}
                                if price and lv else None),
                     "own_history": ctx.get("history"), "row": ctx.get("row"), "age_s": round(now - core["computed_ts"])})

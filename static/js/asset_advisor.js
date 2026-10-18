@@ -13,6 +13,7 @@
         good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', neutral: '#6b7685', series: '#3987e5' };
     const VERD = {
         'AL': { icon: '✅', color: C.good, label: 'AL — ölçülmüş veri destekliyor' },
+        'TEMKİNLİ AL': { icon: '🟡', color: C.series, label: 'TEMKİNLİ AL — taban oran pozitif, itirazlar var: yarım sermaye' },
         'BEKLE': { icon: '⚠️', color: C.warning, label: 'BEKLE — kanıt zayıf ya da koşullar karışık' },
         'ALMA': { icon: '⛔', color: C.critical, label: 'ALMA — güçlü olumsuz kanıt' },
         'VERİ YOK': { icon: '⏳', color: C.neutral, label: 'VERİ YOK — bot ölçemedi' },
@@ -151,7 +152,7 @@
             window.submitOpenPosition = function () {
                 const sym = ($('newPosSymbol').value || '').trim().toUpperCase();
                 const d = last && last.ok && last.symbol === sym ? last.decision : null;
-                if (d && (d.verdict === 'ALMA' || d.verdict === 'BEKLE')) {
+                if (d && d.verdict === 'ALMA') {      // yalnız sert olumsuz kanıtta onay sorulur; BEKLE/TEMKİNLİ bloklamaz (pencerede gerekçe zaten görünüyor)
                     const why = (d.reasons || []).filter((r) => r.k === 'con').map((r) => '• ' + r.t).join('\n');
                     if (!window.confirm(`🤖 Bot hükmü: ${d.verdict} (${sym})\n\n${why}\n\nYine de devam etmek istiyor musunuz?`)) return;
                 }
