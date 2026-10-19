@@ -427,6 +427,15 @@ def get_signal_ledger():
     return signal_ledger.report()
 
 
+@router.get("/engine/initiative")
+def get_initiative():
+    """OTONOM İNİSİYATİF şeridi: podyum dışı bot sinyalli kâğıt girişler; hakem hükmü (DENEME/GENİŞ/DAR) ve podyum girişleriyle kıyas."""
+    from services.engine import initiative_ledger as il
+    from services.market_feed.live_stream import live_trade_manager as ltm
+    il._cache.update({"ts": 0.0, "st": None})
+    return il.status(list(ltm.trade_history or []))
+
+
 @router.get("/engine/flash-lane")
 def get_flash_lane():
     """FLASH YARIŞI: ani hacimli yükselen adayların ayrı şeridi (sıra, neden ana podyumda değil) + gölge arenanın flash karnesi.

@@ -59,6 +59,113 @@ def candidates(rows: List[Dict[str, Any]], per_market: int = INITIATIVE_PER_MARK
     return out
 
 
+# ── HAKEM: inisiyatif girişleri, aynı dönemdeki podyum girişlerinden iyi mi? (kullanıcı: "sonuca göre küçült/genişlet") ──
+MIN_N, MIN_DAYS = 30, 3
+QUOTA = {"DAR": 1, "DENEME": INITIATIVE_PER_MARKET, "GENİŞ": 3}
+CACHE_S = 600.0
+_cache: Dict[str, Any] = {"ts": 0.0, "st": None}
+
+
+def _parse_ts(s: Any) -> Optional[float]:
+    from datetime import datetime, timezone
+    try:
+        s = str(s)
+        if "UTC" in s:
+            dt = datetime.strptime(s.replace(" UTC", ""), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        else:
+            dt = datetime.fromisoformat(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _read_ledger(path: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+def _welch(a: List[float], b: List[float]) -> Optional[float]:
+    import statistics
+    if len(a) < 3 or len(b) < 3:
+        return None
+    se = (statistics.variance(a) / len(a) + statistics.variance(b) / len(b)) ** 0.5
+    return (statistics.fmean(a) - statistics.fmean(b)) / se if se > 0 else None
+
+
+def evaluate(history: List[Dict[str, Any]], ledger: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """SAF: kâğıt kapanışlar (kısmi kâr kilidi hariç). İnisiyatif = deftere yazılan girişle eşleşen (aynı sembol, defter zamanı açılıştan 0-300 sn sonra);
+    karşılaştırma grubu = deftere ilk girişten SONRA açılan diğer otonom kâğıt işlemler (aynı dönem). Küme = sembol-gün; Welch t; deneme barajı 2."""
+    import statistics
+    from services.engine.trial_bar import required_t
+    led: Dict[str, List[float]] = {}
+    for e in ledger:
+        led.setdefault(str(e.get("symbol")), []).append(float(e.get("ts") or 0.0))
+    t0 = min((float(e.get("ts") or 0.0) for e in ledger), default=None)
+    ini: Dict[Any, List[float]] = {}
+    pod: Dict[Any, List[float]] = {}
+    for t in history or []:
+        try:
+            if t.get("is_shadow") or str(t.get("trade_mode", "PAPER")).upper() != "PAPER" or t.get("reason") == "PARTIAL_TP_LOCK":
+                continue
+            sym = str(t.get("symbol"))
+            if sym.upper().endswith("TRY") or "_TRY" in sym.upper():
+                continue
+            cost = float(t["entry_price"]) * float(t["quantity"])
+            if cost <= 0:
+                continue
+            net = 100.0 * float(t["net_pnl"]) / cost
+            ot = _parse_ts(t.get("opened_at"))
+            if ot is None or t0 is None or ot < t0 - 300:
+                continue
+            day = int(ot // 86400)
+            hit = any(0.0 <= lt - ot <= 300.0 for lt in led.get(sym, []))
+            (ini if hit else pod).setdefault((sym, day), []).append(net)
+        except (KeyError, TypeError, ValueError):
+            continue
+    ci = [statistics.fmean(v) for v in ini.values()]
+    cp = [statistics.fmean(v) for v in pod.values()]
+    days = len({k[1] for k in ini})
+    t = _welch(ci, cp)
+    need = required_t(2)
+    out = {"ini_clusters": len(ci), "ini_n": sum(len(v) for v in ini.values()), "pod_clusters": len(cp), "pod_n": sum(len(v) for v in pod.values()),
+           "ini_net": round(statistics.fmean(x for v in ini.values() for x in v), 3) if ini else None,
+           "pod_net": round(statistics.fmean(x for v in pod.values() for x in v), 3) if pod else None,
+           "days": days, "t": None if t is None else round(t, 2), "need_t": need}
+    n_ini = out["ini_n"]
+    if n_ini < MIN_N or days < MIN_DAYS or t is None:
+        out["mode"], out["why"] = "DENEME", f"kanıt birikiyor (inisiyatif n={n_ini}/{MIN_N}, gün {days}/{MIN_DAYS})"
+    elif t <= -need:
+        out["mode"], out["why"] = "DAR", f"inisiyatif girişleri podyumdan anlamlı kötü (t={t:.2f} <= -{need}): market başına 1"
+    elif t >= need:
+        out["mode"], out["why"] = "GENİŞ", f"inisiyatif girişleri podyumdan anlamlı iyi (t={t:.2f} >= {need}): market başına 3"
+    else:
+        out["mode"], out["why"] = "DENEME", f"fark anlamsız (t={t:.2f}): deneme sürüyor"
+    out["per_market"] = QUOTA[out["mode"]]
+    return out
+
+
+def status(history: List[Dict[str, Any]], path: str = PATH, now: Optional[float] = None) -> Dict[str, Any]:
+    now = time.time() if now is None else now
+    forced = os.getenv("INITIATIVE_MODE", "auto").strip().upper()
+    if _cache["st"] is None or now - _cache["ts"] > CACHE_S:
+        _cache["st"], _cache["ts"] = evaluate(history, _read_ledger(path)), now
+    st = dict(_cache["st"])
+    if forced in QUOTA:
+        st["mode"], st["per_market"], st["why"] = forced, QUOTA[forced], f"elle ayar (INITIATIVE_MODE={forced})"
+    return st
+
+
 def note_entry(row: Dict[str, Any], price: float, path: str = PATH) -> None:
     """Girişi deftere yaz (test modunda gerçek dosyaya yazmaz). Hata ticaret hattını etkilemez."""
     if os.getenv("FEED_HEALTH_NO_THREAD") == "1" and path == PATH:

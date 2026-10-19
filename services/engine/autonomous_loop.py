@@ -165,11 +165,12 @@ class AutonomousEngine:
             # İNİSİYATİF (kullanıcı kararı 19 Eki 2026, yalnız kâğıt): podyum dışında bot sinyali (MUAZZAM/FLASH) taşıyan, vetosuz adaylar
             # market başına en çok 2; her giriş ayrı deftere yazılır (services/engine/initiative_ledger) ve podyumdan AYRI ölçülür.
             from services.engine import initiative_ledger as _il
-            initiative_rows = {r["symbol"]: r for r in _il.candidates(matrix_results, scope_fn=is_engine_scope)
+            _ist = _il.status(getattr(live_trade_manager, "trade_history", []) or [])
+            initiative_rows = {r["symbol"]: r for r in _il.candidates(matrix_results, per_market=_ist["per_market"], scope_fn=is_engine_scope)
                                if r["symbol"] not in ranked_symbols}
             ranked_symbols = list(ranked_symbols) + list(initiative_rows)
             if initiative_rows:
-                logger.info(f"🧭 [OTONOM İNİSİYATİF] podyum dışı bot sinyalli adaylar: {', '.join(initiative_rows)}")
+                logger.info(f"🧭 [OTONOM İNİSİYATİF] ({_ist['mode']}: {_ist['why']}) podyum dışı bot sinyalli adaylar: {', '.join(initiative_rows)}")
         except Exception as e:
             logger.error(f"[KONSEY YÖNLENDİRME HATASI] {e}")
             ranked_symbols = []

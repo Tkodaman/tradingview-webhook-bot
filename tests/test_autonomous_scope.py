@@ -49,6 +49,57 @@ def test_initiative_ledger_writes_only_when_asked_and_not_in_test_mode(tmp_path=
     assert (os.path.exists(IL.PATH) and os.path.getsize(IL.PATH)) == before
 
 
+def _hist(sym, day_off, net_pct, ledger_dt=2.0, t_base=1_800_000_000):
+    from datetime import datetime, timezone
+    ts = t_base + day_off * 86400 + 100
+    return ({"symbol": sym, "entry_price": 100.0, "quantity": 1.0, "net_pnl": net_pct, "reason": "TP", "trade_mode": "PAPER", "is_shadow": False,
+             "opened_at": datetime.fromtimestamp(ts, timezone.utc).isoformat()}, {"symbol": sym, "ts": ts + ledger_dt})
+
+
+def test_initiative_judge_modes_follow_evidence():
+    from services.engine import initiative_ledger as IL
+    def build(ini_net, pod_net, n_ini=40, days=4):
+        hist, led = [], []
+        for i in range(n_ini):
+            h, l = _hist(f"I{i}USDT", i % days, ini_net + ((i % 5) - 2) * 0.3)
+            hist.append(h); led.append(l)
+        for i in range(60):
+            h, _ = _hist(f"P{i}USDT", i % days, pod_net + ((i % 5) - 2) * 0.3)
+            hist.append(h)
+        return hist, led
+    h, l = build(2.0, -1.0, n_ini=10)
+    assert IL.evaluate(h, l)["mode"] == "DENEME", "az örnek: deneme"
+    h, l = build(2.0, -1.0, days=2)
+    assert IL.evaluate(h, l)["mode"] == "DENEME", "2 gün: deneme"
+    h, l = build(2.0, -1.0)
+    st = IL.evaluate(h, l)
+    assert st["mode"] == "GENİŞ" and st["per_market"] == 3, st
+    h, l = build(-2.0, 0.5)
+    st = IL.evaluate(h, l)
+    assert st["mode"] == "DAR" and st["per_market"] == 1, st
+    h, l = build(-0.5, -0.52)
+    assert IL.evaluate(h, l)["mode"] == "DENEME"
+    # gerçek-para/gölge/TRY/kısmi kilit sayılmaz
+    h2, l2 = build(2.0, -1.0)
+    h2 += [dict(h2[0], is_shadow=True), dict(h2[0], symbol="X_TRY"), dict(h2[0], reason="PARTIAL_TP_LOCK"), dict(h2[0], trade_mode="LIVE")]
+    assert IL.evaluate(h2, l2)["ini_n"] == 40, "gölge/TRY/kısmi kilit/LIVE işlemler inisiyatif sayımına girmez"
+
+
+def test_initiative_status_manual_override_and_quota_in_candidates():
+    from services.engine import initiative_ledger as IL
+    IL._cache.update({"ts": 0.0, "st": None})
+    os.environ["INITIATIVE_MODE"] = "DAR"
+    try:
+        st = IL.status([], path=os.path.join(os.environ.get("TMP", "."), "yok.jsonl"), now=1e9)
+        assert st["mode"] == "DAR" and st["per_market"] == 1
+    finally:
+        os.environ.pop("INITIATIVE_MODE", None)
+        IL._cache.update({"ts": 0.0, "st": None})
+    rows = [irow(f"K{i}USDT", "CRYPTO", 50 + i) for i in range(5)]
+    assert len(IL.candidates(rows, per_market=1, scope_fn=AL.is_engine_scope)) == 1
+    assert len(IL.candidates(rows, per_market=3, scope_fn=AL.is_engine_scope)) == 3
+
+
 def test_scope_excludes_binance_tr_and_bist():
     assert AL.is_engine_scope("BTCUSDT", "CRYPTO") and AL.is_engine_scope("NVDA", "NASDAQ")
     assert not AL.is_engine_scope("LINK_TRY", "CRYPTO") and not AL.is_engine_scope("BTCTRY", "CRYPTO")
