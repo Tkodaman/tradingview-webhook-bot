@@ -792,6 +792,11 @@ class DarwinArenaRotation:
             cycle_id = f"ARENA-{kind[:3]}-{stamp.strftime('%Y%m%d-%H%M')}-{seq}"
 
             chosen = self._select(ranked, quota)
+            try:        # KONTROL KOLU (gölge ölçüm): öğrenilmiş girdiler çıkarılmış seçim yan yana kaydedilir; seçimi/pozisyonu DEĞİŞTİRMEZ
+                from services.engine import darwin_control as _dc
+                _dc.record_cycle(self, ranked, list(chosen), quota, cycle_id, kind, now)
+            except Exception as _dce:
+                logger.warning(f"[DARWİN KONTROL] kayıt atlandı: {_dce}")
             explore = {g: 0 for g in QUOTA} if staged else self._explore_quota(kind)
             chosen += self._select_explore(ranked, chosen, explore)
             # Elit çekirdek ÖNCE (tavan daralırsa keşif slotları düşer, elit değil); aynı sınıfta skora göre

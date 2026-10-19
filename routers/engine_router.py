@@ -427,6 +427,15 @@ def get_signal_ledger():
     return signal_ledger.report()
 
 
+@router.get("/engine/darwin-control")
+def get_darwin_control():
+    """DARWİN KONTROL KOLU: öğrenilmiş (genler + sağlayıcı ağırlıkları + router Darwin bonusu) seçim, dondurulmuş seçimle eşleşmiş kıyas.
+    Hüküm: n>=30 farklı dalga, >=3 gün, deneme barajı, gün işaretleri tutarlı. Hiçbir şeyi otomatik değiştirmez."""
+    from services.engine import darwin_control as dc
+    from services.engine.darwin_arena_rotation import darwin_arena_rotation as arena
+    return dc.report(arena.data_dir)
+
+
 @router.get("/engine/initiative")
 def get_initiative():
     """OTONOM İNİSİYATİF şeridi: podyum dışı bot sinyalli kâğıt girişler; hakem hükmü (DENEME/GENİŞ/DAR) ve podyum girişleriyle kıyas."""

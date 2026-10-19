@@ -92,6 +92,11 @@ def start_scheduler():
     scheduler.add_job(_rvt_run, 'interval', hours=2, id='rank_variant_tournament_job', max_instances=1, coalesce=True,
                       next_run_time=datetime.now(timezone.utc) + _td(minutes=3))
 
+    # DARWİN KONTROL KOLU (gölge): öğrenilmiş seçim vs dondurulmuş seçim; sonuç etiketleme + hüküm 2 saatte bir
+    from services.engine.darwin_control import scheduled_label as _dc_run
+    scheduler.add_job(_dc_run, 'interval', hours=2, id='darwin_control_job', max_instances=1, coalesce=True,
+                      next_run_time=datetime.now(timezone.utc) + _td(minutes=7))
+
     # TRT (UTC+3) -> BIST 09:50 TRT = 06:50 UTC
     scheduler.add_job(bist_pre_market_routine, 'cron', day_of_week='mon-fri', hour=6, minute=50, id='bist_routine')
     

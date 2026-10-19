@@ -1521,6 +1521,7 @@ async def get_live_buy_sell_wait_matrix():
         m["is_green_candle"] = is_green_candle
         m["peak_drawdown_pct"] = peak_drawdown_pct
         m["rank_key"] = round(rank_key, 3)
+        m["darwin_boost"] = round(float(darwin_boost), 3)   # Darwin öğrenme kontrol kolu: bonus çıkarılmış puanı hesaplayabilsin
         # [R5] Ölü bayraklar düzeltildi: VCP rütbesi 4'tür (eskiden ==3 -> hep False); is_late_fomo hiç saklanmıyordu.
         m["is_coiled_spring"] = bool(tier == 4 and semantic_phase == "COILED_SPRING")
         m["is_late_fomo"] = bool(is_late_fomo and not is_coiled_spring and semantic_phase != "CONTINUATION")
