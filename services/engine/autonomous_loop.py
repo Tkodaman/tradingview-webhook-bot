@@ -154,6 +154,7 @@ class AutonomousEngine:
             logger.error(f"[HEDGE MANAGER ERROR] {e}")
 
         # TIER-2: KONSEY YÖNLENDİRMESİ (WMA +2 Ağırlıklı Sıralama)
+        initiative_rows = {}
         try:
             from routers.market_router import get_live_buy_sell_wait_matrix
             matrix_results = await get_live_buy_sell_wait_matrix()
@@ -161,6 +162,14 @@ class AutonomousEngine:
             # Adaylar YALNIZ router podyumu (dinamik hedef listesi: market başına ilk 4). Eskiden tüm evren sırayla taranıyordu ve
             # filtreyi geçen her sembol kâğıt kotasını dolduruyordu (podyum kalitesini atlayarak).
             ranked_symbols = podium_candidates(matrix_results)
+            # İNİSİYATİF (kullanıcı kararı 19 Eki 2026, yalnız kâğıt): podyum dışında bot sinyali (MUAZZAM/FLASH) taşıyan, vetosuz adaylar
+            # market başına en çok 2; her giriş ayrı deftere yazılır (services/engine/initiative_ledger) ve podyumdan AYRI ölçülür.
+            from services.engine import initiative_ledger as _il
+            initiative_rows = {r["symbol"]: r for r in _il.candidates(matrix_results, scope_fn=is_engine_scope)
+                               if r["symbol"] not in ranked_symbols}
+            ranked_symbols = list(ranked_symbols) + list(initiative_rows)
+            if initiative_rows:
+                logger.info(f"🧭 [OTONOM İNİSİYATİF] podyum dışı bot sinyalli adaylar: {', '.join(initiative_rows)}")
         except Exception as e:
             logger.error(f"[KONSEY YÖNLENDİRME HATASI] {e}")
             ranked_symbols = []
@@ -324,7 +333,10 @@ class AutonomousEngine:
                     timestamp_ms=int(now*1000)
                 )
                 
-                await asyncio.to_thread(process_order, fake_signal)
+                _res = await asyncio.to_thread(process_order, fake_signal)
+                if symbol in initiative_rows and isinstance(_res, dict) and _res.get("status") == "success":
+                    from services.engine import initiative_ledger as _il2
+                    _il2.note_entry(initiative_rows[symbol], current_price)
                 
             except Exception as e:
                 # API Limitleri veya diğer hatalarda çökmeyi engelle

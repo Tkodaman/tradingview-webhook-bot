@@ -16,6 +16,39 @@ def row(sym, market, rank, elig=True):
     return {"symbol": sym, "market": market, "rank_index": rank, "podium_eligible": elig}
 
 
+def irow(sym, market, key, **kw):
+    d = {"symbol": sym, "market": market, "rank_key": key, "rank_index": 9, "podium_eligible": False, "decision_gate": "ALLOW_ENTRY", "tier": 1,
+         "momentum_phase": "NEUTRAL", "is_flash": True, "pfield": {}}
+    d.update(kw)
+    return d
+
+
+def test_initiative_candidates_need_signal_no_veto_healthy_phase():
+    from services.engine import initiative_ledger as IL
+    rows = [irow("OK1USDT", "CRYPTO", 50), irow("OK2USDT", "CRYPTO", 60), irow("OK3USDT", "CRYPTO", 40),
+            irow("VETOUSDT", "CRYPTO", 99, pfield={"veto": True}), irow("PANICUSDT", "CRYPTO", 99, momentum_phase="PANIC_DUMP"),
+            irow("NOSIGUSDT", "CRYPTO", 99, is_flash=False), irow("BLOCKUSDT", "CRYPTO", 99, decision_gate="DATA_BLOCKED"),
+            irow("PODUSDT", "CRYPTO", 99, podium_eligible=True), irow("LINK_TRY", "CRYPTO", 99), irow("THYAO.IS", "BIST", 99),
+            irow("NVDA", "NASDAQ", 55), irow("REVUSDT", "CRYPTO", 99, is_reversal=True)]
+    got = [r["symbol"] for r in IL.candidates(rows, scope_fn=AL.is_engine_scope)]
+    assert sorted(g for g in got if g.endswith("USDT")) == ["OK1USDT", "OK2USDT"], got       # market başına en çok 2, en yüksek rank_key
+    assert "NVDA" in got
+    for bad in ("VETOUSDT", "PANICUSDT", "NOSIGUSDT", "BLOCKUSDT", "PODUSDT", "LINK_TRY", "THYAO.IS", "REVUSDT"):
+        assert bad not in got, bad
+
+
+def test_initiative_ledger_writes_only_when_asked_and_not_in_test_mode(tmp_path=None):
+    import tempfile, json as _j
+    from services.engine import initiative_ledger as IL
+    p = os.path.join(tempfile.mkdtemp(), "ini.jsonl")
+    IL.note_entry(irow("OK1USDT", "CRYPTO", 50), 1.23, path=p)
+    rec = _j.loads(open(p, encoding="utf-8").read().strip())
+    assert rec["symbol"] == "OK1USDT" and rec["price"] == 1.23 and "FLASH" in rec["signals"], rec
+    before = os.path.exists(IL.PATH) and os.path.getsize(IL.PATH)
+    IL.note_entry(irow("TESTUSDT", "CRYPTO", 1), 1.0)            # test modunda (FEED_HEALTH_NO_THREAD=1) gerçek dosyaya yazılmaz
+    assert (os.path.exists(IL.PATH) and os.path.getsize(IL.PATH)) == before
+
+
 def test_scope_excludes_binance_tr_and_bist():
     assert AL.is_engine_scope("BTCUSDT", "CRYPTO") and AL.is_engine_scope("NVDA", "NASDAQ")
     assert not AL.is_engine_scope("LINK_TRY", "CRYPTO") and not AL.is_engine_scope("BTCTRY", "CRYPTO")
