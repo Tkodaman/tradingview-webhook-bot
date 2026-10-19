@@ -33,6 +33,7 @@ KEEP_S = 14 * 86400.0
 MAX_FETCH_PER_RUN = 220
 PODIUM_N = 4
 PROMOTE_MIN_N = 30
+MIN_TAHTA_KOVA = 10      # tahta referansıyla ortak en az bu kadar kova (yoksa terfi adaylığı verilmez)
 STATE_VERSION = 3              # v3: erken sezgi varyantları (GERİ_ÇEKİLMİŞ, TEMİZ_YOL) eklendi -> kovalar yeniden hesaplanır
 CREATED_TS = 1792154400.0     # 2026-10-16 12:40 UTC: bu andan önceki kovalar 'geriye' (örneklem içi)
 
@@ -118,6 +119,15 @@ def pick_flash_once(rows):       # flash satırları önce (ulaşılabilir), kal
 
 
 VOL_MIN = 1.3
+TAHTA_N = 12
+
+
+def pick_tahta(rows):
+    """REFERANS (terfi adayı DEĞİL): kovanın tamamını sıra boyunca eşit aralıkla örnekler; 'tahta ortalaması' ne verdi? Kâr/zararı piyasa
+    yönü belirler; her varyantın değeri bu referansa göre (aynı kovalarda) okunur."""
+    srt = sorted(rows, key=_rank)
+    step = max(1, len(srt) // TAHTA_N)
+    return srt[::step][:TAHTA_N]
 
 
 def _pctile(rows: List[Dict[str, Any]], key: str) -> Dict[int, float]:
@@ -239,7 +249,7 @@ def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[st
     """SAF: varyant başına (toplam ve rejim/duruş başına) n, isabet, Wilson alt, ort. net; TABAN'a göre terfi adaylığı."""
     rows = [p for p in picks if p.get("out") and (not forward_only or p.get("fwd"))]
     per: Dict[str, Dict[str, Any]] = {}
-    names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN"]
+    names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN", "TAHTA"]
     for v in names:
         mine = [p for p in rows if p["v"] == v]
         n = len(mine)
@@ -252,14 +262,38 @@ def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[st
         per[v] = {"n": n, "isabet_%": round(100 * tp / n, 1) if n else None, "alt_%": round(100 * lo, 1) if lo is not None else None,
                   "ort_net_%": round(sum(p["net"] for p in mine) / n, 3) if n else None, "rejim": by_reg,
                   "nakit_kova": sum(1 for p in picks if p["v"] == v and p.get("cash") and (not forward_only or p.get("fwd")))}
+    # TAHTA REFERANSI: varyantın seçim yaptığı AYNI kovalarda, tahta örnekleminin ortalamasına göre fark (piyasa yönü ayıklanır)
+    tahta_by_b: Dict[Any, List[float]] = {}
+    for p in rows:
+        if p["v"] == "TAHTA":
+            tahta_by_b.setdefault(p["b"], []).append(p["net"])
+    for v, s in per.items():
+        mine = [p for p in rows if p["v"] == v]
+        common = {p["b"] for p in mine} & set(tahta_by_b)
+        mm = [p["net"] for p in mine if p["b"] in common]
+        tt = [x for b in common for x in tahta_by_b[b]]
+        s["tahta_kova"] = len(common)
+        s["tahta_ort_%"] = round(sum(tt) / len(tt), 3) if tt else None
+        s["tahtadan_fark_%"] = round(sum(mm) / len(mm) - sum(tt) / len(tt), 3) if mm and tt else None
     base = per.get("TABAN", {}).get("rejim", {})
     for v, s in per.items():
         if v == "TABAN":
             s["terfi"] = "taban"
             continue
+        if v == "TAHTA":
+            s["terfi"] = "referans (tahta ortalaması)"
+            continue
         wins = [reg for reg, st in s["rejim"].items()
                 if st["n"] >= PROMOTE_MIN_N and reg in base and base[reg]["n"] >= PROMOTE_MIN_N and st["ort_net_%"] > base[reg]["ort_net_%"]]
-        s["terfi"] = "TERFİ ADAYI (iki rejimde tabanı yendi)" if len(wins) >= 2 else f"kanıt birikiyor ({len(wins)}/2 rejim)"
+        fark = s.get("tahtadan_fark_%")
+        if len(wins) < 2:
+            s["terfi"] = f"kanıt birikiyor ({len(wins)}/2 rejim)"
+        elif fark is None or s["tahta_kova"] < MIN_TAHTA_KOVA:
+            s["terfi"] = f"tabanı yendi ama tahta karşılaştırması yetersiz (kova {s['tahta_kova']}/{MIN_TAHTA_KOVA})"
+        elif fark <= 0:
+            s["terfi"] = f"tabanı yendi ama TAHTA ortalamasını geçmedi (fark {fark:+.2f})"
+        else:
+            s["terfi"] = f"TERFİ ADAYI (iki rejimde tabanı yendi, tahtadan {fark:+.2f} iyi)"
     return per
 
 
@@ -344,6 +378,7 @@ class RankVariantTournament:
                 stance = stance_at(labels, b + BUCKET_S)
                 sel = {v: fn(rows) for v, fn in VARIANTS.items()}
                 sel["AİLE_ANAHTARI"] = pick_aile(rows, stance)
+                sel["TAHTA"] = pick_tahta(rows)
                 vecs = feature_vectors(rows)
                 t0 = min(float(r["ts"]) for r in rows)
                 train = [(v, cache[k][1]) for k, v in feats.items()

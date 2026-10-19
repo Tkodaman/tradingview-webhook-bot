@@ -8371,7 +8371,7 @@ function toggleTradingMode() {
                 const rv = st.rank_variant_tournament;
                 const pick = Object.keys(rv.ileri).some(k => rv.ileri[k].n) ? rv.ileri : (rv.geriye_dahil || {});
                 const txt = Object.entries(pick).map(([k, s]) =>
-                    `${k} ${s.n ? 'n=' + s.n + ' isabet %' + s['isabet_%'] + ' net %' + s['ort_net_%'] : 'veri yok'}${s.terfi && s.terfi !== 'taban' ? ' (' + _escHtml(s.terfi) + ')' : ''}`).join(' | ');
+                    `${k} ${s.n ? 'n=' + s.n + ' isabet %' + s['isabet_%'] + ' net %' + s['ort_net_%'] + (s['tahtadan_fark_%'] !== null && s['tahtadan_fark_%'] !== undefined ? ' tahtadan ' + (s['tahtadan_fark_%'] >= 0 ? '+' : '') + s['tahtadan_fark_%'] : '') : 'veri yok'}${s.terfi && s.terfi !== 'taban' ? ' (' + _escHtml(s.terfi) + ')' : ''}`).join(' | ');
                 const scope = (pick === rv.ileri) ? 'ileri kovalar' : 'geriye dönük (örneklem içi, karar için sayılmaz)';
                 pools.council.push(`> 🏎️ <span style='color:#fb923c; font-weight:700;'>[Sıralama Turnuvası]</span> ${scope}: ${txt}. ${_escHtml(rv.mode || '')}.`);
             }

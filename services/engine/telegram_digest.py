@@ -197,7 +197,7 @@ def build_digest(positions: List[Dict[str, Any]], grouped: Dict[str, List[Dict[s
     st = (truth or {}).get("strategy_tournament") or {}
     sc = ((truth or {}).get("scenario") or {}).get("CRYPTO") or {}
     rv = ((truth or {}).get("rank_variant_tournament") or {}).get("ileri") or {}
-    lead = max(((k, v) for k, v in rv.items() if v.get("n")), key=lambda kv: kv[1].get("ort_net_%") or -99, default=None)
+    lead = max(((k, v) for k, v in rv.items() if v.get("n") and k != "TAHTA"), key=lambda kv: kv[1].get("ort_net_%") or -99, default=None)
     tline = f"\n🧭 Senaryo: {esc(sc.get('scenario', '?'))}/{esc(sc.get('posture', '?'))} | turnuva duruşu: <b>{esc(st.get('stance', '?'))}</b>"
     fam = st.get("families") or {}
     if fam:

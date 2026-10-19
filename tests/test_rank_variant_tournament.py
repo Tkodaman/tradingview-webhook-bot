@@ -77,6 +77,9 @@ ok("bütçe yetmezse kova YAZILMAZ (yarım sonuç yok)", res["new_buckets"] == 0
 R.MAX_FETCH_PER_RUN = 220
 res = t.run_once(now=now, fetch=fetch, snaps=snaps, labels=labels)
 ok("kova işlendi", res["new_buckets"] == 1)
+ok("TAHTA referansı her kovada yazılır (terfi dışı, tüm sıradan örnek)", any(p["v"] == "TAHTA" for p in t.state["picks"]))
+ok("pick_tahta kovayı sıra boyunca örnekler", len(R.pick_tahta([row(f"X{i}", i, T0) for i in range(100)])) == R.TAHTA_N)
+ok("pick_tahta küçük kovada hepsini alır", len(R.pick_tahta(board)) == len(board))
 ok("aynı satır iki kez mum çekmez (önbellek)", len(calls) == len(set(calls)), calls)
 before = len(calls)
 t.run_once(now=now, fetch=fetch, snaps=snaps, labels=labels)
@@ -95,7 +98,22 @@ for reg in ("DIP", "MOM"):
     picks += [{"b": 1, "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": reg, "fwd": True} for _ in range(30)]
 picks += [{"b": 1, "v": "DİP_EĞİMİ", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": True} for _ in range(30)]
 s = R.summarize(picks)
-ok("iki rejimde tabanı yenen: TERFİ ADAYI", s["ULAŞILIR"]["terfi"].startswith("TERFİ ADAYI"), s["ULAŞILIR"]["terfi"])
+ok("iki rejimde tabanı yenen ama tahta referansı YOK: terfi adayı verilmez", s["ULAŞILIR"]["terfi"].startswith("tabanı yendi ama tahta karşılaştırması yetersiz"), s["ULAŞILIR"]["terfi"])
+for bk in range(1, 13):    # tahta referansı: aynı kovalarda ortalama net -1.0 (düşüş dönemi); ULAŞILIR/TABAN picks aynı kovada (b=1 ve diğerleri)
+    pass
+picks_t = []
+for i, pk in enumerate(picks):
+    q = dict(pk); q["b"] = 1 + (i % 12); picks_t.append(q)
+picks_t += [{"b": bk, "v": "TAHTA", "out": "SL", "net": -1.0, "reg": "DIP", "fwd": True} for bk in range(1, 13)]
+s = R.summarize(picks_t)
+ok("tahta referansı var, varyant +4.0 > tahta -1.0: TERFİ ADAYI", s["ULAŞILIR"]["terfi"].startswith("TERFİ ADAYI"), s["ULAŞILIR"]["terfi"])
+ok("tahtadan fark alanı yazılır", s["ULAŞILIR"]["tahtadan_fark_%"] is not None and s["ULAŞILIR"]["tahtadan_fark_%"] > 4.0, s["ULAŞILIR"])
+ok("TAHTA satırı referans, terfi değil", s["TAHTA"]["terfi"].startswith("referans"))
+picks_w = [dict(pk) for pk in picks_t if pk["v"] != "ULAŞILIR"] + [{"b": 1 + (i % 12), "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": reg, "fwd": True}
+                                                                  for reg in ("DIP", "MOM") for i in range(30)]
+picks_w = [dict(pk, net=(5.0 if pk["v"] == "TAHTA" else pk["net"])) for pk in picks_w]
+s = R.summarize(picks_w)
+ok("tabanı yendi ama TAHTA ortalamasını geçmedi: terfi adayı DEĞİL", "TAHTA ortalamasını geçmedi" in s["ULAŞILIR"]["terfi"], s["ULAŞILIR"]["terfi"])
 ok("tek rejimde yenen: aday değil", "1/2" in s["DİP_EĞİMİ"]["terfi"], s["DİP_EĞİMİ"]["terfi"])
 geri = [{"b": 1, "v": "ULAŞILIR", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": False}]
 ok("geriye dönük kovalar ileri karara girmez", R.summarize(geri)["ULAŞILIR"]["n"] == 0)
