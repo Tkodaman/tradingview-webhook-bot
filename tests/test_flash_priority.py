@@ -27,6 +27,23 @@ def test_flash_priority_sorts_first_but_keeps_tier_score_order_inside_groups():
     assert off == ["TOPUSDT", "MIDUSDT", "LOWUSDT", "F2USDT", "F1USDT"] or off[0] == "TOPUSDT", "bayrak yoksa eski sıra (tier/skor)"
 
 
+def test_vetoed_flash_row_cannot_stay_on_top():
+    from routers.market_router import _hysteresis_sort
+    items = [it("TOPUSDT", 4, 90, podium_eligible=True), it("VETOUSDT", 2, 60, flash_priority=True, podium_eligible=False),
+             it("GOODFLASH", 2, 50, flash_priority=True, podium_eligible=True)]
+    out = [x["symbol"] for x in _hysteresis_sort(items, "TESTMKT_VETO")]
+    assert out[0] == "GOODFLASH" and out.index("VETOUSDT") > out.index("TOPUSDT"), out
+
+
+def test_panic_and_trap_phases_are_not_flash():
+    from services.engine.flash_lane import is_flash_row
+    base = {"volume_ratio": 2.0, "cmf": 0.1, "xray_ratio": 1.2, "rsi": 50.0, "peak_drawdown_pct": 0.5, "mtf_raw": {"chg_1h": 1.0}}
+    assert is_flash_row(dict(base)) is True
+    assert is_flash_row(dict(base, momentum_phase="PANIC_DUMP")) is False
+    assert is_flash_row(dict(base, phase="TRAP_DISTRIBUTION")) is False
+    assert is_flash_row(dict(base, momentum_phase="LATE_MOMENTUM")) is True, "geç kalınmış flash kalır (flash bilerek geç yakalar)"
+
+
 def test_classic_podium_flag_keeps_measurement_clean():
     flash_late = {"is_flash": True, "podium_eligible": True, "is_late_fomo": False, "flash_override": True, "classic_podium": False, "was_late": True}
     assert SM.signals_of(flash_late) == ["FLASH"], "flash önceliğiyle podyuma alınan satır 'yalnız-podyum' sayılmaz"

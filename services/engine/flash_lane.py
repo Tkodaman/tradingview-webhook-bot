@@ -36,9 +36,14 @@ def _num(row: Dict[str, Any], *keys: str) -> Optional[float]:
     return None
 
 
+NOT_FLASH_PHASES = {"PANIC_DUMP", "TRAP_DISTRIBUTION"}
+
+
 def is_flash_row(row: Dict[str, Any]) -> bool:
     """Canlı matris satırı (volume_ratio, xray_ratio, peak_drawdown_pct, mtf_raw.chg_1h) ya da tahta kaydı (vol, xr, peak_dd, chg_1h).
     Gerekli alan yoksa False (uydurma yok)."""
+    if (row.get("momentum_phase") or row.get("phase")) in NOT_FLASH_PHASES:
+        return False                 # çöküş paniği / tuzak dağıtımı: hacimli düşüşün tepki mumu flash fırsatı değildir
     vol = _num(row, "volume_ratio", "vol")
     cmf, xr = _num(row, "cmf"), _num(row, "xray_ratio", "xr")
     rsi = _num(row, "rsi")

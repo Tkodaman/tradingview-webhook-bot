@@ -177,7 +177,8 @@ def _hysteresis_sort(items, market_name: str):
     def sort_key(item):
         # [ADİL YARIŞ R5] (tier, KIRPILMAMIŞ rank_key + histerezis): 95 tavanında eşitlik olmaz.
         # FLASH ÖNCELİĞİ: flash_priority işaretli satırlar önce (kendi aralarında yine tier/skor); ayar kapalıysa bayrak hiç yazılmaz.
-        return (1 if item.get("flash_priority") else 0,) + tuple(_fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999)))
+        # Veto (olasılık alanı vb.) podium_eligible=False yaptıysa flash önceliği de geçersiz: vetolu satır tepede kalamaz (19 Eki: HBAR/SOXLB/RUNE/SAND vakası)
+        return (1 if (item.get("flash_priority") and item.get("podium_eligible") is not False) else 0,) + tuple(_fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999)))
 
     # [R6] Tam eşitlikte sonuç girdi sırasına (dict sırası) bağlı olmasın: sembole göre deterministik ön sıra.
     items = sorted(items, key=lambda _i: str(_i.get("symbol", "")))
@@ -1810,6 +1811,10 @@ async def get_live_buy_sell_wait_matrix():
             m["pfield"] = {k: _pf[k] for k in ("state", "p_tp_first", "breakeven", "p_below_be", "n", "regime", "dist", "veto")}
             if _BA.enforced(_pf) and m.get("podium_eligible"):
                 m["podium_eligible"] = False
+                if m.get("flash_priority"):
+                    m["flash_priority"] = False        # veto flash önceliğini de bağlar (eskiden sıralama bayrağı ilk anahtardı ve veto delinirdi)
+                    m["flash_vetoed"] = True
+                    m.pop("flash_override", None)
                 m["reason"] = (f"🐈 OLASILIK ALANI: bu varlık {_pf['regime']} rejiminde bunu yapmıyor (TP önce %{_pf['p_tp_first'] * 100:.0f} < "
                                f"başabaş %{_pf['breakeven'] * 100:.0f}, n={_pf['n']}) | " + str(m.get("reason") or ""))
     except Exception as _bae:
