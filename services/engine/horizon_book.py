@@ -19,7 +19,7 @@ import os
 import statistics
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 HORIZONS = ("DAILY", "WEEKLY", "MONTHLY")
 HOLD_S = {"DAILY": 24 * 3600.0, "WEEKLY": 7 * 86400.0, "MONTHLY": 30 * 86400.0}
@@ -35,6 +35,10 @@ MAX_TP_EXT = 3
 ATR_REFRESH_S = 3600.0
 GAP_CAP_PCT = 1.0
 BAD_PHASES = {"PANIC_DUMP", "TRAP_DISTRIBUTION"}
+LATE_PHASE = "LATE_MOMENTUM"                 # 23 Eki Ar-Ge (9 gün, 634 küme): alfa -0,147, t -4,3, 7/9 gün negatif -> kanıtlı ELEME
+REACH_ATR, REACH_VOL = 0.5, 0.8              # yavaş/sessiz varlık cezası haklı çıkmıştı (16 Eki ceza ölçümü)
+TIERS = ("GİRİŞE_HAZIR", "PODYUM", "SİNYAL")   # botun kendi olgunlaşma sırası: hazır (podyum + sıra kalıcılığı) > podyum > MUAZZAM/FLASH
+VERDICT_MIN_CLUSTERS, VERDICT_MIN_DAYS = 30, 3
 COST_DEFAULT = {"CRYPTO": 0.4, "NASDAQ": 0.1}
 _lock = threading.RLock()
 
@@ -88,7 +92,7 @@ def choose_horizon(plans: Dict[str, Dict[str, float]], runway: Optional[float]) 
         return "DAILY"
     pick = "DAILY"
     for h in HORIZONS:
-        if plans[h]["tp_pct"] * 0.8 <= runway:
+        if h in plans and plans[h]["tp_pct"] * 0.8 <= runway:
             pick = h
     return pick
 
@@ -124,25 +128,95 @@ def default_open_fn(symbol: str, market: str) -> bool:
         return False
 
 
-def eligible(row: Dict[str, Any]) -> Optional[List[str]]:
-    """SAF: MUAZZAM/FLASH bot sinyali taşıyan, giriş izinli, vetosuz, sağlıklı fazlı satır -> sinyal etiketleri; yoksa None."""
+def _g(row: Dict[str, Any], *keys: str) -> Any:
+    for k in keys:
+        if k in row and row[k] is not None:
+            return row[k]
+    return None
+
+
+def maturity(row: Dict[str, Any], require_gate: bool = True) -> Optional[Tuple[str, List[str]]]:
+    """SAF — TEK HUNİ (otonom yürütücü ve Darwin turnuvası aynı tanımı kullanır). Router satırı (matrix) ya da tahta anlık satırı (board) okur.
+    Sert kapılar: giriş izni, rütbe>=1, olasılık vetosu yok, çöküş/tuzak/GEÇ MOMENTUM fazı değil, geç kalınmış/ince değil, ulaşılabilir (ATR, hacim).
+    Olgunluk: GİRİŞE_HAZIR (podyum + sıra kalıcılığı) > PODYUM (klasik) > SİNYAL (MUAZZAM/FLASH). Hiçbiri değilse None."""
     from services.engine.signal_map import signals_of
     if not isinstance(row, dict) or not row.get("symbol") or row.get("is_reversal"):
         return None
-    if row.get("decision_gate") != "ALLOW_ENTRY" or int(row.get("tier") or 0) < 1:
+    if require_gate and row.get("decision_gate") != "ALLOW_ENTRY":
         return None
-    if row.get("momentum_phase") in BAD_PHASES or (row.get("pfield") or {}).get("veto"):
+    if int(_f(row.get("tier"), 0)) < 1:
         return None
-    tags = [s for s in signals_of(row) if s in ("MUAZZAM", "FLASH")]
-    return tags or None
+    if (row.get("pfield") or {}).get("veto") if isinstance(row.get("pfield"), dict) else row.get("pf_veto"):
+        return None
+    phase = _g(row, "momentum_phase", "phase")
+    if phase in BAD_PHASES or phase == LATE_PHASE:
+        return None
+    if _g(row, "is_late_fomo", "late") or row.get("thin"):
+        return None
+    if _f(_g(row, "atr_pct"), 0.0) < REACH_ATR or _f(_g(row, "volume_ratio", "vol"), 0.0) < REACH_VOL:
+        return None
+    tags = [x for x in signals_of(row) if x in ("MUAZZAM", "FLASH")]
+    pod = bool(row.get("classic_podium")) if "classic_podium" in row else bool(_g(row, "podium_eligible", "podium"))
+    if pod and row.get("entry_ready"):
+        return "GİRİŞE_HAZIR", tags
+    if pod:
+        return "PODYUM", tags
+    if tags:
+        return "SİNYAL", tags
+    return None
+
+
+def funnel(rows: List[Dict[str, Any]], scope_fn: Optional[Callable[[str, str], bool]] = None,
+           require_gate: bool = True) -> List[Tuple[Dict[str, Any], str, List[str]]]:
+    """SAF: olgunluk katmanı, sonra DYL sırası (rank_index). Döner: (satır, katman, sinyaller)."""
+    out = []
+    for r in rows or []:
+        mt = maturity(r, require_gate)
+        if not mt:
+            continue
+        m = str(r.get("market") or ("CRYPTO" if str(r.get("symbol", "")).endswith("USDT") else "")).upper()
+        if scope_fn is not None and not scope_fn(r["symbol"], m):
+            continue
+        out.append((r, mt[0], mt[1]))
+    out.sort(key=lambda x: (TIERS.index(x[1]), _f(_g(x[0], "rank_index", "rank"), 9999.0)))
+    return out
+
+
+def default_cap_fn(market: str) -> int:
+    """Senaryo oyun kitabı (çöküş/ayıda defans) kâğıt yuvasını da sınırlar: çöküş 1, ayı 1, yatay 2, boğa 3."""
+    try:
+        from services.engine.scenario_playbook import scenario_playbook, slot_cap
+        return slot_cap(scenario_playbook.scenario(market), MAX_OPEN_PER_MARKET)
+    except Exception:
+        return MAX_OPEN_PER_MARKET
+
+
+def cluster_verdict(rows: List[Dict[str, Any]], trials: int) -> Dict[str, Any]:
+    """SAF: net getirinin sembol-gün kümeli ortalaması/t'si ve hükmü (KANIT+/KANIT-/FARKSIZ/YETERSIZ)."""
+    from services.engine.trial_bar import required_t
+    cl: Dict[Tuple[str, int], List[float]] = {}
+    for r in rows:
+        cl.setdefault((r["symbol"], int(_f(r.get("opened_ts")) // 86400)), []).append(_f(r.get("net_pct")))
+    cm = [statistics.fmean(v) for v in cl.values()]
+    days = len({k[1] for k in cl})
+    t = None
+    if len(cm) >= 3 and statistics.pstdev(cm) > 1e-12:
+        t = statistics.fmean(cm) / (statistics.stdev(cm) / math.sqrt(len(cm)))
+    req = required_t(trials)
+    v = "YETERSIZ"
+    if len(cm) >= VERDICT_MIN_CLUSTERS and days >= VERDICT_MIN_DAYS and t is not None:
+        v = "KANIT+" if t >= req else ("KANIT-" if t <= -req else "FARKSIZ")
+    return {"n": len(rows), "clusters": len(cm), "days": days, "mean_net": round(statistics.fmean(cm), 3) if cm else None,
+            "t": None if t is None else round(t, 2), "required_t": req, "verdict": v}
 
 
 class HorizonBook:
-    def __init__(self, data_dir: Optional[str] = None, bars_fn: Callable = default_bars_fn, open_fn: Callable = default_open_fn):
+    def __init__(self, data_dir: Optional[str] = None, bars_fn: Callable = default_bars_fn, open_fn: Callable = default_open_fn,
+                 cap_fn: Callable = default_cap_fn):
         self.dir = data_dir or os.path.join(os.getcwd(), "data")
         self.path = os.path.join(self.dir, "horizon_book.json")
         self.log = os.path.join(self.dir, "horizon_book_closed.jsonl")
-        self.bars_fn, self.open_fn = bars_fn, open_fn
+        self.bars_fn, self.open_fn, self.cap_fn = bars_fn, open_fn, cap_fn
         self.open: List[Dict[str, Any]] = []
         self.closed: List[Dict[str, Any]] = []
         self.state: Dict[str, Any] = {"cooldown": {}, "pause_until": 0.0}
@@ -166,22 +240,18 @@ class HorizonBook:
             if now < _f(self.state.get("pause_until")) or len(self.open) >= MAX_OPEN_TOTAL:
                 return opened
             have = {p["symbol"] for p in self.open}
-            cands = []
-            for r in rows or []:
-                if not isinstance(r, dict):
-                    continue
-                tags = eligible(r)
+            ev = self.evolution()
+            banned_tiers, banned_h = set(ev["disabled_tiers"]), set(ev["disabled_horizons"])
+            caps: Dict[str, int] = {}
+            for r, tier, tags in funnel(rows, scope_fn):
                 m = str(r.get("market") or "").upper()
-                if not tags or m not in ("CRYPTO", "NASDAQ") or r["symbol"] in have:
-                    continue
-                if scope_fn is not None and not scope_fn(r["symbol"], m):
+                if m not in ("CRYPTO", "NASDAQ") or r["symbol"] in have or tier in banned_tiers:
                     continue
                 if now < _f(self.state["cooldown"].get(r["symbol"])):
                     continue
-                cands.append((0 if "MUAZZAM" in tags else 1, -_f(r.get("rank_key")), r, tags, m))
-            cands.sort(key=lambda x: (x[0], x[1]))
-            for _, _, r, tags, m in cands:
-                if len(self.open) >= MAX_OPEN_TOTAL or sum(1 for p in self.open if p["market"] == m) >= MAX_OPEN_PER_MARKET:
+                if m not in caps:
+                    caps[m] = min(MAX_OPEN_PER_MARKET, int(self.cap_fn(m)))
+                if len(self.open) >= MAX_OPEN_TOTAL or sum(1 for p in self.open if p["market"] == m) >= caps[m]:
                     continue
                 if not self.open_fn(r["symbol"], m):
                     continue
@@ -203,9 +273,13 @@ class HorizonBook:
                     if r.get(k) is not None:
                         runway = _f(r.get(k), 0.0)
                         break
-                hz = choose_horizon(plans, runway)
+                hz = choose_horizon({h: v for h, v in plans.items() if h not in banned_h} or plans, runway)
+                if hz in banned_h:
+                    continue
                 pl = plans[hz]
-                pos = {"id": f"HB-{int(now)}-{r['symbol']}", "symbol": r["symbol"], "market": m, "signals": tags, "horizon": hz,
+                pos = {"id": f"HB-{int(now)}-{r['symbol']}", "symbol": r["symbol"], "market": m, "signals": tags, "horizon": hz, "tier": tier,
+                       "rank_index": r.get("rank_index"), "phase": _g(r, "momentum_phase", "phase"), "atr_pct": _g(r, "atr_pct"),
+                       "vol": _g(r, "volume_ratio", "vol"), "chg_1h": _g(r, "chg_1h"),
                        "entry": px, "opened_ts": now, "peak": px, "trough": px, "sl0": pl["sl_pct"], "tp0": pl["tp_pct"],
                        "tp_pct": pl["tp_pct"], "stop_pct": -pl["sl_pct"], "trail_arm_pct": pl["trail_arm_pct"],
                        "trail_pct": pl["trail_pct"], "hold_s": HOLD_S[hz], "be_done": False, "armed": False, "tp_ext": 0,
@@ -213,6 +287,7 @@ class HorizonBook:
                        "regime": str(r.get("regime") or ""), "last_px": px}
                 self.open.append(pos)
                 opened.append(pos)
+                have.add(r["symbol"])
             if opened:
                 self._save()
         return opened
@@ -310,6 +385,32 @@ class HorizonBook:
             self.state["cooldown"][p["symbol"]] = now + LOSS_COOLDOWN_S
         return row
 
+    # ------------------------------------------------------------------ savunmacı evrim (Darwin kuralı: defansa anında, atağa kanıtla)
+    def _all_closed(self) -> List[Dict[str, Any]]:
+        try:
+            with open(self.log, encoding="utf-8") as fh:
+                rows = [json.loads(x) for x in fh if x.strip()]
+            return rows or list(self.closed)
+        except (OSError, ValueError):
+            return list(self.closed)
+
+    def evolution(self) -> Dict[str, Any]:
+        """Ufuk ve olgunluk katmanı başına kümeli karne. KANIT- (>=30 küme, >=3 gün, t <= -baraj) olan ufuk/katman OTOMATİK kapanır;
+        KANIT+ hiçbir şeyi otomatik genişletmez (kullanıcı kararı). Önbellek 10 dk."""
+        now = time.time()
+        c = self.state.get("_evo_cache")
+        if c and now - _f(c.get("ts")) < 600:
+            return c["ev"]
+        rows = [r for r in self._all_closed() if r.get("outcome") != "NO_DATA"]
+        trials = len(HORIZONS) + len(TIERS)
+        by_h = {h: cluster_verdict([r for r in rows if r.get("horizon") == h], trials) for h in HORIZONS}
+        by_t = {t: cluster_verdict([r for r in rows if r.get("tier") == t], trials) for t in TIERS}
+        ev = {"by_horizon": by_h, "by_tier": by_t, "overall": cluster_verdict(rows, 1),
+              "disabled_horizons": [h for h, v in by_h.items() if v["verdict"] == "KANIT-"],
+              "disabled_tiers": [t for t, v in by_t.items() if v["verdict"] == "KANIT-"]}
+        self.state["_evo_cache"] = {"ts": now, "ev": ev}
+        return ev
+
     # ------------------------------------------------------------------ rapor
     def status(self) -> Dict[str, Any]:
         with _lock:
@@ -322,12 +423,12 @@ class HorizonBook:
             opens = []
             for p in self.open:
                 e = p["entry"]
-                opens.append({"symbol": p["symbol"], "market": p["market"], "horizon": p["horizon"], "signals": p["signals"],
+                opens.append({"symbol": p["symbol"], "market": p["market"], "horizon": p["horizon"], "tier": p.get("tier"), "signals": p["signals"],
                               "pnl_pct": round((p["last_px"] / e - 1.0) * 100.0, 2), "stop_pct": round(p["stop_pct"], 2),
                               "tp_pct": p["tp_pct"], "trail_pct": p["trail_pct"], "armed": p["armed"], "tp_ext": p["tp_ext"],
                               "age_h": round((time.time() - p["opened_ts"]) / 3600.0, 1), "plans": p.get("plans")})
             return {"mode": "KÂĞIT (gerçek para yok; BinanceTR/BIST dışı)", "open": opens, "n_open": len(self.open), "closed_n": len(self.closed),
-                    "ledger_by_horizon": led, "paused_until": self.state.get("pause_until") or None,
+                    "ledger_by_horizon": led, "paused_until": self.state.get("pause_until") or None, "evolution": self.evolution(),
                     "evidence": "n>=30, >=3 gün, deneme barajı olmadan hiçbir ufuk 'kârlı' sayılmaz"}
 
 

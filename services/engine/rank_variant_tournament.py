@@ -158,11 +158,16 @@ def pick_erken_bilesik(rows):    # erken tespit adayı: geç faz DEĞİL + aşı
     return [cand[i] for i in order[:PODIUM_N]]
 
 
+def pick_dyl_olgun(rows):        # OTONOM YÜRÜTÜCÜNÜN KENDİ HUNİSİ (horizon_book.funnel): yürütücü neyi alıyorsa Darwin onu tahtaya karşı ölçer
+    from services.engine.horizon_book import funnel
+    return [r for r, _, _ in funnel(rows, require_gate=False)][:PODIUM_N]
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
     "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
     "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once, "HACİM_YOL": pick_hacim_yol,
-    "GEÇ_DEĞİL": pick_gec_degil, "ERKEN_BİLEŞİK": pick_erken_bilesik,
+    "GEÇ_DEĞİL": pick_gec_degil, "ERKEN_BİLEŞİK": pick_erken_bilesik, "DYL_OLGUN": pick_dyl_olgun,
 }
 
 

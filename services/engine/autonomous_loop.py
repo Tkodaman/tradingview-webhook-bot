@@ -9,7 +9,12 @@ import ccxt.async_support as ccxt_async
 FUNDING_TTL_S = 900.0           # fonlama oranı 15 dk önbellek: eskiden her 60 sn'de yüzlerce vadeli sorgusu atılıyordu
 PACING_MIN = 2.0                # aşamalı alım: iki kripto girişi arası en az bu kadar dakika
 PODIUM_PER_MARKET = 4           # yalnız router podyumu: market başına ilk 4 (dinamik hedef listesi)
-ALLOWED_MARKETS = ("CRYPTO", "NASDAQ")      # BIST ve Binance TR (elle alınan, bot sahiplenir) bu motorun kapsamı DIŞINDA
+ALLOWED_MARKETS = ("CRYPTO", "NASDAQ")
+# TEK YÜRÜTÜCÜ (23 Eki 2026): otonom kâğıt girişleri ufuklu defterden (horizon_book: DYL olgunluk hunisi + dinamik SL/TP/iz sürücü) yapılır.
+# Eski yol (process_order -> eski çıkış kuralları) aynı sembolü ikinci kez alıp çakışan çıkış mantığı üretiyordu; varsayılan KAPALI, .env ile açılabilir.
+import os as _os
+LEGACY_ENTRIES = _os.getenv("AUTONOMOUS_LEGACY_ENTRIES", "0") == "1"
+KILL_PAUSE_S = 3600.0      # BIST ve Binance TR (elle alınan, bot sahiplenir) bu motorun kapsamı DIŞINDA
 
 
 def matrix_rows(result):
@@ -68,6 +73,7 @@ class AutonomousEngine:
         self.binance_futures = ccxt_async.binance({'enableRateLimit': True, 'options': {'defaultType': 'future'}})
         self.signal_cooldown = {}
         self._funding = {}          # sembol -> (ts, oran | None)
+        self.entry_pause_until = 0.0   # ardışık kayıp kesicisi: yalnız YENİ girişleri durdurur, açık pozisyon yönetimi sürer
         
     async def start(self):
         """Otonom motoru baslatir."""
@@ -102,9 +108,9 @@ class AutonomousEngine:
                         with open(consecutive_loss_file, "r") as f:
                             loss_state = json.load(f)
                             if loss_state.get("consecutive_losses", 0) >= 3:
-                                logger.warning("🛑 [KILL SWITCH] 3 Ardışık Kayıp Tespit Edildi! Sistem 1 Saat Soğumaya Alınıyor...")
-                                await asyncio.sleep(3600)
-                                # Soğuma sonrası sayacı sıfırla
+                                # Eskiden döngü 1 saat UYUTULUYORDU: bu sürede açık pozisyonların stop/iz yönetimi de duruyordu (risk kapısı riski artırıyordu).
+                                logger.warning("🛑 [KILL SWITCH] 3 ardışık kayıp: YENİ girişler 1 saat durdu (açık pozisyon yönetimi sürüyor)")
+                                self.entry_pause_until = time.time() + KILL_PAUSE_S
                                 with open(consecutive_loss_file, "w") as f2:
                                     json.dump({"consecutive_losses": 0}, f2)
                     except Exception:
@@ -188,13 +194,17 @@ class AutonomousEngine:
         try:
             from services.engine.horizon_book import horizon_book
             _ticks = getattr(live_trade_manager, "market_ticks", {}) or {}
-            _opened = await asyncio.to_thread(horizon_book.consider, matrix_results, _ticks, time.time(), is_engine_scope)
-            await asyncio.to_thread(horizon_book.step, _ticks, time.time())
+            await asyncio.to_thread(horizon_book.step, _ticks, time.time())          # önce çıkışlar (her zaman)
+            _opened = []
+            if time.time() >= self.entry_pause_until:
+                _opened = await asyncio.to_thread(horizon_book.consider, matrix_results, _ticks, time.time(), is_engine_scope)
             for _p in _opened:
                 logger.info(f"🕰️ [UFUKLU DEFTER] {_p['symbol']} {_p['horizon']} giriş {_p['entry']} | SL %{_p['sl0']} TP %{_p['tp0']} iz %{_p['trail_pct']} | {','.join(_p['signals'])}")
         except Exception as e:
             logger.error(f"[UFUKLU DEFTER HATASI] {e}")
 
+        if not LEGACY_ENTRIES or time.time() < self.entry_pause_until:
+            return
         for symbol in ranked_symbols:
             data = live_data.get(symbol)
             if not data:

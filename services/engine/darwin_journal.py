@@ -193,6 +193,14 @@ def build_entry(now: float, cycle: Dict[str, Any], report: Dict[str, Any], close
     pw = (prev or {}).get("provider_weights") or {}
     changes += [f"sağlayıcı ağırlığı {k}: {pw[k]:g} -> {v:g}" for k, v in ew.items() if k in pw and abs(v - pw[k]) >= GENE_EPS]
     changes += list(extra_changes or [])
+    otonom = None
+    try:                                   # ufuklu otonom defter (tek yürütücü): karne + savunmacı evrimin kapattığı ufuk/katman
+        from services.engine.horizon_book import horizon_book as _hb
+        _ev = _hb.evolution()
+        otonom = {"n_open": len(_hb.open), "overall": _ev["overall"], "kapali_ufuk": _ev["disabled_horizons"], "kapali_katman": _ev["disabled_tiers"]}
+        changes += [f"otonom defter: {x} kanıtlı zararda (KANIT-) -> otomatik kapalı" for x in _ev["disabled_horizons"] + _ev["disabled_tiers"]]
+    except Exception:
+        pass
     return {
         "ts": now, "time_trt": datetime.fromtimestamp(now, TRT).strftime("%Y-%m-%d %H:%M"),
         "cycle_id": cycle.get("cycle_id"), "kind": cycle.get("kind"), "council": council, "market_sniff": market_sniff[:240],
@@ -200,7 +208,7 @@ def build_entry(now: float, cycle: Dict[str, Any], report: Dict[str, Any], close
                    "by_group": {g: _agg([r for r in window if r.get("group") == g]) for g in ("CRYPTO", "NASDAQ", "BIST")}},
         "overall": report.get("overall"), "evolutions": report.get("evolutions"), "open_now": report.get("open_now"),
         "findings": findings, "applied_changes": changes, "hypotheses": hypotheses(findings),
-        "genes": genes, "provider_weights": ew, "source_scorecard": source_summary,
+        "genes": genes, "provider_weights": ew, "source_scorecard": source_summary, "otonom_defter": otonom,
     }
 
 

@@ -51,6 +51,9 @@ board5 = [row("G1", 1, T0, phase="LATE_MOMENTUM"), row("G2", 2, T0, phase="PULLB
 ok("GEÇ_DEĞİL: yalnız LATE_MOMENTUM dışarıda, sıra korunur", [r["symbol"] for r in R.pick_gec_degil(board5)] == ["G2", "G3", "G4"])
 ok("ERKEN_BİLEŞİK: geç faz, RSI>=55 ve düşük hacim elenir", [r["symbol"] for r in R.pick_erken_bilesik(board5)] == ["G2", "G4"])
 ok("yeni erken varyantlar turnuvada", "GEÇ_DEĞİL" in R.VARIANTS and "ERKEN_BİLEŞİK" in R.VARIANTS)
+board6 = [row("O1", 1, T0, phase="LATE_MOMENTUM", podium=True, tier=2), row("O2", 2, T0, phase="NEUTRAL", podium=True, tier=2),
+          row("O3", 3, T0, phase="NEUTRAL", podium=True, entry_ready=True, tier=2), row("O4", 4, T0, phase="NEUTRAL", tier=2)]
+ok("DYL_OLGUN: yürütücü hunisi — hazır > podyum, geç faz elenir", [r["symbol"] for r in R.pick_dyl_olgun(board6)] == ["O3", "O2"], [r["symbol"] for r in R.pick_dyl_olgun(board6)])
 ok("yükseliş varyantları turnuvada", all(v in R.VARIANTS for v in ("DÜŞÜK_RSI", "İVME_1S", "FLASH_ÖNCE")))
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))

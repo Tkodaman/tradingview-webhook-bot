@@ -150,7 +150,7 @@ def test_hedge_trigger_is_not_fabricated():
     assert "-3.5 if btc_rsi" not in src and "drop simülasyonu" not in src, "RSI'dan uydurulan BTC düşüşü kalmamalı"
 
 
-def _cycle(live, matrix, mhv=None, mode="PAPER"):
+def _cycle(live, matrix, mhv=None, mode="PAPER", legacy_on=True):
     """Tek döngüyü sahte veriyle çalıştırır; process_order çağrılarını döndürür."""
     import routers.market_router as MRT
     import services.order_router as OR
@@ -165,6 +165,8 @@ def _cycle(live, matrix, mhv=None, mode="PAPER"):
     if mhv is not None:
         MH.market_hours_validator = mhv
     AL.settings.trading_mode = mode
+    legacy = AL.LEGACY_ENTRIES
+    AL.LEGACY_ENTRIES = legacy_on
     try:
         eng = AL.AutonomousEngine()
         async def fake_funding(sym): return {"fundingRate": 0.0001}
@@ -174,6 +176,7 @@ def _cycle(live, matrix, mhv=None, mode="PAPER"):
     finally:
         (AL.tradingview_live_client.fetch_live_market_data, MRT.get_live_buy_sell_wait_matrix, OR.process_order,
          MH.market_hours_validator, AL.settings.trading_mode) = real
+        AL.LEGACY_ENTRIES = legacy
     return sent
 
 
@@ -201,6 +204,14 @@ def test_router_dict_output_is_unwrapped_and_candidates_found():
     assert AL.matrix_rows({"matrix": [{"symbol": "A"}, "x"], "grouped": {}}) == [{"symbol": "A"}]
     assert AL.matrix_rows([{"symbol": "A"}, 3, None]) == [{"symbol": "A"}] and AL.matrix_rows(None) == []
     assert _cycle({"BTCUSDT": _tick()}, {"status": "ok", "matrix": [row("BTCUSDT", "CRYPTO", 1)]}) == [("BTCUSDT", "BUY")]
+
+
+def test_single_executor_default_legacy_entries_off():
+    """Varsayılan: eski process_order girişleri KAPALI (ufuklu defter tek yürütücü); kod varsayılanı .env'siz kapalı."""
+    assert _cycle({"BTCUSDT": _tick()}, [row("BTCUSDT", "CRYPTO", 1)], legacy_on=False) == []
+    import importlib, os as _o
+    _o.environ.pop("AUTONOMOUS_LEGACY_ENTRIES", None)
+    assert importlib.reload(AL).LEGACY_ENTRIES is False
 
 
 def test_live_mode_cycle_places_no_orders():

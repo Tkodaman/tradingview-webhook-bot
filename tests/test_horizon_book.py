@@ -22,14 +22,14 @@ def bars(atr=3.0, n=60, price=100.0):
 
 def row(sym="XUSDT", market="CRYPTO", **kw):
     d = {"symbol": sym, "market": market, "decision_gate": "ALLOW_ENTRY", "tier": 2, "volume_ratio": 4.0, "xray_ratio": 1.5, "change_pct": 2.0,
-         "price": 100.0, "rank_key": 5.0, "momentum_phase": "ACCUMULATION"}
+         "price": 100.0, "rank_key": 5.0, "momentum_phase": "ACCUMULATION", "atr_pct": 1.0}
     d.update(kw)
     return d
 
 
 def fresh(atr=3.0):
     d = tempfile.mkdtemp()
-    return H.HorizonBook(data_dir=d, bars_fn=lambda s, m: bars(atr), open_fn=lambda s, m: True), d
+    return H.HorizonBook(data_dir=d, bars_fn=lambda s, m: bars(atr), open_fn=lambda s, m: True, cap_fn=lambda m: 3), d
 
 
 def test_levels_scale_with_horizon_and_keep_net_rr():
@@ -110,6 +110,38 @@ def test_pause_after_loss_streak():
         b.step({sym: {"price": 90.0}}, NOW + i + 30)
     assert b.state["pause_until"] > NOW
     assert not b.consider([row("ZUSDT")], {"ZUSDT": {"price": 100.0}}, NOW + 100), "duraklamada giriş yok"
+
+
+def test_funnel_maturity_order_and_evidence_filters():
+    rows = [row("SIG", rank_index=1), row("POD", rank_index=5, podium_eligible=True, volume_ratio=1.0, change_pct=0.1),
+            row("RDY", rank_index=9, podium_eligible=True, entry_ready=True, volume_ratio=1.0, change_pct=0.1),
+            row("LATE", rank_index=2, momentum_phase="LATE_MOMENTUM"), row("FOMO", rank_index=3, is_late_fomo=True),
+            row("THIN", rank_index=4, thin=True), row("SLOW", rank_index=6, atr_pct=0.3), row("NOSIG", rank_index=7, volume_ratio=1.0, change_pct=0.1)]
+    got = [(r["symbol"], t) for r, t, _ in H.funnel(rows)]
+    assert got == [("RDY", "GİRİŞE_HAZIR"), ("POD", "PODYUM"), ("SIG", "SİNYAL")], got
+    snap = {"symbol": "BUSDT", "tier": 2, "phase": "NEUTRAL", "late": False, "atr_pct": 0.9, "vol": 1.2, "podium": True, "rank": 3}
+    assert H.maturity(snap, require_gate=False) == ("PODYUM", []), "tahta anlık satırı da aynı huniden geçer (turnuva)"
+    assert H.maturity(dict(snap, pf_veto=True), require_gate=False) is None
+
+
+def test_scenario_cap_limits_slots_in_defense():
+    d = tempfile.mkdtemp()
+    b = H.HorizonBook(data_dir=d, bars_fn=lambda s, m: bars(), open_fn=lambda s, m: True, cap_fn=lambda m: 1)
+    rows = [row(f"C{i}USDT", rank_index=i) for i in range(4)]
+    assert len(b.consider(rows, {r["symbol"]: {"price": 100.0} for r in rows}, NOW)) == 1, "çöküş/ayı senaryosunda tek yuva"
+
+
+def test_evolution_disables_proven_losing_horizon_only():
+    b, _ = fresh()
+    b.closed = [{"symbol": f"S{i}", "opened_ts": NOW + (i % 4) * 86400.0, "net_pct": -1.0 - (i % 3) * 0.1, "outcome": "SL",
+                 "horizon": "DAILY", "tier": "SİNYAL"} for i in range(40)]
+    ev = b.evolution()
+    assert ev["by_horizon"]["DAILY"]["verdict"] == "KANIT-" and "DAILY" in ev["disabled_horizons"]
+    assert "WEEKLY" not in ev["disabled_horizons"], "kanıtsız ufuk kapanmaz"
+    got = b.consider([row()], {"XUSDT": {"price": 100.0}}, NOW)
+    assert not got, "kanıtlı kaybeden ufuk/katman kapalıyken giriş yok (yol yoksa yalnız GÜNLÜK seçilebilir)"
+    got = b.consider([row("YUSDT", runway_real=50.0, podium_eligible=True, volume_ratio=1.0, change_pct=0.1)], {"YUSDT": {"price": 100.0}}, NOW)
+    assert got and got[0]["horizon"] != "DAILY" and got[0]["tier"] == "PODYUM"
 
 
 if __name__ == "__main__":
