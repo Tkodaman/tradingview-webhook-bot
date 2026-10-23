@@ -143,10 +143,26 @@ def pick_hacim_yol(rows):        # 72 sa tahta ipucu (18 Eki): +%4 yükselişler
     return [cand[i] for i in order[:PODIUM_N]]
 
 
+LATE_PHASE = "LATE_MOMENTUM"
+
+
+def pick_gec_degil(rows):        # 23 Eki Ar-Ge (9 gün, 634 küme): LATE_MOMENTUM fazı alfa -0,147 (t -4,3, 7/9 gün negatif); yalnız bu faz dışarıda, kalan router sırasıyla
+    return _top([r for r in rows if _reachable(r) and r.get("phase") != LATE_PHASE], _rank)
+
+
+def pick_erken_bilesik(rows):    # erken tespit adayı: geç faz DEĞİL + aşırı ısınmamış (RSI<55) + hacim>=1.3x; hacim ve açık yol yüzdeliği toplamı
+    cand = [r for r in rows if _reachable(r) and r.get("phase") != LATE_PHASE and (_f(r.get("rsi"), 99.0) or 99.0) < LOW_RSI_MAX
+            and (_f(r.get("vol"), 0.0) or 0.0) >= VOL_MIN]
+    pv, pr = _pctile(cand, "vol"), _pctile(cand, "runway_real")
+    order = sorted(range(len(cand)), key=lambda i: (-(pv.get(i, 0.0) + pr.get(i, 0.0)), _rank(cand[i])))
+    return [cand[i] for i in order[:PODIUM_N]]
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
     "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
     "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once, "HACİM_YOL": pick_hacim_yol,
+    "GEÇ_DEĞİL": pick_gec_degil, "ERKEN_BİLEŞİK": pick_erken_bilesik,
 }
 
 

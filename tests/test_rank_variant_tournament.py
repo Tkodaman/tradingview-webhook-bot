@@ -46,6 +46,11 @@ ok("HACİM_YOL: vol>=1.3 ve ulaşılabilir; hacim+yol yüzdeliği toplamı", [r[
 ok("HACİM_YOL: hacmi 1.3 altı ve yavaş varlık seçilmez", not {"H3", "H6"} & {r["symbol"] for r in R.pick_hacim_yol(board4)})
 ok("HACİM_YOL: ölçülmemiş yol uydurma pay almaz (açık yollu H2, yolsuz H5'in önünde)", [r["symbol"] for r in R.pick_hacim_yol(board4)].index("H2") < [r["symbol"] for r in R.pick_hacim_yol(board4)].index("H5"))
 ok("HACİM_YOL turnuvada", "HACİM_YOL" in R.VARIANTS)
+board5 = [row("G1", 1, T0, phase="LATE_MOMENTUM"), row("G2", 2, T0, phase="PULLBACK", rsi=48.0, vol=2.0, runway_real=3.0),
+          row("G3", 3, T0, phase="NEUTRAL", rsi=60.0, vol=2.5, runway_real=5.0), row("G4", 4, T0, phase="ACCUMULATION", rsi=50.0, vol=1.6, runway_real=4.0)]
+ok("GEÇ_DEĞİL: yalnız LATE_MOMENTUM dışarıda, sıra korunur", [r["symbol"] for r in R.pick_gec_degil(board5)] == ["G2", "G3", "G4"])
+ok("ERKEN_BİLEŞİK: geç faz, RSI>=55 ve düşük hacim elenir", [r["symbol"] for r in R.pick_erken_bilesik(board5)] == ["G2", "G4"])
+ok("yeni erken varyantlar turnuvada", "GEÇ_DEĞİL" in R.VARIANTS and "ERKEN_BİLEŞİK" in R.VARIANTS)
 ok("yükseliş varyantları turnuvada", all(v in R.VARIANTS for v in ("DÜŞÜK_RSI", "İVME_1S", "FLASH_ÖNCE")))
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))
