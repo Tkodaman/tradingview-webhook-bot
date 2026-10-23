@@ -191,6 +191,25 @@ def test_tp_sl_trailing_timeout_alpha():
     assert done and done[0]["outcome"] == "NO_DATA" and done[0]["learn"] is False
 
 
+def test_closed_picks_survive_trim_in_append_only_log():
+    """Bellek/JSON kapanan listesi CLOSED_KEEP'te kırpılır; salt-ekleme jsonl hiçbir kaydı kaybetmez (23 Eki: 13–20 Eki arena kayıtları kırpmayla silinmişti)."""
+    keep = R.CLOSED_KEEP
+    R.CLOSED_KEEP = 1
+    try:
+        a, d = fresh()
+        u, p = _one(a)
+        a.open_picks.append(dict(p, id=p["id"] + "-B"))
+        up = {s: dict(v) for s, v in u.items()}
+        up["X1USDT"]["price"] = 100 * (1 + p["tp_pct"] / 100 + 0.01)
+        assert len(a.track(up, NOW + 600)) == 2
+        assert len(a.closed_picks) == 1
+        with open(os.path.join(d, "darwin_arena_closed.jsonl"), encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh]
+        assert len(rows) == 2 and all(r["outcome"] == "TP" and r["symbol"] == "X1USDT" for r in rows)
+    finally:
+        R.CLOSED_KEEP = keep
+
+
 def test_sl_wick_watch_measures_recovery_after_stop():
     """SL sonrası 2 sa izlenir: girişe dönen mi (fitil), yoksa aşağı mı gitti; ölçüm uydurulmaz."""
     a, _ = fresh()

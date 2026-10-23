@@ -237,6 +237,20 @@ def _atomic_write(path: str, data: Any) -> None:
         raise
 
 
+def _append_jsonl(path: str, rows: List[Dict[str, Any]]) -> None:
+    """Salt-ekleme kalıcı kayıt: bellekteki listeler kırpılır (CLOSED_KEEP vb.), bu dosya kırpılmaz — çok günlük analiz buradan yapılır.
+    Hata arena hattını durdurmaz."""
+    if not rows:
+        return
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+    except Exception as e:
+        logger.warning(f"[ARENA] salt-ekleme kaydı yazılamadı ({os.path.basename(path)}): {e}")
+
+
 def _read_json(path: str, default: Any) -> Any:
     try:
         if os.path.exists(path):
@@ -262,6 +276,9 @@ class DarwinArenaRotation:
         self.data_dir = data_dir or os.path.join(os.getcwd(), "data")
         self.ss_dir = os.path.join(self.data_dir, "darwin_arena_ss")
         self.picks_file = os.path.join(self.data_dir, "darwin_arena_picks.json")
+        self.closed_log = os.path.join(self.data_dir, "darwin_arena_closed.jsonl")
+        self.races_log = os.path.join(self.data_dir, "darwin_policy_race_log.jsonl")
+        self.pumps_log = os.path.join(self.data_dir, "darwin_missed_pumps_log.jsonl")
         self.state_file = os.path.join(self.data_dir, "darwin_arena_state.json")
         self.genetics_file = os.path.join(self.data_dir, "darwin_genetics.json")
         self.external_file = os.path.join(self.data_dir, "external_signals.json")
@@ -896,6 +913,7 @@ class DarwinArenaRotation:
                 if race.done:
                     self.pol_results.append({"id": pid, "group": meta["group"], "tier": meta.get("tier"), "probe": meta["probe"],
                                              "ts": now, "res": race.results(px or None)})
+                    _append_jsonl(self.races_log, self.pol_results[-1:])
                     self.pol_results = self.pol_results[-RACES_KEEP:]
                 self.races.pop(pid, None)
                 self.race_meta.pop(pid, None)
@@ -1036,6 +1054,7 @@ class DarwinArenaRotation:
                 self._save()
             if done:
                 self.closed_picks.extend(done)
+                _append_jsonl(self.closed_log, done)
                 self.closed_picks = self.closed_picks[-CLOSED_KEEP:]
                 self._maybe_evolve()
                 self._export_learned_weights(now)
@@ -1082,6 +1101,7 @@ class DarwinArenaRotation:
                         "tape": row[10] if len(row) > 10 else None, "rs_4h": row[11] if len(row) > 11 else None,
                         "squeeze_pct": row[12] if len(row) > 12 else None, "catalyst": row[13] if len(row) > 13 else None,
                     })
+                    _append_jsonl(self.pumps_log, self.pumps[-1:])
                 summary["groups"][g] = {"universe": len(rr), "median_pct": round(med, 2), "pumpers": len(pumpers), "caught": caught}
             self._ranker_race(meta, rets, cid)
             self.audits.append(summary)
