@@ -36,8 +36,13 @@ ATR_REFRESH_S = 3600.0
 GAP_CAP_PCT = 1.0
 BAD_PHASES = {"PANIC_DUMP", "TRAP_DISTRIBUTION"}
 LATE_PHASE = "LATE_MOMENTUM"                 # 23 Eki Ar-Ge (9 gün, 634 küme): alfa -0,147, t -4,3, 7/9 gün negatif -> kanıtlı ELEME
-REACH_ATR, REACH_VOL = 0.5, 0.8              # yavaş/sessiz varlık cezası haklı çıkmıştı (16 Eki ceza ölçümü)
-TIERS = ("GİRİŞE_HAZIR", "PODYUM", "SİNYAL")   # botun kendi olgunlaşma sırası: hazır (podyum + sıra kalıcılığı) > podyum > MUAZZAM/FLASH
+# Ulaşılabilirlik (ATR%, hacim oranı) PAZARA göre: kripto eşiği 16 Eki ceza ölçümünde haklı çıktı (kanıtlı). NASDAQ hacim oranı başka ölçekte
+# (canlı medyan 0,15: gün içi kısmi hacim) -> kripto eşiği NASDAQ'ı fiilen kapatıyordu; eski motorun kâğıt eşiği 0,30 (kanıtsız, yalnız tutarlılık).
+REACH = {"CRYPTO": (0.5, 0.8), "NASDAQ": (0.3, 0.3)}
+DYL_TOP_N = 3
+# Botun kendi olgunlaşma sırası: hazır (podyum + sıra kalıcılığı) > podyum > MUAZZAM/FLASH > DYL üst sırası (kullanıcı isteği; kanıtı zayıf:
+# 180 dk ölçümde sıra 1-4 en kötüydü -> ayrı katman olarak ölçülür, KANIT- olursa savunmacı evrim otomatik kapatır).
+TIERS = ("GİRİŞE_HAZIR", "PODYUM", "SİNYAL", "DYL_ÜST")
 VERDICT_MIN_CLUSTERS, VERDICT_MIN_DAYS = 30, 3
 COST_DEFAULT = {"CRYPTO": 0.4, "NASDAQ": 0.1}
 _lock = threading.RLock()
@@ -153,7 +158,9 @@ def maturity(row: Dict[str, Any], require_gate: bool = True) -> Optional[Tuple[s
         return None
     if _g(row, "is_late_fomo", "late") or row.get("thin"):
         return None
-    if _f(_g(row, "atr_pct"), 0.0) < REACH_ATR or _f(_g(row, "volume_ratio", "vol"), 0.0) < REACH_VOL:
+    mkt = str(row.get("market") or ("CRYPTO" if str(row.get("symbol", "")).endswith("USDT") else "NASDAQ")).upper()
+    r_atr, r_vol = REACH.get(mkt, REACH["CRYPTO"])
+    if _f(_g(row, "atr_pct"), 0.0) < r_atr or _f(_g(row, "volume_ratio", "vol"), 0.0) < r_vol:
         return None
     tags = [x for x in signals_of(row) if x in ("MUAZZAM", "FLASH")]
     pod = bool(row.get("classic_podium")) if "classic_podium" in row else bool(_g(row, "podium_eligible", "podium"))
@@ -163,6 +170,8 @@ def maturity(row: Dict[str, Any], require_gate: bool = True) -> Optional[Tuple[s
         return "PODYUM", tags
     if tags:
         return "SİNYAL", tags
+    if _f(_g(row, "rank_index", "rank"), 9999.0) <= DYL_TOP_N:
+        return "DYL_ÜST", tags
     return None
 
 

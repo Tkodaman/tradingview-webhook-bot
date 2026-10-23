@@ -22,7 +22,7 @@ def bars(atr=3.0, n=60, price=100.0):
 
 def row(sym="XUSDT", market="CRYPTO", **kw):
     d = {"symbol": sym, "market": market, "decision_gate": "ALLOW_ENTRY", "tier": 2, "volume_ratio": 4.0, "xray_ratio": 1.5, "change_pct": 2.0,
-         "price": 100.0, "rank_key": 5.0, "momentum_phase": "ACCUMULATION", "atr_pct": 1.0}
+         "price": 100.0, "rank_key": 5.0, "momentum_phase": "ACCUMULATION", "atr_pct": 1.0, "rank_index": 20}
     d.update(kw)
     return d
 
@@ -119,6 +119,11 @@ def test_funnel_maturity_order_and_evidence_filters():
             row("THIN", rank_index=4, thin=True), row("SLOW", rank_index=6, atr_pct=0.3), row("NOSIG", rank_index=7, volume_ratio=1.0, change_pct=0.1)]
     got = [(r["symbol"], t) for r, t, _ in H.funnel(rows)]
     assert got == [("RDY", "GİRİŞE_HAZIR"), ("POD", "PODYUM"), ("SIG", "SİNYAL")], got
+    top = [row("T1", rank_index=2, volume_ratio=1.0, change_pct=0.1), row("T9", rank_index=9, volume_ratio=1.0, change_pct=0.1)]
+    assert [(r["symbol"], t) for r, t, _ in H.funnel(top)] == [("T1", "DYL_ÜST")], "sinyalsiz satırda yalnız DYL ilk 3 sıra"
+    nq = row("NVDA", market="NASDAQ", rank_index=8, volume_ratio=0.35, atr_pct=0.4, podium_eligible=True, change_pct=0.1)
+    assert H.maturity(nq) == ("PODYUM", []), "NASDAQ hacim ölçeği farklı: kripto eşiği NASDAQ'ı kapatmamalı"
+    assert H.maturity(dict(nq, market="CRYPTO", symbol="NVDAUSDT")) is None, "kriptoda kanıtlı eşik (hacim>=0,8, ATR>=0,5) geçerli"
     snap = {"symbol": "BUSDT", "tier": 2, "phase": "NEUTRAL", "late": False, "atr_pct": 0.9, "vol": 1.2, "podium": True, "rank": 3}
     assert H.maturity(snap, require_gate=False) == ("PODYUM", []), "tahta anlık satırı da aynı huniden geçer (turnuva)"
     assert H.maturity(dict(snap, pf_veto=True), require_gate=False) is None
