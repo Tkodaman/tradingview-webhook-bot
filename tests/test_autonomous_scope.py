@@ -196,6 +196,13 @@ def test_nasdaq_candidate_skipped_outside_regular_session():
     assert _cycle({"NVDA": _tick()}, [row("NVDA", "NASDAQ", 1)], mhv=rs) == [("NVDA", "BUY")]
 
 
+def test_router_dict_output_is_unwrapped_and_candidates_found():
+    """Router {'matrix': [...]} sözlüğü döndürür; motor eskiden anahtarlar üzerinde dönüp hiç aday bulmuyordu (23 Eki 2026)."""
+    assert AL.matrix_rows({"matrix": [{"symbol": "A"}, "x"], "grouped": {}}) == [{"symbol": "A"}]
+    assert AL.matrix_rows([{"symbol": "A"}, 3, None]) == [{"symbol": "A"}] and AL.matrix_rows(None) == []
+    assert _cycle({"BTCUSDT": _tick()}, {"status": "ok", "matrix": [row("BTCUSDT", "CRYPTO", 1)]}) == [("BTCUSDT", "BUY")]
+
+
 def test_live_mode_cycle_places_no_orders():
     assert _cycle({"BTCUSDT": _tick()}, [row("BTCUSDT", "CRYPTO", 1)], mode="LIVE") == []
 

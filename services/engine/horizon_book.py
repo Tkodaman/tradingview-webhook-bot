@@ -168,6 +168,8 @@ class HorizonBook:
             have = {p["symbol"] for p in self.open}
             cands = []
             for r in rows or []:
+                if not isinstance(r, dict):
+                    continue
                 tags = eligible(r)
                 m = str(r.get("market") or "").upper()
                 if not tags or m not in ("CRYPTO", "NASDAQ") or r["symbol"] in have:

@@ -12,6 +12,14 @@ PODIUM_PER_MARKET = 4           # yalnız router podyumu: market başına ilk 4 
 ALLOWED_MARKETS = ("CRYPTO", "NASDAQ")      # BIST ve Binance TR (elle alınan, bot sahiplenir) bu motorun kapsamı DIŞINDA
 
 
+def matrix_rows(result):
+    """Router çıktısı sözlük ({'matrix': [...], 'grouped': ...}) ya da düz liste olabilir. Motor eskiden sözlüğü liste sanıp ANAHTARLAR (str) üzerinde
+    dönüyordu: podyum/inisiyatif adayı hiç bulunmadı, motor işlem üretmedi (23 Eki 2026 canlı ölçüm: podyum n=0, inisiyatif n=0)."""
+    if isinstance(result, dict):
+        result = result.get("matrix")
+    return [r for r in (result or []) if isinstance(r, dict)]
+
+
 def futures_symbol(symbol: str) -> str:
     """BTCUSDT -> BTC/USDT:USDT (ccxt doğrusal vadeli sembolü). Eskiden 'BTC/USDT' (spot) gönderiliyordu: fetchFundingRate NotSupported
     verip sessizce yutuluyordu, short-squeeze radarı hiç çalışmıyordu."""
@@ -158,7 +166,7 @@ class AutonomousEngine:
         matrix_results = []
         try:
             from routers.market_router import get_live_buy_sell_wait_matrix
-            matrix_results = await get_live_buy_sell_wait_matrix()
+            matrix_results = matrix_rows(await get_live_buy_sell_wait_matrix())
             # Konseyin en yüksek puan (WMA) verdigi siralamayi cikar
             # Adaylar YALNIZ router podyumu (dinamik hedef listesi: market başına ilk 4). Eskiden tüm evren sırayla taranıyordu ve
             # filtreyi geçen her sembol kâğıt kotasını dolduruyordu (podyum kalitesini atlayarak).
