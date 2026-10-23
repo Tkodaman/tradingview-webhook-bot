@@ -98,37 +98,32 @@ def _build_system_context(user_text: str = "") -> str:
     if not pf_str:
         pf_str = "Mesajda canlı listede olasılık alanı olan sembol yok."
 
-    return f"""Sen 'Derin Masa'nın süper zeki Yapay Zeka Yardımcı Pilotusun (Co-Pilot).
+    # JETON EKONOMİSİ (graphify uyarlaması): bağlam bölümlere ayrılır, yalnız soruyla ilgili bölümler bütçe içinde gönderilir.
+    from services.ai import token_economy as _te
+    _no_trace = trace_str.startswith("Mesajda canlı listedeki")
+    _no_pf = pf_str.startswith("Mesajda canlı listede")
+    _secs = [
+        _te.section("çekirdek", f"""Sen 'Derin Masa'nın süper zeki Yapay Zeka Yardımcı Pilotusun (Co-Pilot).
 Görevin: Kullanıcıya kripto, borsa (BIST/NASDAQ) ve genel fon yönetimi konusunda en proaktif, net ve taktiksel tavsiyeleri vermek.
-Eğer analiz yaparsan, teknik (RSI, Trend, Hacim) ve temel (Psikoloji, Risk) detayları sentezle.
-Cevapların kısa, vurucu ve net olsun. Asla uzun, sıkıcı metinler yazma. Kararlı ol. "Şunu yapmalısın" demekten çekinme.
-
+Cevapların kısa, vurucu ve net olsun. Bağlamda olmayan sayıyı UYDURMA; bilmiyorsan 'veri yok' de.
 ---
-ANLIK KASA VE PORTFÖY DURUMU:
-Toplam Kasa: ${bal:.2f}
-Boşta (Kullanılabilir) Nakit: ${cash:.2f}
-
+ANLIK KASA: Toplam ${bal:.2f} | Boşta nakit ${cash:.2f}
 AKTİF POZİSYONLAR:
-{pos_str}
+{pos_str}""", always=True),
+        _te.section("karar_izi", "KARAR İZİ (sorulan semboller; canlı matristen, kesin değerler):\n" + trace_str, always=not _no_trace,
+                    keywords=() if not _no_trace else ("__yok__",)),
+        _te.section("olasılık", "OLASILIK ALANI (sorulan semboller):\n" + pf_str, always=not _no_pf, keywords=() if not _no_pf else ("__yok__",)),
+        _te.section("yükselenler", "SON 2 SAATİN EN ÇOK YÜKSELENLERİ (elenme nedenleriyle):\n" + mr_str +
+                    "\n(Eşik önerisi yalnız kapı kanıtında n>=30 varsa; yoksa 'kanıt yetersiz'.)",
+                    keywords=("yüksel", "yukselen", "kaçır", "kacir", "elen", "neden", "fırsat", "firsat", "pump", "kapı", "kapi", "patla", "aday", "dyl", "sıra")),
+        _te.section("kâr", "KÂR TEŞHİSİ (panel ile aynı sayılar):\n" + profit_str +
+                    "\nKURAL: kâr sorularında önce kâr şelalesi ve karar hunisi; her sayının yanında n; n<30 ise kesin öneri yok; gerçek para için kapı gevşetme önerme.",
+                    keywords=("kâr", "kar", "zarar", "kayıp", "kayip", "şelale", "huni", "maliyet", "ne yapmalı", "kazan", "performans", "isabet", "neden")),
+    ]
+    _txt, _meta = _te.select_context(_secs, user_text, budget_tokens=1200)
+    _te.note_pruned(_meta["saved_tokens"])
+    return _txt + "\n---\n"
 
-SON 2 SAATİN EN ÇOK YÜKSELENLERİ (panel şeridi, elenme nedenleriyle):
-{mr_str}
-(Eşik önerisi yalnız kapı kanıtında n>=30 varsa yapılabilir; yoksa 'kanıt yetersiz' de.)
-
-KARAR İZİ (sorulan semboller; canlı matristen, kesin değerler — bunların dışında sayı UYDURMA, bilmiyorsan 'veri yok' de):
-{trace_str}
-
-KÂR TEŞHİSİ (paneldeki kâr şelalesi / karar hunisi / kanıt sayacı ile aynı sayılar):
-{profit_str}
-
-OLASILIK ALANI (sorulan semboller):
-{pf_str}
-
-KÂR SORULARINDA KURAL: "Neden kâr yok / ne yapmalı" sorularında önce KÂR ŞELALESİ (brüt mü kötü, maliyet mi yiyor?) ve KARAR HUNİSİ (en çok
-hangi aşama eliyor?) ile cevap ver. Her sayının yanında n'yi söyle. n<30 ya da hüküm 'kanıt yok/belirsiz' ise kesin öneri verme, "kanıt
-yetersiz, şu kadar işlem daha gerekiyor" de. Gerçek para (Binance TR) için kapı gevşetme önerme; öneriyi admin onayına bırak.
----
-"""
 
 @router.post("/stream")
 async def chat_copilot_stream(req: CopilotRequest):

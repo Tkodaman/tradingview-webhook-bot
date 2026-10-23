@@ -445,6 +445,13 @@ def get_initiative():
     return il.status(list(ltm.trade_history or []))
 
 
+@router.get("/engine/token-economy")
+def get_token_economy():
+    """JETON EKONOMİSİ: çağıran modül başına tahmini LLM girdi/çıktı jetonu, önbellek isabeti, bağlam budamasının kazandırdığı jeton."""
+    from services.ai import token_economy as te
+    return te.report()
+
+
 @router.get("/engine/horizon-book")
 def get_horizon_book():
     """UFUKLU OTONOM DEFTER (yalnız kâğıt; Binance global + NASDAQ): açık pozisyonlar, günlük/haftalık/aylık planlar, ufuk bazında karne."""

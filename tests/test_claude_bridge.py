@@ -26,6 +26,8 @@ def ok(name, cond, extra=""):
 
 
 def fresh():
+    from services.ai import token_economy as _te
+    _te._cache.clear()                     # yanıt önbelleği senaryolar arasında taşınmasın (her senaryo gerçek çağrıyı sınar)
     a = ca.ClaudeAgentService()
     a._min_interval = 0.0
     return a
@@ -107,6 +109,8 @@ ok("zaman aşımında sıradaki anahtar yanıtlar", a.chat("x") == "ok" and seq[
 a = fresh(); a._post = lambda *x, **k: reply("y", 11)
 a.chat("x")
 st = json.dumps(a.status(), ensure_ascii=False)
+a._post = lambda *x, **k: (_ for _ in ()).throw(AssertionError("önbellek isabetinde API çağrılmamalı"))
+ok("aynı istem 10 dk içinde önbellekten (yeniden faturalanmaz)", a.chat("x") == "y")
 ok("kullanılan jeton sayılır", sum(k["tokens"] for k in a.status()["keys"]) == 11)
 ok("durum çıktısında anahtar metni YOK", not any(s in st for s in ("KEY-ONE", "KEY-TWO", "KEY-THREE", "secret")), st)
 

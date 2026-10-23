@@ -178,6 +178,11 @@ class ClaudeAgentService:
         Dönüş: yanıt metni | '[CLAUDE_OFFLINE]' | '[CLAUDE_ERROR] ...'."""
         if not self._slots and not self._fallback:
             return "[CLAUDE_OFFLINE]"
+        from services.ai import token_economy as _te      # jeton ekonomisi: önbellek + sayaç (graphify uyarlaması)
+        _hit = _te.cache_get(messages, max_tokens)
+        if _hit is not None:
+            _te.meter(messages, _hit, cached=True)
+            return _hit
         elapsed = time.time() - self._last_call
         if elapsed < self._min_interval:
             time.sleep(self._min_interval - elapsed)
@@ -196,7 +201,10 @@ class ClaudeAgentService:
             out = self._fallback_chat(msgs, max_tokens)
         if out is None:
             self.last_provider = "yok"
+            _te.meter(msgs, None)
             return "[CLAUDE_ERROR] tüm anahtarlar beklemede/hatalı" + (f" ({self.last_error})" if self.last_error else "")
+        _te.cache_put(messages, max_tokens, out)
+        _te.meter(msgs, out)
         return out
 
     def chat(self, user_message: str, system_prompt: Optional[str] = None, max_tokens: int = 1024) -> str:
