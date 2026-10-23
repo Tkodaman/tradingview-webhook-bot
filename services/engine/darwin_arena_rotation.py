@@ -92,7 +92,8 @@ EXPLORE_MIN_HIT = 0.30                                  # grubun son 12 kapanı�
 EXPLORE_FULL_HIT = 0.45                                 # bunun üstünde (veya kanıt yokken) tam keşif; arası yarım
 REENTRY_COOLDOWN_S = 1800                               # kaybeden sembol 30 dk tekrar seçilmez
 EVOLVE_MIN_SAMPLES = 16
-EVOLVE_WINDOW = 60
+EVOLVE_WINDOW = 600                                    # çok günlük pencere (kanıt kapısı >=3 gün ister); eskiden 60 satır
+EVIDENCE_MIN_CLUSTERS, EVIDENCE_MIN_DAYS = 30, 3       # proje kanıt kuralı: sembol-gün kümesi >=30 ve >=3 gün
 GENE_STEP = 0.04
 GENE_MIN, GENE_MAX = 0.4, 2.5
 # DOLDURMA (kullanıcı kararı 2026-10-16): gölge arena TEST alanıdır; elit+keşif seçimi gölge kotasını (shadow_quota_*) doldurmuyorsa
@@ -126,6 +127,8 @@ RACES_KEEP = 600
 RANKERS = ("ROUTER", "RS", "SQUEEZE", "MICRO", "CATALYST_FIRST", "RANDOM")
 RANK_TOP = {"CRYPTO": 4, "NASDAQ": 4, "BIST": 2}
 STALE_TICK_S = 600
+STALE_TICK_CRYPTO_S = 60                                # kripto girişinde tik en fazla bu kadar eski (23 Eki: LUMIA -%15 bayat girişten/geç dolumdan şüphelendi); canlı matris ~6 sn yaşında
+SL_GAP_CAP_PCT = 1.0                                    # gözlenen tik stoptan bu kadar fazla aşağıdaysa dolum stop - bu kadar (stop-market kayması); ham boşluk gap_raw_pct'te saklanır
 # Açılış ısınma kapısı: matris yenileyici ilk yayını >=40 sn sonra yapar; köprü boşken dalga atılırsa arena momentum ödüllü yedek yola düşer.
 BOOT_MIN_S = 180                                        # açılıştan sonra en az bu kadar izle (tick/XR/kalıcılık serisi dolsun)
 BOOT_MAX_WAIT_S = 900                                   # köprü hâlâ boşsa bundan sonra eski davranışla devam (döngü kilitlenmez)
@@ -251,6 +254,37 @@ def _append_jsonl(path: str, rows: List[Dict[str, Any]]) -> None:
         logger.warning(f"[ARENA] salt-ekleme kaydı yazılamadı ({os.path.basename(path)}): {e}")
 
 
+def _cluster_evidence(pairs: List[tuple], trials: int) -> Dict[str, Any]:
+    """KANIT KAPISI. pairs = (x, y, sembol, gün). x medyanından yüksek/düşük iki grubun (sembol-gün kümesi başına ortalama y)
+    farkı + Welch t. ok = küme>=30 ve gün>=3 ve |t| >= deneme barajı (trial_bar). Satır t'si değil küme t'si: aynı sembolün aynı
+    gündeki satırları bağımsız sayılmaz. 23 Eki 2026 denetimi: eski kural (60 satır medyan bölmesi |fark|>=0,10) rastgele özelliği %68 geçiriyordu."""
+    from services.engine import trial_bar as _tb
+    out = {"edge": 0.0, "t": None, "clusters": 0, "days": 0, "required_t": _tb.required_t(trials), "ok": False}
+    pts = [(float(x), float(y), s, d) for x, y, s, d in pairs if x is not None and y is not None]
+    if len(pts) < 8:
+        return out
+    med = statistics.median(p[0] for p in pts)
+    side: Dict[bool, Dict[tuple, List[float]]] = {True: {}, False: {}}
+    for x, y, s, d in pts:
+        side[x > med].setdefault((s, d), []).append(y)
+    hi = [statistics.fmean(v) for v in side[True].values()]
+    lo = [statistics.fmean(v) for v in side[False].values()]
+    out["clusters"] = len(hi) + len(lo)
+    out["days"] = len({p[3] for p in pts})
+    if len(hi) < 3 or len(lo) < 3:
+        return out
+    edge = statistics.fmean(hi) - statistics.fmean(lo)
+    se = (statistics.variance(hi) / len(hi) + statistics.variance(lo) / len(lo)) ** 0.5
+    t = (edge / se) if se > 1e-12 else (99.0 if edge > 0 else -99.0 if edge < 0 else 0.0)
+    out.update(edge=edge, t=round(t, 2))
+    out["ok"] = bool(out["clusters"] >= EVIDENCE_MIN_CLUSTERS and out["days"] >= EVIDENCE_MIN_DAYS and abs(t) >= out["required_t"])
+    return out
+
+
+def _pick_key(p: Dict[str, Any]) -> tuple:
+    return (str(p.get("symbol") or p.get("id")), int(_f(p.get("opened_ts")) // 86400))
+
+
 def _read_json(path: str, default: Any) -> Any:
     try:
         if os.path.exists(path):
@@ -276,6 +310,7 @@ class DarwinArenaRotation:
         self.data_dir = data_dir or os.path.join(os.getcwd(), "data")
         self.ss_dir = os.path.join(self.data_dir, "darwin_arena_ss")
         self.picks_file = os.path.join(self.data_dir, "darwin_arena_picks.json")
+        self.evidence_gate = True              # üretimde HER ZAMAN açık; yalnız bonus/ceza yazım mekanizmasını sahte verilerle sınayan testler kapatır
         self.closed_log = os.path.join(self.data_dir, "darwin_arena_closed.jsonl")
         self.races_log = os.path.join(self.data_dir, "darwin_policy_race_log.jsonl")
         self.pumps_log = os.path.join(self.data_dir, "darwin_missed_pumps_log.jsonl")
@@ -516,7 +551,7 @@ class DarwinArenaRotation:
                 if len(_base) > 2 and _base.endswith("B") and _base[:-1] in stock_syms:
                     continue
             ts = t.get("last_updated_ts")
-            if ts and now - _f(ts) > STALE_TICK_S:
+            if ts and now - _f(ts) > (STALE_TICK_CRYPTO_S if g == "CRYPTO" else STALE_TICK_S):
                 continue                      # bayat veri ile seçim yapma
             if t.get("is_open") is False or not self._is_open(sym, g):
                 continue                      # kapalı piyasa çöp veri üretir
@@ -864,6 +899,7 @@ class DarwinArenaRotation:
                     "trail_pct": lv["trail_pct"],
                     "trail_arm_pct": lv["trail_arm_pct"], "stop_pct": -lv["sl_pct"],
                     "opened_ts": now, "shadow_opened": bool(shadow_ok), "council": self._regime(),
+                    "tick_age_s": (round(now - _f(t.get("last_updated_ts")), 1) if t and t.get("last_updated_ts") else None),
                 }
                 picks.append(pick)
                 self._start_race(pick, now)
@@ -1034,6 +1070,15 @@ class DarwinArenaRotation:
                     p["peak"], p["trough"] = max(p["peak"], px), min(p["trough"], px)
                     pnl = (px / e - 1.0) * 100.0
                     peak_pnl = (p["peak"] / e - 1.0) * 100.0
+                    # zaman damgalı yol kaydı: erken takip kapısı ve ufuk sınaması için (mfe_5/15/30 = ilk N dk içindeki en yüksek getiri)
+                    amin = age / 60.0
+                    for w in (5, 15, 30):
+                        if amin <= w:
+                            p[f"mfe_{w}"] = round(max(p.get(f"mfe_{w}", pnl), pnl), 3)
+                    if px >= p["peak"]:
+                        p["t_mfe_min"] = round(amin, 1)
+                    if px <= p["trough"]:
+                        p["t_mae_min"] = round(amin, 1)
                     self._dynamic_step(p, t, px, now)
                     if peak_pnl >= p["trail_arm_pct"]:               # iz sürücü kurulur
                         p["stop_pct"] = max(p["stop_pct"], peak_pnl - p["trail_pct"], 0.1)
@@ -1240,6 +1285,10 @@ class DarwinArenaRotation:
         for p in rows:
             by.setdefault(str(p["symbol"]).upper(), []).append(p)
         winners, toxic = {}, {}
+        # KANIT KAPISI: sembolün dünkü sonucu bugünkünü öngörüyor mu? (23 Eki: kayıp ertesi güne taşınmıyor r=-0,03, kara liste t=+3,15 TERS)
+        # Kapı geçmezse boş doküman yazılır: eski bonus/cezalar da kalmaz.
+        if self.evidence_gate and not self._symbol_persistence()["ok"]:
+            by = {}
         for sym, rs in by.items():
             if len(rs) < min_n:
                 continue
@@ -1263,6 +1312,28 @@ class DarwinArenaRotation:
         except Exception as e:
             logger.warning(f"[ARENA WEIGHTS] yazılamadı: {e}")
             return False
+
+    def _symbol_persistence(self) -> Dict[str, Any]:
+        """x = sembolün önceki günkü küme ortalaması, y = ertesi günkü; çok günlü kayıttan (kırpılmamış jsonl varsa) okunur."""
+        rows = [p for p in self.closed_picks if p.get("learn", True) and not p.get("flash_slot")]
+        try:
+            if os.path.exists(self.closed_log):
+                with open(self.closed_log, "r", encoding="utf-8") as fh:
+                    rows = [r for r in (json.loads(x) for x in fh if x.strip()) if r.get("learn", True) and not r.get("flash_slot")]
+        except Exception:
+            pass
+        cl: Dict[tuple, List[float]] = {}
+        for p in rows:
+            v = p.get("alpha_pct") if p.get("alpha_pct") is not None else p.get("net_pct")
+            if v is not None:
+                cl.setdefault(_pick_key(p), []).append(float(v))
+        mean = {k: statistics.fmean(v) for k, v in cl.items()}
+        pairs = []
+        for (s, d), y in mean.items():
+            prev = [mean[(s, dd)] for dd in range(d - 1, d - 4, -1) if (s, dd) in mean]
+            if prev:
+                pairs.append((prev[0], y, s, d))
+        return _cluster_evidence(pairs, 2)
 
     def _dynamic_step(self, p: Dict[str, Any], tick: Dict[str, Any], px: float, now: float) -> None:
         """Canlı pozisyonla AYNI dinamik çıkış kuralı (SL yalnız sıkılaşır; TP uyarlanır). Girdi yoksa kural atlanır."""
@@ -1312,6 +1383,12 @@ class DarwinArenaRotation:
         from core.markets import get_profile
         e = p["entry"]
         pnl = ((px / e - 1.0) * 100.0) if px > 0 else 0.0
+        gap_raw = None
+        if outcome == "SL" and px > 0:
+            floor = _f(p.get("stop_pct"), -_f(p.get("sl_pct"))) - SL_GAP_CAP_PCT
+            if pnl < floor:                                   # tek tikte aşırı boşluk: gerçek stop emri bu kadar kaymaz (LUMIA -14,6 -> ~-6)
+                gap_raw, pnl = round(pnl, 3), floor
+                px = e * (1.0 + floor / 100.0)
         cost = get_profile(p["group"]).round_trip_cost_pct
         net = pnl - cost
         ref = self.cycle_refs.get(p["cycle_id"], {}).get(p["group"], {})
@@ -1332,6 +1409,8 @@ class DarwinArenaRotation:
                     "alpha_pct": alpha, "win": bool(win), "learn": outcome not in ("NO_DATA", "NO_MOVEMENT"),
                     "mfe_pct": round((p["peak"] / e - 1.0) * 100.0, 3),
                     "mae_pct": round((p["trough"] / e - 1.0) * 100.0, 3)})
+        if gap_raw is not None:
+            row["gap_raw_pct"] = gap_raw
         row["btc_ret_pct"] = self._btc_ret(p, ticks)
         row["autopsy"] = self._autopsy(row) if (row["learn"] and not win) else []
         if outcome == "SL" or (outcome != "NO_DATA" and not win and net < 0):
@@ -1436,22 +1515,19 @@ class DarwinArenaRotation:
     # ------------------------------------------------------------------ evrim
     def _maybe_evolve(self) -> Optional[Dict[str, Any]]:
         learn = [p for p in self.closed_picks if p.get("learn", True) and not p.get("fill")]
-        if len(learn) - int(self.state.get("last_evolved_closed_n", 0)) < 8 or len(learn) < EVOLVE_MIN_SAMPLES:
+        # sayaç kapanış ZAMANINA bağlı: liste CLOSED_KEEP'te kırpılınca eski sayı tabanlı sayaç eksiye düşüp evrimi dondurmuştu (22 Eki 2026)
+        last = _f(self.state.get("last_evolved_ts"))
+        fresh = sum(1 for p in learn if _f(p.get("closed_ts")) > last)
+        if fresh < 8 or len(learn) < EVOLVE_MIN_SAMPLES:
             return None
         return self.evolve()
 
     @staticmethod
-    def _edge(rows: List[Dict[str, Any]], getter: Callable[[Dict[str, Any]], Optional[float]]) -> float:
-        pairs = [(getter(r), r.get("alpha_pct") if r.get("alpha_pct") is not None else r["net_pct"]) for r in rows]
-        pairs = [(a, b) for a, b in pairs if a is not None]
-        if len(pairs) < 8:
-            return 0.0
-        med = statistics.median(a for a, _ in pairs)
-        hi = [b for a, b in pairs if a > med]
-        lo = [b for a, b in pairs if a <= med]
-        if len(hi) < 3 or len(lo) < 3:
-            return 0.0
-        return statistics.fmean(hi) - statistics.fmean(lo)
+    def _edge(rows: List[Dict[str, Any]], getter: Callable[[Dict[str, Any]], Optional[float]], trials: int = 6) -> float:
+        """Kanıt kapısından (küme>=30, gün>=3, t>=deneme barajı) geçmeyen özellik için 0.0: gen/ağırlık oynamaz."""
+        pairs = [(getter(r), r.get("alpha_pct") if r.get("alpha_pct") is not None else r["net_pct"], *_pick_key(r)) for r in rows]
+        ev = _cluster_evidence(pairs, trials)
+        return ev["edge"] if ev["ok"] else 0.0
 
     def evolve(self) -> Dict[str, Any]:
         with self._lock:
@@ -1463,7 +1539,7 @@ class DarwinArenaRotation:
             for comp, _ in genetic_comps.items():
                 gname = GENE_OF_COMPONENT[comp]
                 # imzalı katkı: gen çarpanı bileşenle aynı yönde ölçeklediği için bileşen değeri yeterli
-                edge = self._edge(learn, lambda r, c=comp: r.get("components", {}).get(c))
+                edge = self._edge(learn, lambda r, c=comp: r.get("components", {}).get(c), trials=5 + len(self.providers))
                 if abs(edge) >= 0.10:
                     genes[gname] = round(_clip(genes[gname] * (1 + GENE_STEP * (1 if edge > 0 else -1)),
                                                GENE_MIN, GENE_MAX), 4)
@@ -1474,7 +1550,7 @@ class DarwinArenaRotation:
             w = self.state.setdefault("ext_weights", {})
             wchanges = {}
             for name in list(self.providers):
-                edge = self._edge(learn, lambda r, n=name: (r.get("signals") or {}).get(n))
+                edge = self._edge(learn, lambda r, n=name: (r.get("signals") or {}).get(n), trials=5 + len(self.providers))
                 if abs(edge) >= 0.10:
                     old = _f(w.get(name), 1.0)
                     new = round(_clip(old * (1 + GENE_STEP * (1 if edge > 0 else -1)), 0.0, 2.5), 4)
@@ -1485,6 +1561,7 @@ class DarwinArenaRotation:
             self._write_genes(genes, win_rate)
             self.state["evolutions"] = int(self.state.get("evolutions", 0)) + 1
             self.state["last_evolved_closed_n"] = len([p for p in self.closed_picks if p.get("learn", True) and not p.get("fill")])
+            self.state["last_evolved_ts"] = max([_f(p.get("closed_ts")) for p in learn] + [0.0])
             res = {"gene_changes": changes, "provider_weight_changes": wchanges,
                    "samples": len(learn), "win_rate_pct": round(win_rate, 2)}
             logger.info(f"🧬 [ARENA EVOLUTION] {res}")

@@ -89,8 +89,18 @@ def test_run_cycle_records_both_arms_without_changing_picks():
         DC.record_cycle = DC_record
     assert [p["symbol"] for p in base["picks"]] == [p["symbol"] for p in again["picks"]], "kontrol kolu seçimi değiştirmez (çökse bile)"
     rows = [json.loads(x) for x in open(os.path.join(d, DC.CYCLES_FILE), encoding="utf-8")]
-    assert len(rows) == 1 and rows[0]["actual"] and rows[0]["control"], rows
+    assert len(rows) == 1 and rows[0]["actual"] and rows[0]["control"] and rows[0]["random"], rows
     assert not os.path.exists(os.path.join(d2, DC.CYCLES_FILE)), "çöken kayıt dosya bırakmaz"
+
+
+def test_random_arm_is_seeded_tier_stratified_and_not_a_copy():
+    cands = {"CRYPTO": [{"symbol": f"C{i}", "tier": 2 if i < 3 else 1, "score": 100 - i, "tick": {}} for i in range(12)]}
+    r1 = DC.random_ranked(cands, "CYC-1")["CRYPTO"]
+    r2 = DC.random_ranked(cands, "CYC-1")["CRYPTO"]
+    r3 = DC.random_ranked(cands, "CYC-2")["CRYPTO"]
+    assert [x["symbol"] for x in r1] == [x["symbol"] for x in r2], "aynı dalga kimliği = aynı sıra (tekrarlanabilir)"
+    assert {x["symbol"] for x in r1[:3]} == {"C0", "C1", "C2"}, "rütbe katmanı korunur"
+    assert [x["symbol"] for x in r1] != [x["symbol"] for x in cands["CRYPTO"]] or [x["symbol"] for x in r3] != [x["symbol"] for x in cands["CRYPTO"]], "puan sırasının kopyası olmamalı"
 
 
 def _cyc(i, day, actual, control, t0=1_800_000_000):

@@ -123,6 +123,7 @@ a2 = R.DarwinArenaRotation(data_dir=tempfile.mkdtemp())
 T0 = 1_800_000_000.0
 def cp(sym, win, alpha, net=1.0, ts=T0 - 600):
     return {"symbol": sym, "group": "CRYPTO", "win": win, "alpha_pct": alpha, "net_pct": net, "learn": True, "closed_ts": ts}
+a2.evidence_gate = False        # yazım mekanizması testi (kanıt kapısı test_arena_rotation'da sınanır)
 a2.closed_picks = [cp("WINUSDT", True, 1.2) for _ in range(5)] + [cp("LOSEUSDT", False, -1.5, -1.0) for _ in range(4)] \
     + [cp("FEWUSDT", True, 2.0) for _ in range(2)] + [cp("OLDUSDT", True, 2.0, ts=T0 - 9 * 3600) for _ in range(5)] \
     + [cp("MIXUSDT", True, 1.0), cp("MIXUSDT", False, -1.0), cp("MIXUSDT", False, -1.0)]

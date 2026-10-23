@@ -200,6 +200,7 @@ from services.engine import darwin_arena_rotation as R
 d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "data"))
 a = R.DarwinArenaRotation(data_dir=os.path.join(d, "data"))
 T0 = time.time()
+a.evidence_gate = False         # okuma yolu testi (kanıt kapısı test_arena_rotation'da sınanır)
 a.closed_picks = [{"symbol": "AAAUSDT", "group": "CRYPTO", "win": True, "alpha_pct": 1.0, "net_pct": 1.0, "learn": True, "closed_ts": T0 - 60} for _ in range(6)]
 assert a._export_learned_weights(T0)
 cwd = os.getcwd(); os.chdir(d)

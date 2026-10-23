@@ -65,6 +65,22 @@ def control_ranked(ranked: Dict[str, List[Dict[str, Any]]], boost_of: Callable[[
     return out
 
 
+def random_ranked(ranked: Dict[str, List[Dict[str, Any]]], cycle_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """SAF: TABAKALI RASTGELE kol (23 Eki 2026). Öğrenilmiş puanı çıkarmak yetmedi: 152 dalganın 150'sinde kontrol = aktif (kota >= aday ya da tier
+    sıralaması baskın). Burada aynı adaylar, rütbe (tier) katmanı korunarak ama katman İÇİ sıra tohumlu rastgele; asıl soru 'öğrenme/puan
+    rastgeleden iyi mi'. Tohum dalga kimliği: tekrarlanabilir."""
+    import zlib
+    import random
+    rng = random.Random(zlib.crc32(str(cycle_id).encode()))
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for g, lst in ranked.items():
+        new = list(lst)
+        rng.shuffle(new)
+        new.sort(key=lambda r: r.get("tier", 2), reverse=True)        # kararlı sıralama: katman korunur, katman içi karışık
+        out[g] = new
+    return out
+
+
 def _arm(lst: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"s": r.get("symbol"), "g": r.get("group"), "px": _f((r.get("tick") or {}).get("price")), "t": r.get("tier"), "sc": r.get("score")} for r in lst]
 
@@ -83,9 +99,11 @@ def record_cycle(arena: Any, ranked: Dict[str, List[Dict[str, Any]]], actual: Li
         return _f(row.get("darwin_boost"))
 
     ctl = arena._select(control_ranked(ranked, boost_of), quota)
+    rnd = arena._select(random_ranked(ranked, cycle_id), quota)
     if not actual and not ctl:
         return None
-    rec = {"ts": round(now, 1), "id": cycle_id, "kind": kind, "actual": _arm(actual), "control": _arm(ctl), "boost_missing": miss[0]}
+    rec = {"ts": round(now, 1), "id": cycle_id, "kind": kind, "actual": _arm(actual), "control": _arm(ctl), "random": _arm(rnd),
+           "boost_missing": miss[0]}
     path = os.path.join(arena.data_dir, CYCLES_FILE)
     with _lock:
         os.makedirs(arena.data_dir, exist_ok=True)
@@ -137,7 +155,7 @@ def label_pending(data_dir: str, now: Optional[float] = None, fetch: Optional[Ca
         for c in cycles:
             if c["ts"] + SETTLE_S > now:
                 continue
-            for arm in ("actual", "control"):
+            for arm in ("actual", "control", "random"):
                 for p in c.get(arm, []):
                     if p.get("g") != "CRYPTO" or p.get("px", 0) <= 0:
                         continue
@@ -176,7 +194,7 @@ def _t_stat(xs: List[float]) -> Optional[float]:
     return statistics.fmean(xs) / (sd / math.sqrt(len(xs))) if sd > 0 else None
 
 
-def evaluate(cycles: List[Dict[str, Any]], labels: Dict[str, List[Any]]) -> Dict[str, Any]:
+def evaluate(cycles: List[Dict[str, Any]], labels: Dict[str, List[Any]], ref: str = "control") -> Dict[str, Any]:
     """SAF: eşleşmiş kıyas. Yalnız her iki kolun da KRİPTO seçimleri etiketlenmiş ve seçimleri FARKLI olan dalgalar karara girer."""
     from services.engine.trial_bar import required_t
     need = required_t(2)
@@ -196,9 +214,9 @@ def evaluate(cycles: List[Dict[str, Any]], labels: Dict[str, List[Any]]) -> Dict
                 if lab and lab[0] != "?":
                     out[p["s"]] = float(lab[1])
             return out
-        a, k = nets("actual"), nets("control")
+        a, k = nets("actual"), nets(ref)
         sa = {p["s"] for p in c.get("actual", []) if p.get("g") == "CRYPTO"}
-        sk = {p["s"] for p in c.get("control", []) if p.get("g") == "CRYPTO"}
+        sk = {p["s"] for p in c.get(ref, []) if p.get("g") == "CRYPTO"}
         if not sa and not sk:
             continue
         if len(a) != len(sa) or len(k) != len(sk):
@@ -241,6 +259,8 @@ def report(data_dir: str) -> Dict[str, Any]:
     with _lock:
         cycles, labels = _read_cycles(data_dir), _read_labels(data_dir)
     rep = evaluate(cycles, labels)
+    rnd = evaluate([c for c in cycles if "random" in c], labels, "random")
+    rep["rastgele_kol"] = {k: rnd.get(k) for k in ("labeled_cycles", "diff_cycles", "days", "overlap_pct", "aktif_net", "kontrol_net", "fark_net", "t", "need_t", "verdict", "why")}
     rep["recorded_cycles"] = len(cycles)
     rep["mode"] = "GÖLGE (hiçbir işlemi değiştirmez; dondurma kararı kullanıcınındır)"
     return rep

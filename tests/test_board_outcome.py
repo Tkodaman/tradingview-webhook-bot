@@ -186,9 +186,9 @@ def lab(phase, outs, persist="<2dk", runway="3-5", sess="abd", tape="NEUTRAL", p
     return rows
 
 
-good_l = lab("ACCUMULATION", ["TP"] * 24 + ["SL"] * 6)            # %80 isabet
-bad_l = lab("CONTINUATION", ["SL"] * 28 + ["TP"] * 2)             # %7 isabet
-mid_l = lab("PULLBACK", ["TP"] * 11 + ["SL"] * 19)                # ~%37: başabaş (35.5) civarı = belirsiz
+good_l = lab("ACCUMULATION", ["TP"] * 24 + ["SL"] * 6, step=10800)            # %80 isabet
+bad_l = lab("CONTINUATION", ["SL"] * 28 + ["TP"] * 2, step=10800)             # %7 isabet
+mid_l = lab("PULLBACK", ["TP"] * 11 + ["SL"] * 19, step=10800)                # ~%37: başabaş (35.5) civarı = belirsiz
 adj, ev = BL.learn_cells(good_l + bad_l + mid_l)
 ok("kanıtlı iyi hücre +2", adj.get("phase=ACCUMULATION") == BL.ADJ_GOOD)
 ok("kanıtlı kötü hücre -3", adj.get("phase=CONTINUATION") == BL.ADJ_BAD)
@@ -201,7 +201,11 @@ adj_e, ev_e = BL.learn_cells(episode)
 ok("tek olay hücresi (3 saat/1 gün) ayar almaz", "phase=PANIC_DUMP" not in adj_e and "phase=PANIC_DUMP" in ev_e["thin_cells"])
 spread = lab("PANIC_DUMP", ["TP"] * 72, step=3600 * 1.0)               # 72 saat, 3 gün: aynı satırlar bağımsız yayılınca geçerli
 adj_s, ev_s = BL.learn_cells(spread)
-ok("aynı kanıt 8+ saate/2+ güne yayılınca ayar alır", adj_s.get("phase=PANIC_DUMP") == BL.ADJ_GOOD and ev_s["cells"]["phase=PANIC_DUMP"]["days"] >= 2)
+ok("aynı kanıt 8+ saate/2+ güne yayılınca ayar alır", adj_s.get("phase=PANIC_DUMP") == BL.ADJ_GOOD and ev_s["cells"]["phase=PANIC_DUMP"]["days"] >= 3)
+thin3 = lab("PANIC_DUMP", ["TP"] * 72, step=3600.0 * 0.5)               # 36 saat, 2 gün: kanıt kapısı (>=3 gün) geçmez
+ok("2 güne yayılan kanıt ayar almaz (>=3 gün + küme t kapısı)", "phase=PANIC_DUMP" not in BL.learn_cells(thin3)[0])
+rng_rows = lab("NOISE", ["TP", "SL"] * 36, step=3600.0)               # 72 satır/3 gün ama sonuçlar dönüşümlü: küme t barajı geçmez
+ok("gürültü hücresi (küme t < baraj) ayar almaz", "phase=NOISE" not in BL.learn_cells(rng_rows)[0])
 adj3, _ = BL.learn_cells(lab("X", ["SL"] * 40, runway="?"))
 ok("ölçülemeyen ('?') hücre ayar almaz", not any(k.endswith("=?") for k in adj3) and "phase=X" in adj3)
 ok("hücre puanı toplamı sınırlı [-6,+4]", BL.cell_points({"phase": "A", "persist": "B", "runway": "C", "sess": "D", "tape": "E"},

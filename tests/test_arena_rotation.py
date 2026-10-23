@@ -210,6 +210,48 @@ def test_closed_picks_survive_trim_in_append_only_log():
         R.CLOSED_KEEP = keep
 
 
+def test_path_log_tick_age_and_sl_gap_cap():
+    """mfe_5/15/30 + t_mfe/t_mae + giriş tik yaşı kaydı; SL dolumu stop - SL_GAP_CAP_PCT ile sınırlı, ham boşluk saklanır."""
+    a, _ = fresh()
+    u, p = _one(a)
+    assert "tick_age_s" in p
+    up = {k: dict(v) for k, v in u.items()}
+    up["X1USDT"]["price"] = 100.3
+    assert not a.track(up, NOW + 120)
+    q = a.open_picks[0]
+    assert q["mfe_5"] == 0.3 and q["mfe_15"] == 0.3 and q["mfe_30"] == 0.3 and q["t_mfe_min"] == 2.0
+    dn = {k: dict(v) for k, v in u.items()}
+    dn["X1USDT"]["price"] = 100 * (1 - p["sl_pct"] / 100 - 0.10)      # stoptan %10 aşağı: tek tik boşluğu
+    done = a.track(dn, NOW + 600)
+    assert done and done[0]["outcome"] == "SL" and done[0].get("gap_raw_pct") is not None
+    assert done[0]["pnl_pct"] >= round(-p["sl_pct"] - R.SL_GAP_CAP_PCT, 3) - 1e-6 and done[0]["gap_raw_pct"] < done[0]["pnl_pct"]
+
+
+def test_evolution_gate_blocks_noise_and_counter_survives_trim():
+    """Kanıt kapısı: rastgele (sonuçla ilgisiz) özellik gen oynatmaz; tek güne sıkışan güçlü kanıt da oynatmaz; sayaç kırpmadan etkilenmez."""
+    import random
+    rng = random.Random(7)
+    a, _ = fresh()
+    rows = [_fake_closed(i, vol_comp=rng.random() * 10, net=rng.choice([1.5, -1.0])) for i in range(40)]
+    a.closed_picks = rows
+    a.evolve()
+    assert a.get_genes()["vol_weight_mult"] == 1.0, "gürültü kanıt sayılmamalı"
+    b, _ = fresh()                                     # güçlü ama TEK gün: kapı >=3 gün ister
+    b.closed_picks = [dict(_fake_closed(i, i % 10, 1.5 if i % 10 >= 5 else -1.0), opened_ts=NOW + i) for i in range(40)]
+    b.evolve()
+    assert b.get_genes()["vol_weight_mult"] == 1.0, "tek günlük kanıt gen oynatmamalı"
+    c, _ = fresh()                                     # sayaç: kırpılmış listede de yeni kapanış sayılır (eski sayaç 230-270<8 ile donmuştu)
+    c.state["last_evolved_closed_n"] = 270
+    c.closed_picks = [_fake_closed(i, i % 10, 1.5 if i % 10 >= 5 else -1.0) for i in range(40)]
+    assert c._maybe_evolve() is not None and c.state["last_evolved_ts"] > 0
+    assert c._maybe_evolve() is None, "yeni kapanış yokken tekrar evrim olmamalı"
+    d_, dd = fresh()                                   # öğrenilmiş ağırlık kapısı: tek günlük/az kümeli geçmiş boş doküman yazar
+    d_.closed_picks = [dict(_fake_closed(i, 0, -1.0), alpha_pct=-1.0, ) for i in range(40)]
+    assert d_._export_learned_weights(NOW + 7300)
+    doc = json.load(open(os.path.join(dd, "darwin_learned_weights.json"), encoding="utf-8"))
+    assert doc["proven_winners"] == {} and doc["penalized_symbols"] == {}
+
+
 def test_sl_wick_watch_measures_recovery_after_stop():
     """SL sonrası 2 sa izlenir: girişe dönen mi (fitil), yoksa aşağı mı gitti; ölçüm uydurulmaz."""
     a, _ = fresh()
@@ -247,7 +289,8 @@ def test_sl_wick_watch_measures_recovery_after_stop():
 
 
 def _fake_closed(i, vol_comp, net):
-    return {"id": f"p{i}", "group": "CRYPTO", "rank": 1 + i % 4, "kind": "EXTRA", "win": net > 0, "learn": True,
+    # 40 satır = 40 farklı sembol, 4 gün (kanıt kapısı: >=30 küme, >=3 gün); closed_ts sıralı
+    return {"id": f"p{i}", "symbol": f"S{i}USDT", "opened_ts": NOW + (i % 4) * 86400.0 + i, "closed_ts": NOW + 7200.0 + i, "group": "CRYPTO", "rank": 1 + i % 4, "kind": "EXTRA", "win": net > 0, "learn": True,
             "net_pct": net, "alpha_pct": net, "components": {"vol": vol_comp, "xr": 0.0, "cmf": 0.0, "fomo": 0.0, "defier": 0.0},
             "signals": {"oscillator": 0.0}}
 

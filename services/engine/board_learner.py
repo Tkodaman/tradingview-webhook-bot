@@ -24,6 +24,7 @@ import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from services.engine import outcome_label as OL
+from services.engine import trial_bar as TB
 
 HOLD_MIN = 180.0
 COST_PCT = 0.2
@@ -36,7 +37,8 @@ CELL_MIN_N = 30
 # Hücre ayarı için kanıt en az bu kadar FARKLI saate ve FARKLI güne yayılmalı (canlıda phase=PANIC_DUMP +2 puanı tek bir 2 saatlik
 # çöküşün 72 satırından doğmuştu: 3 saat, 1 gün; 17 Eki 2026 denetimi).
 CELL_MIN_HOURS = 8
-CELL_MIN_DAYS = 2
+CELL_MIN_DAYS = 3
+CELL_MIN_CLUSTERS = 30           # sembol-gün kümesi (bağımsız kanıt)
 ADJ_BAD, ADJ_GOOD, ADJ_MIN, ADJ_MAX = -3.0, 2.0, -6.0, 4.0
 EXIT_MIN_N, EXIT_MIN_T, EXIT_MIN_GAIN, EXIT_STEP = 60, 1.64, 0.10, 0.1
 BAD_FETCH_SHARE = 0.5
@@ -94,6 +96,7 @@ def learn_cells(labels: List[Dict[str, Any]], cost_pct: float = COST_PCT) -> Tup
     be = OL.breakeven_hit_rate(tp, sl, cost_pct)
     cells: Dict[str, List[Tuple[str, float]]] = {}
     when: Dict[str, List[float]] = {}
+    who: Dict[str, List[Tuple[Any, int]]] = {}
     for r in labels:
         g = (r.get("grid") or {}).get(OL.pair_key(tp, sl))
         if not g:
@@ -102,6 +105,7 @@ def learn_cells(labels: List[Dict[str, Any]], cost_pct: float = COST_PCT) -> Tup
             key = f"{d}={(r.get('dims') or {}).get(d, '?')}"
             cells.setdefault(key, []).append((g[0], float(g[1])))
             when.setdefault(key, []).append(float(r.get("ts") or 0.0))
+            who.setdefault(key, []).append((r.get("sym"), int(float(r.get("ts") or 0.0) // 86400)))
     adj: Dict[str, float] = {}
     ev: Dict[str, Any] = {"breakeven_pct": round(100 * be, 1), "cells": {}, "thin_cells": {}}
     for k, lst in cells.items():
@@ -112,6 +116,21 @@ def learn_cells(labels: List[Dict[str, Any]], cost_pct: float = COST_PCT) -> Tup
         days = len({int(t // 86400) for t in when[k]})
         if hours < CELL_MIN_HOURS or days < CELL_MIN_DAYS:
             ev["thin_cells"][k] = {"n": n, "hours": hours, "days": days}      # satır çok ama bağımsız kanıt az: ayar verilmez
+            continue
+        # KANIT KAPISI (23 Eki 2026): küme t'si deneme barajını geçmeli; satır sayısı/2 gün yetmez (hücreler her gün pencere sınırında yer değiştiriyordu)
+        cm: Dict[Any, List[float]] = {}
+        for (_, x), w in zip(lst, who[k]):
+            cm.setdefault(w, []).append(x)
+        cmv = [statistics.fmean(v) for v in cm.values()]
+        t_cl = None
+        if len(cmv) >= 3:
+            if statistics.pstdev(cmv) > 1e-12:
+                t_cl = statistics.fmean(cmv) / (statistics.stdev(cmv) / (len(cmv) ** 0.5))
+            elif abs(statistics.fmean(cmv)) > 1e-12:
+                t_cl = 99.0 if statistics.fmean(cmv) > 0 else -99.0      # sıfır dağılım: her küme aynı sonuç
+        req_t = TB.required_t(max(1, len(cells)))
+        if len(cmv) < CELL_MIN_CLUSTERS or t_cl is None or abs(t_cl) < req_t:
+            ev["thin_cells"][k] = {"n": n, "hours": hours, "days": days, "clusters": len(cmv), "t": None if t_cl is None else round(t_cl, 2), "required_t": req_t}
             continue
         wins = sum(1 for o, _ in lst if o == "TP")
         avg = statistics.fmean(x for _, x in lst)
