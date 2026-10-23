@@ -155,6 +155,7 @@ class AutonomousEngine:
 
         # TIER-2: KONSEY YÖNLENDİRMESİ (WMA +2 Ağırlıklı Sıralama)
         initiative_rows = {}
+        matrix_results = []
         try:
             from routers.market_router import get_live_buy_sell_wait_matrix
             matrix_results = await get_live_buy_sell_wait_matrix()
@@ -174,6 +175,17 @@ class AutonomousEngine:
         except Exception as e:
             logger.error(f"[KONSEY YÖNLENDİRME HATASI] {e}")
             ranked_symbols = []
+
+        # UFUKLU DEFTER (kullanıcı kararı 23 Eki 2026, yalnız kâğıt): MUAZZAM/FLASH fırsatlara günlük/haftalık/aylık dinamik SL/TP/iz sürücüyle girer; ayrı defter
+        try:
+            from services.engine.horizon_book import horizon_book
+            _ticks = getattr(live_trade_manager, "market_ticks", {}) or {}
+            _opened = await asyncio.to_thread(horizon_book.consider, matrix_results, _ticks, time.time(), is_engine_scope)
+            await asyncio.to_thread(horizon_book.step, _ticks, time.time())
+            for _p in _opened:
+                logger.info(f"🕰️ [UFUKLU DEFTER] {_p['symbol']} {_p['horizon']} giriş {_p['entry']} | SL %{_p['sl0']} TP %{_p['tp0']} iz %{_p['trail_pct']} | {','.join(_p['signals'])}")
+        except Exception as e:
+            logger.error(f"[UFUKLU DEFTER HATASI] {e}")
 
         for symbol in ranked_symbols:
             data = live_data.get(symbol)

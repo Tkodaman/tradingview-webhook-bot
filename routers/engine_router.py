@@ -445,6 +445,13 @@ def get_initiative():
     return il.status(list(ltm.trade_history or []))
 
 
+@router.get("/engine/horizon-book")
+def get_horizon_book():
+    """UFUKLU OTONOM DEFTER (yalnız kâğıt; Binance global + NASDAQ): açık pozisyonlar, günlük/haftalık/aylık planlar, ufuk bazında karne."""
+    from services.engine.horizon_book import horizon_book
+    return horizon_book.status()
+
+
 @router.get("/engine/flash-lane")
 def get_flash_lane():
     """FLASH YARIŞI: ani hacimli yükselen adayların ayrı şeridi (sıra, neden ana podyumda değil) + gölge arenanın flash karnesi.
