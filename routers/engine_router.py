@@ -459,6 +459,14 @@ def get_horizon_book():
     return horizon_book.status()
 
 
+@router.get("/engine/source-scorecard")
+def get_source_scorecard():
+    """KAYNAK KARNESİ: canlı MANUEL alımlar, OTONOM girişler ve GÖLGE arena birikimi ayrı gruplar; rejim x pazar ve DYL giriş sırası
+    kırılımı. Hüküm sembol-gün kümeli t + deneme barajı; hiçbir işlemi değiştirmez."""
+    from services.engine import source_ledger
+    return source_ledger.report()
+
+
 @router.get("/engine/flash-lane")
 def get_flash_lane():
     """FLASH YARIŞI: ani hacimli yükselen adayların ayrı şeridi (sıra, neden ana podyumda değil) + gölge arenanın flash karnesi.

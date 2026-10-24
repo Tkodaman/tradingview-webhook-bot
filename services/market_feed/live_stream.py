@@ -1576,6 +1576,11 @@ class LiveTradeManager:
             pos.dx_entry_tier = int(_brow.get("tier") or 0)
         except Exception:
             pass
+        try:   # kaynak defteri: giriş anı rejim/DYL sırası/faz (kapanışta MANUEL-OTONOM-GÖLGE ayrı ölçülür; services/engine/source_ledger.py)
+            from services.engine.source_ledger import entry_context as _ec
+            pos.entry_ctx = _ec(sym)
+        except Exception:
+            pass
 
         # Broker emri: Kripto (CRYPTO) işlemleri order_router.py TWAP motoru tarafından yönetilir.
         # Hisse senetleri (NASDAQ) için Alpaca'ya lokal olarak emir iletilir.
@@ -1794,6 +1799,8 @@ class LiveTradeManager:
             "closed_at": datetime.now(TRT).strftime("%Y-%m-%d %H:%M:%S"),
             "trade_mode": settings.trading_mode
         }
+        from services.engine.source_ledger import record_close as _rc
+        _rc(pos, trade_log)
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
         self.save_state()
@@ -2128,6 +2135,8 @@ class LiveTradeManager:
             "is_shadow": pos.id.startswith("SHADOW"),
             "entry_estimated": bool(getattr(pos, "entry_estimated", False))
         }
+        from services.engine.source_ledger import record_close as _rc
+        _rc(pos, trade_log)
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
         self.save_state()
@@ -2149,7 +2158,8 @@ class LiveTradeManager:
                 exit_price=curr_price,
                 pnl_pct=round((net_pnl / (pos.entry_price * pos.quantity)) * 100.0, 2) if pos.entry_price * pos.quantity > 0 else 0.0,   # pay ile aynı para birimi (TRY pozisyonda nominal USD'dir)
                 market_regime=market_regime,
-                indicators={**(pos.entry_indicators or {}), "market": pos.market, "reason": reason, "is_shadow": pos.id.startswith("SHADOW")},
+                indicators={**(pos.entry_indicators or {}), "market": pos.market, "reason": reason, "is_shadow": pos.id.startswith("SHADOW"),
+                            "source": trade_log.get("source")},
                 ai_confidence=pos.confidence_score,
                 pnl_amount=net_pnl,
                 pnl_is_net=True,                      # net_pnl komisyon düşülmüş: ikinci kez düşülmez
