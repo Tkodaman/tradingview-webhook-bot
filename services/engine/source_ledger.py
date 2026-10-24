@@ -25,7 +25,18 @@ ARENA_PATH = os.path.join("data", "darwin_arena_closed.jsonl")
 MIN_CLUSTERS = 30
 MIN_DAYS = 3
 RANK_BUCKETS = ((1, 3), (4, 10), (11, 30), (31, 10 ** 6))
+# Gerçek dolum olmayan kapanışlar (emir dolmadı / ağ geri alımı / senkron kapanış): işlem değildir; Kelly'ye, karneye girmez.
+NON_TRADE_REASONS = frozenset({"NETWORK_ERROR_ROLLBACK", "CANCELED_TIMEOUT", "CLOSED_OFFLINE_SYNC", "OFFLINE_SYNC", "MANUAL_SYNC",
+                               "SYNC_CLOSE", "SIMULATION_CLOSE", "SHADOW_CLOSED"})
+# borsadan senkronla bulunan pozisyonlar (admin'in borsada elle aldıkları dahil): live_stream sync_/binance_tr_, position_router alpaca_
+SYNC_PREFIXES = ("sync_", "binance_tr_", "alpaca_")
 _lock = threading.Lock()
+_cache: Dict[str, Any] = {}
+
+
+def log_path() -> str:
+    """Testler gerçek defteri kirletmesin: SOURCE_LEDGER_PATH ile yönlendirilebilir (deploy de data/*.jsonl'i dışlar)."""
+    return os.environ.get("SOURCE_LEDGER_PATH") or LOG_PATH
 
 
 def _f(v: Any) -> Optional[float]:
@@ -59,6 +70,9 @@ def entry_context(symbol: str) -> Dict[str, Any]:
 
 
 def source_of(pos: Any) -> str:
+    pid = str(getattr(pos, "id", ""))
+    if pid.startswith(SYNC_PREFIXES) or getattr(pos, "source", "") == "BINANCE_TR_SYNC":
+        return "BORSA_SENK"                       # botun kararı değil (ve binance_tr_ satırları TRY cinsinden)
     if getattr(pos, "tr_live", False):
         return "OTONOM_TR"
     if str(getattr(pos, "id", "")).startswith("SHADOW"):
@@ -81,11 +95,12 @@ def build_record(pos: Any, trade_log: Dict[str, Any], now: Optional[float] = Non
     }
 
 
-def record_close(pos: Any, trade_log: Dict[str, Any], path: str = LOG_PATH) -> Optional[Dict[str, Any]]:
+def record_close(pos: Any, trade_log: Dict[str, Any], path: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Kapanışı salt-ekleme günlüğe yazar ve trade_log'a 'source' ekler. Hata yutulur (ticaret hattını etkilemez)."""
     try:
         rec = build_record(pos, trade_log)
         trade_log["source"] = rec["source"]
+        path = path or log_path()
         with _lock:
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             with open(path, "a", encoding="utf-8") as fh:
@@ -111,13 +126,26 @@ def _read_jsonl(path: str) -> List[Dict[str, Any]]:
     return out
 
 
-def enrich_history(history: List[Dict[str, Any]], path: str = LOG_PATH) -> List[Dict[str, Any]]:
+def _by_pos_id(path: str) -> Dict[str, Dict[str, Any]]:
+    """pos_id -> son kayıt; dosya değişmedikçe (mtime+boyut) yeniden okunmaz."""
+    try:
+        st = os.stat(path)
+        sig = (path, st.st_mtime, st.st_size)
+    except OSError:
+        return {}
+    if _cache.get("sig") != sig:
+        by_id: Dict[str, Dict[str, Any]] = {}
+        for r in _read_jsonl(path):
+            if r.get("pos_id"):
+                by_id[str(r["pos_id"])] = r
+        _cache.update(sig=sig, by_id=by_id)
+    return _cache["by_id"]
+
+
+def enrich_history(history: List[Dict[str, Any]], path: Optional[str] = None) -> List[Dict[str, Any]]:
     """trade_history DB'den yüklenince 'source'/'market' yoktur (tabloda sütun yok); kaynak defterinden pos_id ile geri doldurulur.
     Defterde olmayan eski satırlar dokunulmadan kalır (kaynak uydurulmaz)."""
-    by_id: Dict[str, Dict[str, Any]] = {}
-    for r in _read_jsonl(path):
-        if r.get("pos_id"):
-            by_id[str(r["pos_id"])] = r
+    by_id = _by_pos_id(path or log_path())
     for t in history or []:
         r = by_id.get(str(t.get("pos_id")))
         if r:
@@ -128,9 +156,14 @@ def enrich_history(history: List[Dict[str, Any]], path: str = LOG_PATH) -> List[
 
 
 def is_autonomous(t: Dict[str, Any]) -> bool:
-    """Kelly/boyutlandırma girdisi: botun kendi girişleri. Admin MANUEL alımları ve gölge pozisyonları dışarıda.
-    Kaynağı bilinmeyen eski satırlar (defter öncesi) dahil kalır: ayırt edilemez, önceki davranış korunur."""
-    return not t.get("is_shadow") and t.get("source") not in ("MANUEL", "GÖLGE_POZ")
+    """Kelly/boyutlandırma girdisi: botun kendi GERÇEK dolumlu işlemleri. Dışarıda: admin MANUEL alımları, gölge pozisyonlar,
+    borsa senkronu pozisyonları (sync_/binance_tr_; kaynağı defterde olmasa da pos_id'den tanınır) ve dolum olmayan kapanışlar
+    (emir dolmadı / ağ geri alımı / senkron). Kaynağı bilinmeyen eski satırlar dahil kalır: ayırt edilemez, önceki davranış korunur."""
+    if t.get("is_shadow") or t.get("source") in ("MANUEL", "GÖLGE_POZ", "BORSA_SENK"):
+        return False
+    if str(t.get("pos_id") or "").startswith(SYNC_PREFIXES + ("SHADOW",)):
+        return False
+    return t.get("reason") not in NON_TRADE_REASONS
 
 
 def _day(ts: Any) -> Optional[str]:
@@ -158,11 +191,13 @@ def merge_positions(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def arena_rows(path: str = ARENA_PATH) -> List[Dict[str, Any]]:
-    """Gölge arena kapanışları aynı biçime çevrilir (GÖLGE grubu)."""
+    """Gölge arena kapanışları aynı biçime çevrilir. GÖLGE_PODYUM (router/arena seçimi) ile GÖLGE_DOLGU (fill/explore: kota
+    doldurma, keşif) ayrı: dolgu satırları podyum değildir, admin seçimiyle kıyas podyumla yapılmalı."""
     out = []
     for r in _read_jsonl(path):
         c = r.get("council") or {}
-        out.append({"ts": r.get("closed_ts"), "symbol": r.get("symbol"), "market": r.get("group"), "source": "GÖLGE",
+        src = "GÖLGE_DOLGU" if (r.get("fill") or r.get("explore")) else "GÖLGE_PODYUM"
+        out.append({"ts": r.get("closed_ts"), "symbol": r.get("symbol"), "market": r.get("group"), "source": src,
                     "net_pct": _f(r.get("net_pct")), "reason": r.get("outcome"),
                     "entry": {"regime": c.get("regime") or None, "stance": c.get("stance") or None, "tier": r.get("tier"),
                               "rank": r.get("rank"), "phase": (r.get("feat") or {}).get("phase"),
@@ -180,6 +215,7 @@ def stats(rows: List[Dict[str, Any]], trials: int = 1) -> Dict[str, Any]:
     days = len({_day(r.get("ts")) for r in rows})
     out: Dict[str, Any] = {"n": len(rows), "clusters": len(means), "days": days,
                            "mean_net": round(sum(r["net_pct"] for r in rows) / len(rows), 3) if rows else None,
+                           "mean_cluster": round(sum(means) / len(means), 3) if means else None,   # t bu ortalamaya aittir
                            "win_pct": round(100.0 * sum(1 for r in rows if r["net_pct"] > 0) / len(rows), 1) if rows else None,
                            "t": None}
     if len(means) >= 2:
@@ -212,7 +248,8 @@ def _rank_bucket(v: Any) -> str:
 def scorecard(live: List[Dict[str, Any]], shadow: List[Dict[str, Any]]) -> Dict[str, Any]:
     """SAF: kaynak grubu başına toplam, rejim, pazar, rejim x pazar ve giriş sırası kovası kırılımı (gruplar karışmaz)."""
     groups: Dict[str, List[Dict[str, Any]]] = {}
-    for r in merge_positions(live) + list(shadow):
+    real = [m for m in merge_positions(live) if m.get("reason") not in NON_TRADE_REASONS]   # dolmamış emir / geri alım işlem değil
+    for r in real + list(shadow):
         groups.setdefault(r.get("source") or "?", []).append(r)
     cells = {"rejim": lambda r: (r.get("entry") or {}).get("regime") or "?",
              "pazar": lambda r: r.get("market") or "?",
@@ -230,8 +267,8 @@ def scorecard(live: List[Dict[str, Any]], shadow: List[Dict[str, Any]]) -> Dict[
             "kural": f"hüküm: sembol-gün kümeli t >= deneme barajı, n>={MIN_CLUSTERS} küme, >={MIN_DAYS} gün; gruplar birbirine karışmaz"}
 
 
-def report(log_path: str = LOG_PATH, arena_path: str = ARENA_PATH) -> Dict[str, Any]:
-    live = _read_jsonl(log_path)
+def report(path: Optional[str] = None, arena_path: str = ARENA_PATH) -> Dict[str, Any]:
+    live = _read_jsonl(path or log_path())
     rep = scorecard(live, arena_rows(arena_path))
     rep["mode"] = "ÖLÇÜM (hiçbir işlemi değiştirmez)"
     rep["canlı_kayıt"] = len(live)

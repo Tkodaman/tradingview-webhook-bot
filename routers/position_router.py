@@ -788,6 +788,11 @@ def history_dedupe(apply: bool = False):
         if p.status == "RETRY_PENDING_CLOSE":
             p.status = "CLOSED_PENDING_RETRY"
     mgr.trade_history = db_manager.get_all_trade_history()
+    try:   # DB'de kaynak/pazar yok: Kelly manuel/senkron satırları ayırabilsin diye kaynak defterinden geri doldur
+        from services.engine.source_ledger import enrich_history
+        enrich_history(mgr.trade_history)
+    except Exception:
+        pass
     mgr.save_state()
     report.update({"applied": True, "removed": removed, "backup": bpath, "wallet_realized_pnl_after": mgr.realized_pnl,
                    "realized_pnl_try_ledger": mgr.realized_pnl_try})

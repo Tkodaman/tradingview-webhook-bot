@@ -49,11 +49,11 @@ with open(arena, "w", encoding="utf-8") as fh:
     for i in range(3):
         fh.write(json.dumps({"symbol": f"S{i}", "group": "NASDAQ", "net_pct": -0.5, "closed_ts": 1792800000 + i,
                              "council": {"regime": "MEGA_BULL"}, "rank": 1, "tier": 1}) + "\n")
-rep = S.report(log_path=log, arena_path=arena)
+rep = S.report(path=log, arena_path=arena)
 g = rep["gruplar"]
-ok("üç grup ayrı: MANUEL, OTONOM, GÖLGE", {"MANUEL", "OTONOM", "GÖLGE"} <= set(g), list(g))
+ok("üç grup ayrı: MANUEL, OTONOM, GÖLGE_PODYUM", {"MANUEL", "OTONOM", "GÖLGE_PODYUM"} <= set(g), list(g))
 ok("MANUEL yalnız kendi pozisyonu", g["MANUEL"]["toplam"]["n"] == 1 and g["MANUEL"]["toplam"]["mean_net"] == 9.0)
-ok("GÖLGE arenadan, rejim x pazar kırılımı", "MEGA_BULL|NASDAQ" in g["GÖLGE"]["rejim_x_pazar"])
+ok("GÖLGE arenadan, rejim x pazar kırılımı", "MEGA_BULL|NASDAQ" in g["GÖLGE_PODYUM"]["rejim_x_pazar"])
 ok("giriş sırası kovası: manuel 1-3, otonom 11-30", "1-3" in g["MANUEL"]["giriş_sırası"] and "11-30" in g["OTONOM"]["giriş_sırası"])
 ok("az örnek: YETERSİZ (uydurma kesinlik yok)", g["MANUEL"]["toplam"]["verdict"] == "YETERSİZ")
 
@@ -89,4 +89,35 @@ try:
 finally:
     OR.live_trade_manager.trade_history = _orig
 ok("order_router Kelly girdisi: manuel ve gölge dışarıda", len(kt) == 1 and kt[0]["source"] == "OTONOM", kt)
+
+# ── Konsey S4 düzeltmeleri ──
+ok("borsa senkronu (sync_/binance_tr_/BINANCE_TR_SYNC) BORSA_SENK", S.source_of(NS(id="sync_1_AAPL", source="OTONOM", tr_live=False)) == "BORSA_SENK"
+   and S.source_of(NS(id="binance_tr_1_BTC", source="BINANCE_TR_SYNC", tr_live=True)) == "BORSA_SENK"
+   and S.source_of(NS(id="alpaca_AAPL", source="OTONOM", tr_live=False)) == "BORSA_SENK")
+ok("Kelly: senkron satırı (kaynak alanı olmasa da pos_id'den) dışarıda", not S.is_autonomous({"pos_id": "binance_tr_1_BTC", "net_pnl": -120})
+   and not S.is_autonomous({"source": "BORSA_SENK"}))
+ok("Kelly: dolmamış emir / ağ geri alımı / senkron kapanış işlem sayılmaz",
+   all(not S.is_autonomous({"source": "OTONOM", "reason": r}) for r in ("CANCELED_TIMEOUT", "NETWORK_ERROR_ROLLBACK", "CLOSED_OFFLINE_SYNC")))
+K2 = KellyCriterionEngine()
+rollbacks = [{"symbol": f"R{i}", "net_pnl": -0.05, "reason": "NETWORK_ERROR_ROLLBACK", "source": "OTONOM"} for i in range(3)]
+ok("3 dolmamış emir ADL kesicisini tetiklemez", K2.calculate_multiplier(rollbacks + auto) == K2.calculate_multiplier(auto))
+log2 = os.path.join(tmp, "c2.jsonl")
+S.record_close(oto, dict(tl3, pos_id="P-RB", reason="NETWORK_ERROR_ROLLBACK"), path=log2)
+S.record_close(oto, dict(tl3, pos_id="P-OK"), path=log2)
+g2 = S.report(path=log2, arena_path=os.path.join(tmp, "yok.jsonl"))["gruplar"]
+ok("karne: geri alım kapanışı işlem sayılmaz", g2["OTONOM"]["toplam"]["n"] == 1, g2["OTONOM"]["toplam"])
+with open(arena, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"symbol": "F1", "group": "CRYPTO", "net_pct": -1.0, "closed_ts": 1792800100, "fill": True, "explore": True,
+                         "council": {"regime": "MEGA_BULL"}, "rank": 7}) + "\n")
+g3 = S.report(path=log, arena_path=arena)["gruplar"]
+ok("gölge dolgu/keşif satırları podyumdan ayrı", g3["GÖLGE_DOLGU"]["toplam"]["n"] == 1 and g3["GÖLGE_PODYUM"]["toplam"]["n"] == 3)
+os.environ["SOURCE_LEDGER_PATH"] = os.path.join(tmp, "env.jsonl")
+try:
+    S.record_close(oto, dict(tl3, pos_id="P-ENV"))
+    ok("SOURCE_LEDGER_PATH ile testler gerçek defteri kirletmez", os.path.exists(os.path.join(tmp, "env.jsonl")))
+finally:
+    del os.environ["SOURCE_LEDGER_PATH"]
+h2 = [{"pos_id": "POS-LAUSDT-1"}]
+S.enrich_history(h2, path=log)
+ok("geri doldurma önbellekli (dosya değişmedikçe yeniden okunmaz)", S._cache.get("sig") and h2[0]["source"] == "MANUEL")
 print(f"\n{n} kontrol geçti.")

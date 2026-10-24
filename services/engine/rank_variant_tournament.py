@@ -163,10 +163,12 @@ def pick_dyl_olgun(rows):        # OTONOM YÜRÜTÜCÜNÜN KENDİ HUNİSİ (hori
     return [r for r, _, _ in funnel(rows, require_gate=False)][:PODIUM_N]
 
 
-# 24 Eki Ar-Ge (arena 311 kapanış, ~25 sa, örneklem içi): giriş öncesi 4 sa geri çekilme derinleştikçe net düzenli iyileşiyor
-# (kalan -0,53 t -7,9; chg_4h<=-1: -0,26; <=-2: +0,01, n=44). Kaybedenlerin %71'i hiç +%0,5 görmedi, 4 sa medyanı -0,4; kazananlar -1,6,
-# kaçırılan pompalar -3,0. Hacim filtresi katkı vermedi, katalizör/sıkışma ayırmadı. Yalnız ileriye dönük yarışır (kâr kanıtı değil).
+# 24 Eki: arena 311 kapanışta (~25 sa) chg_4h<=-2 ~0 net görünmüştü. AYNI GÜN KONSEY ÇÜRÜTTÜ (tahta etiketleri 8,85 gün, türetim
+# dönemi dışı): mutlak -0,24 (193 küme, 9 gün), tahtaya göre +0,04 (t 0,44); eşik duyarlılığı monoton değil; olumlu görünüm yalnız
+# kendi 2 gününde. KANIT YOK — yalnız gölge kayıt olarak ileri kovalarla izlenir; sıralamaya/kâğıda bağlanmaz.
 PULLBACK_4H_MAX = -2.0
+# Varyant başına İLERİ başlangıç: tasarım verisinden (ve deploy anında henüz işlenmemiş kovalardan) sonrası ileri sayılır.
+VARIANT_SINCE: Dict[str, float] = {"DERİN_4S": 1792836720.0}     # 24 Eki 2026 10:12 UTC (tasarım: arena 23 Eki 07:00 -> 24 Eki 10:00)
 
 
 def pick_derin_4s(rows):         # ulaşılabilir, geç faz değil, son 4 sa en az %2 geri çekilmiş; en derin önce
@@ -281,7 +283,10 @@ def wilson_lo(k: int, n: int, z: float = 1.96) -> Optional[float]:
 
 def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[str, Any]:
     """SAF: varyant başına (toplam ve rejim/duruş başına) n, isabet, Wilson alt, ort. net; TABAN'a göre terfi adaylığı."""
-    rows = [p for p in picks if p.get("out") and (not forward_only or p.get("fwd"))]
+    def _fwd(p: Dict[str, Any]) -> bool:          # kayıttaki bayrak + varyantın kendi ileri başlangıcı (eski kayıtlar için de geçerli)
+        return bool(p.get("fwd")) and p.get("b", 0) >= VARIANT_SINCE.get(p.get("v"), 0.0)
+    picks = [p for p in picks if not forward_only or _fwd(p)]
+    rows = [p for p in picks if p.get("out")]
     per: Dict[str, Dict[str, Any]] = {}
     names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN", "TAHTA"]
     for v in names:
@@ -428,8 +433,8 @@ class RankVariantTournament:
                 vec_of = {r["symbol"] + "|" + str(r["ts"]): v for r, v in zip(rows, vecs)}
                 for k in need:
                     feats[k] = vec_of[k]
-                fwd = b >= CREATED_TS
                 for v, lst in sel.items():
+                    fwd = b >= max(CREATED_TS, VARIANT_SINCE.get(v, 0.0))
                     if not lst:
                         self.state["picks"].append({"b": b, "v": v, "cash": True, "reg": stance, "fwd": fwd})
                     for r in lst:

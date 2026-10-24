@@ -60,8 +60,10 @@ def main(path):
     print("\n[1] Giriş öncesi koşu (geç alım?)")
     for k, lo, hi in [("chg_1h", -99, 0), ("chg_1h", 0, 1), ("chg_1h", 1, 99),
                       ("chg_4h", -99, 0), ("chg_4h", 0, 2), ("chg_4h", 2, 99)]:
-        sel = [r for r in R if lo <= ((r.get("ctx") or {}).get(k) or 0) < hi]
+        sel = [r for r in R if (r.get("ctx") or {}).get(k) is not None and lo <= r["ctx"][k] < hi]
         print(f"  {k} [{lo},{hi})", summary([net(r) for r in sel]))
+    for k in ("chg_1h", "chg_4h"):
+        print(f"  {k} ölçülmemiş", summary([net(r) for r in R if (r.get("ctx") or {}).get(k) is None]))
 
     print("\n[2] Zirve sonrası SL? (mfe dağılımı)")
     sl = [r for r in R if r.get("outcome") == "SL"]

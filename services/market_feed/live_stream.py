@@ -1804,8 +1804,11 @@ class LiveTradeManager:
             "closed_at": datetime.now(TRT).strftime("%Y-%m-%d %H:%M:%S"),
             "trade_mode": settings.trading_mode
         }
-        from services.engine.source_ledger import record_close as _rc
-        _rc(pos, trade_log)
+        try:   # kaynak defteri yüklenemese bile kapanış (geçmiş/DB/save_state) yarıda kalmaz
+            from services.engine.source_ledger import record_close as _rc
+            _rc(pos, trade_log)
+        except Exception:
+            pass
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
         self.save_state()
@@ -2140,8 +2143,11 @@ class LiveTradeManager:
             "is_shadow": pos.id.startswith("SHADOW"),
             "entry_estimated": bool(getattr(pos, "entry_estimated", False))
         }
-        from services.engine.source_ledger import record_close as _rc
-        _rc(pos, trade_log)
+        try:   # kaynak defteri yüklenemese bile kapanış (geçmiş/DB/save_state) yarıda kalmaz
+            from services.engine.source_ledger import record_close as _rc
+            _rc(pos, trade_log)
+        except Exception:
+            pass
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
         self.save_state()

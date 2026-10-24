@@ -178,4 +178,12 @@ ok("seçilen satırların özellik vektörü saklandı (sonraki eğitim için)",
 lsum = t5.learned_summary()
 ok("öğrenilen özet: RSI eksi ağırlıkta", lsum["eksi"] and lsum["eksi"][0][0] == "rsi", lsum)
 ok("ÖĞRENEN raporda", "ÖĞRENEN" in t5.report()["ileri"])
+# varyant başına ileri başlangıç: DERİN_4S tasarım penceresindeki kovalar ileri sayılmaz (eski kayıtlar dahil)
+_d0 = R.VARIANT_SINCE["DERİN_4S"]
+_pk = [{"b": _d0 - 1800, "v": "DERİN_4S", "out": "TP", "net": 4.0, "reg": "DIP", "fwd": True},
+       {"b": _d0 + 1800, "v": "DERİN_4S", "out": "SL", "net": -2.2, "reg": "DIP", "fwd": True},
+       {"b": _d0 - 1800, "v": "TABAN", "out": "SL", "net": -2.2, "reg": "DIP", "fwd": True}]
+_sm = R.summarize(_pk)
+ok("DERİN_4S: başlangıç öncesi kova ileri değil, TABAN etkilenmez", _sm["DERİN_4S"]["n"] == 1 and _sm["DERİN_4S"]["ort_net_%"] == -2.2
+   and _sm["TABAN"]["n"] == 1, (_sm["DERİN_4S"], _sm["TABAN"]["n"]))
 print(f"\n{n} kontrol geçti.")

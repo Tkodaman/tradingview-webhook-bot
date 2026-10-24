@@ -7,6 +7,8 @@ sys.path.insert(0, ROOT); os.chdir(ROOT)
 # CANLI VERİTABANI YALITIMI: yerel .env uzak Postgres'e bağlı; bu test botun modüllerini içe aktarır (yükleme/kayıt).
 # Testler canlı DB'ye ASLA yazmamalı (2026-10-15: bu dosyanın eski sürümü canlı trade_history'ye sahte satır yazdı).
 os.environ["USE_POSTGRES"] = "false"
+import tempfile
+os.environ.setdefault("SOURCE_LEDGER_PATH", os.path.join(tempfile.mkdtemp(), "live_trade_closes.jsonl"))   # sahte kapanışlar gerçek deftere yazılmaz
 
 import services.market_feed.live_stream as LS
 import services.broker.factory as F
