@@ -226,6 +226,7 @@ def test_path_log_tick_age_and_sl_gap_cap():
     assert not a.track(mid, NOW + 600)
     q = a.open_picks[0]
     assert q["pnl_5"] == 0.3 and q["pnl_15"] == -0.2 and q["pnl_30"] == -0.2 and q["mae_5"] == 0.3 and q["mae_15"] == -0.2, q
+    assert q["pnl_t_5"] == 2.0 and q["pnl_t_15"] == 10.0, q                 # gözlemin dakikası saklanır
     late = {k: dict(v) for k, v in u.items()}
     late["X1USDT"]["price"] = 100.5
     assert not a.track(late, NOW + 1200)                                  # 20. dk: pnl_15 donar, pnl_30 güncellenir

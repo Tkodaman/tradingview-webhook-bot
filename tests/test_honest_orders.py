@@ -8,7 +8,9 @@ sys.path.insert(0, ROOT); os.chdir(ROOT)
 # Testler canlı DB'ye ASLA yazmamalı (2026-10-15: bu dosyanın eski sürümü canlı trade_history'ye sahte satır yazdı).
 os.environ["USE_POSTGRES"] = "false"
 import tempfile
-os.environ.setdefault("SOURCE_LEDGER_PATH", os.path.join(tempfile.mkdtemp(), "live_trade_closes.jsonl"))   # sahte kapanışlar gerçek deftere yazılmaz
+_tmp = tempfile.mkdtemp()   # sahte kapanışlar gerçek kaynak defterine / ML eğitim setine yazılmaz (deploy ile VPS'e gidebiliyordu)
+os.environ.setdefault("SOURCE_LEDGER_PATH", os.path.join(_tmp, "live_trade_closes.jsonl"))
+os.environ.setdefault("ML_TRAINING_DATA_FILE", os.path.join(_tmp, "ml_training_data.json"))
 
 import services.market_feed.live_stream as LS
 import services.broker.factory as F

@@ -23,7 +23,8 @@ except ImportError:
     logger.warning("[ML MODEL] scikit-learn/numpy yuklu degil. ML ozelligi devre disi. 'pip install scikit-learn numpy' calistirin.")
 
 
-TRAINING_DATA_FILE = "ml_training_data.json"
+# Testler gerçek eğitim setini kirletmesin (24 Eki: VPS setinin 138/225'i test sembolü OP_TRY idi): ML_TRAINING_DATA_FILE ile yönlendirilir
+TRAINING_DATA_FILE = os.environ.get("ML_TRAINING_DATA_FILE") or "ml_training_data.json"
 MODEL_MIN_SAMPLES = 30       # Min ornek sayisi
 RETRAIN_EVERY_N = 50         # Her N yeni islemde yeniden egit
 BLOCK_THRESHOLD = 0.55       # GÜVENLİ MOD: < %55 kazanma ihtimali olan sinyaller bloke edilir.
