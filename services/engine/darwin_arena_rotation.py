@@ -963,7 +963,7 @@ class DarwinArenaRotation:
             per[name] = {"n": len(v), "avg_net_pct": round(statistics.fmean(v), 4) if v else None,
                          "hit_rate_pct": round(100.0 * sum(1 for x in v if x > 0) / len(v), 1) if v else None}
         vs = {a: {"vs_FIXED": XP.paired_stats(rows, a, "FIXED"), "vs_DYN_PLUS": XP.paired_stats(rows, a, "DYN_PLUS")}
-              for a in ("TRAIL", "DYN", "DYN_PLUS", "DYN_HALF", XP.GIVEBACK_POLICY)}
+              for a in ("TRAIL", "DYN", "DYN_PLUS", "DYN_HALF", XP.GIVEBACK_POLICY, XP.FAST_POLICY)}
         probe_rows = [r["res"] for r in self.pol_results if r.get("probe")]
         return {"n": len(rows), "per_policy": per, "paired": vs,
                 "probe_scale_in": XP.paired_stats(probe_rows, XP.SCALE_POLICY, "DYN_PLUS"), "open_races": len(self.races)}

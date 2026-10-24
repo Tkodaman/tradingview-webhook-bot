@@ -168,13 +168,58 @@ def pick_dyl_olgun(rows):        # OTONOM YÜRÜTÜCÜNÜN KENDİ HUNİSİ (hori
 # kendi 2 gününde. KANIT YOK — yalnız gölge kayıt olarak ileri kovalarla izlenir; sıralamaya/kâğıda bağlanmaz.
 PULLBACK_4H_MAX = -2.0
 # Varyant başına İLERİ başlangıç: tasarım verisinden (ve deploy anında henüz işlenmemiş kovalardan) sonrası ileri sayılır.
-VARIANT_SINCE: Dict[str, float] = {"DERİN_4S": 1792836720.0}     # 24 Eki 2026 10:12 UTC (tasarım: arena 23 Eki 07:00 -> 24 Eki 10:00)
+VARIANT_SINCE: Dict[str, float] = {"DERİN_4S": 1792836720.0, "DÜŞÜK_BETA": 1792846000.0}   # DERİN_4S: 24 Eki 10:12 UTC (tasarım penceresi sonu); DÜŞÜK_BETA: 24 Eki ~12:40 UTC (yalnız ileri)
 
 
 def pick_derin_4s(rows):         # ulaşılabilir, geç faz değil, son 4 sa en az %2 geri çekilmiş; en derin önce
     return _top([r for r in rows if _reachable(r) and r.get("phase") != LATE_PHASE
                  and (_f(r.get("chg_4h"), 0.0) or 0.0) <= PULLBACK_4H_MAX],
                 lambda r: (_f(r.get("chg_4h"), 0.0), _rank(r)))
+
+
+# BTC BETASI (24 Eki, konsey S3: seçimlerin betası ~1,67; kazanç BTC yönüne bağlı). Walk-forward: beta YALNIZ tahtadan ÖNCEKİ
+# anlık görüntülerle (5 dk kovası, BTC'ye karşı, en az BETA_MIN_PAIRS çift) hesaplanır; seçim düşük betalıdan başlar. Gölge varyant.
+BETA_MIN_PAIRS = 200
+BETA_BUCKET_S = 300.0
+
+
+def rolling_betas(snaps: List[Dict[str, Any]], before_ts: float) -> Dict[str, float]:
+    """SAF: sembol -> BTC'ye karşı beta; yalnız before_ts'ten ÖNCEKİ snapshot fiyatlarıyla (5 dk kovası, son gözlem)."""
+    px: Dict[str, Dict[float, float]] = {}
+    for r in snaps:
+        t = _f(r.get("ts"))
+        p = _f(r.get("price"))
+        sym = r.get("symbol")
+        if t is None or p is None or p <= 0 or not sym or t >= before_ts:
+            continue
+        k = math.floor(t / BETA_BUCKET_S) * BETA_BUCKET_S
+        px.setdefault(sym, {})[k] = p
+    def rets(series: Dict[float, float]) -> Dict[float, float]:
+        ks = sorted(series)
+        return {b: math.log(series[b] / series[a]) for a, b in zip(ks, ks[1:]) if b - a == BETA_BUCKET_S}
+    btc = rets(px.get("BTCUSDT", {}))
+    out: Dict[str, float] = {}
+    for sym, series in px.items():
+        if sym == "BTCUSDT" or not sym.endswith("USDT"):
+            continue
+        ra = rets(series)
+        xs, ys = [], []
+        for t, y in ra.items():
+            if t in btc:
+                xs.append(btc[t]); ys.append(y)
+        if len(xs) < BETA_MIN_PAIRS:
+            continue
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        vx = sum((x - mx) ** 2 for x in xs)
+        if vx > 0:
+            out[sym] = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / vx
+    return out
+
+
+def pick_dusuk_beta(rows: List[Dict[str, Any]], betas: Dict[str, float]):
+    """Ulaşılabilir ve betası ölçülmüş satırlar; en düşük BTC betası önce (eşitlikte rütbe)."""
+    return _top([r for r in rows if _reachable(r) and r.get("symbol") in betas],
+                lambda r: (betas[r["symbol"]], _rank(r)))
 
 
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
@@ -288,7 +333,7 @@ def summarize(picks: List[Dict[str, Any]], forward_only: bool = True) -> Dict[st
     picks = [p for p in picks if not forward_only or _fwd(p)]
     rows = [p for p in picks if p.get("out")]
     per: Dict[str, Dict[str, Any]] = {}
-    names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN", "TAHTA"]
+    names = list(VARIANTS) + ["AİLE_ANAHTARI", "ÖĞRENEN", "TAHTA", "DÜŞÜK_BETA"]
     for v in names:
         mine = [p for p in rows if p["v"] == v]
         n = len(mine)
@@ -417,6 +462,7 @@ class RankVariantTournament:
                 stance = stance_at(labels, b + BUCKET_S)
                 sel = {v: fn(rows) for v, fn in VARIANTS.items()}
                 sel["AİLE_ANAHTARI"] = pick_aile(rows, stance)
+                sel["DÜŞÜK_BETA"] = pick_dusuk_beta(rows, rolling_betas(snaps, b))
                 sel["TAHTA"] = pick_tahta(rows)
                 vecs = feature_vectors(rows)
                 t0 = min(float(r["ts"]) for r in rows)

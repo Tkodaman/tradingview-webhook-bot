@@ -14,6 +14,13 @@ ALLOWED_MARKETS = ("CRYPTO", "NASDAQ")
 # Eski yol (process_order -> eski çıkış kuralları) aynı sembolü ikinci kez alıp çakışan çıkış mantığı üretiyordu; varsayılan KAPALI, .env ile açılabilir.
 import os as _os
 LEGACY_ENTRIES = _os.getenv("AUTONOMOUS_LEGACY_ENTRIES", "0") == "1"
+# SEÇİM DURDURMA ANAHTARI (24 Eki kullanıcı kararı): data/entry_pause.flag varken YENİ otonom girişler durur; açık pozisyonların
+# çıkış yönetimi (stop/TP/iz) ve gölge arena çalışmaya devam eder. Dosyayı silmek girişleri geri açar. Bayrak yerel dosya: yeniden başlatma gerekmez.
+ENTRY_PAUSE_FLAG = _os.path.join("data", "entry_pause.flag")
+
+
+def entries_paused() -> bool:
+    return _os.path.exists(ENTRY_PAUSE_FLAG)
 KILL_PAUSE_S = 3600.0      # BIST ve Binance TR (elle alınan, bot sahiplenir) bu motorun kapsamı DIŞINDA
 
 
@@ -196,14 +203,14 @@ class AutonomousEngine:
             _ticks = getattr(live_trade_manager, "market_ticks", {}) or {}
             await asyncio.to_thread(horizon_book.step, _ticks, time.time())          # önce çıkışlar (her zaman)
             _opened = []
-            if time.time() >= self.entry_pause_until:
+            if time.time() >= self.entry_pause_until and not entries_paused():
                 _opened = await asyncio.to_thread(horizon_book.consider, matrix_results, _ticks, time.time(), is_engine_scope)
             for _p in _opened:
                 logger.info(f"🕰️ [UFUKLU DEFTER] {_p['symbol']} {_p['horizon']} giriş {_p['entry']} | SL %{_p['sl0']} TP %{_p['tp0']} iz %{_p['trail_pct']} | {','.join(_p['signals'])}")
         except Exception as e:
             logger.error(f"[UFUKLU DEFTER HATASI] {e}")
 
-        if not LEGACY_ENTRIES or time.time() < self.entry_pause_until:
+        if not LEGACY_ENTRIES or time.time() < self.entry_pause_until or entries_paused():
             return
         for symbol in ranked_symbols:
             data = live_data.get(symbol)

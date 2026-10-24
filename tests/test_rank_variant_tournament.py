@@ -186,4 +186,22 @@ _pk = [{"b": _d0 - 1800, "v": "DERİN_4S", "out": "TP", "net": 4.0, "reg": "DIP"
 _sm = R.summarize(_pk)
 ok("DERİN_4S: başlangıç öncesi kova ileri değil, TABAN etkilenmez", _sm["DERİN_4S"]["n"] == 1 and _sm["DERİN_4S"]["ort_net_%"] == -2.2
    and _sm["TABAN"]["n"] == 1, (_sm["DERİN_4S"], _sm["TABAN"]["n"]))
+
+# DÜŞÜK_BETA: beta yalnız önceki verilerle; düşük betalı seçilir; gelecek veri betayı değiştirmez
+import math as _m
+_bt0 = 1792000000.0
+_snaps = []
+for _i in range(400):
+    _x = _m.sin(_i / 7.0) + 0.3 * _m.cos(_i / 3.0)
+    _snaps.append({"ts": _bt0 + _i * 300, "symbol": "BTCUSDT", "price": 100 * _m.exp(0.01 * _x)})
+    _snaps.append({"ts": _bt0 + _i * 300, "symbol": "HIGHUSDT", "price": 50 * _m.exp(0.02 * _x)})
+    _snaps.append({"ts": _bt0 + _i * 300, "symbol": "LOWUSDT", "price": 20 * _m.exp(0.002 * _x)})
+_cut = _bt0 + 300 * 300
+_b = R.rolling_betas(_snaps, _cut)
+ok("beta: yüksek-betalı ~2, düşük-betalı ~0,2 (önceki veriden)", abs(_b["HIGHUSDT"] - 2.0) < 0.05 and abs(_b["LOWUSDT"] - 0.2) < 0.05, _b)
+_future = [dict(x, price=(x["price"] * 50 if x["symbol"] == "LOWUSDT" and x["ts"] >= _cut else x["price"])) for x in _snaps]
+ok("gelecek veri betayı değiştirmez (sızıntı yok)", R.rolling_betas(_future, _cut)["LOWUSDT"] == _b["LOWUSDT"])
+_rows = [row("HIGHUSDT", 1, T0, atr_pct=0.8, vol=1.2), row("LOWUSDT", 2, T0, atr_pct=0.8, vol=1.2)]
+ok("DÜŞÜK_BETA düşük betalıyı önce seçer", [r["symbol"] for r in R.pick_dusuk_beta(_rows, _b)][0] == "LOWUSDT")
+ok("DÜŞÜK_BETA turnuvada ve yalnız ileri", "DÜŞÜK_BETA" in R.VARIANT_SINCE)
 print(f"\n{n} kontrol geçti.")

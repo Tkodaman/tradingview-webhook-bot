@@ -41,4 +41,18 @@ old["st"].pop(XP.GIVEBACK_POLICY)
 r3 = XP.PolicyRace.from_dict(old)
 r3.step(101.0, 5)
 ok("eski kayıt (GIVEBACK yok) yüklenir ve adım atar", XP.GIVEBACK_POLICY not in r3.st and "results" in dir(r3))
+# HIZLI BAŞARISIZLIK: 10. dk'da zirve < %0,2 ve fiyat <= giriş·(1 − 0,5·SL) -> FASTFAIL; öncesinde veya zirve yüksekken değil
+ok("FASTFAIL10 RACE_POLICIES dışında", XP.FAST_POLICY not in XP.RACE_POLICIES)
+f1 = XP.PolicyRace(100.0, 4.0, 2.0, 0.5, 1, "NEUTRAL", 180, 0.2)
+f1.step(99.4, 5)                                  # 5. dk: henüz değil
+ok("10 dk öncesi kapanmaz", not f1.st[XP.FAST_POLICY]["done"])
+f1.step(99.4, 11)                                 # 11. dk, zirve 100 (<+0,2), fiyat 99.4 <= 99.0? hayır: eşik 100*(1-0.01)=99.0
+ok("eşik altında değil -> açık kalır", not f1.st[XP.FAST_POLICY]["done"])
+f1.step(98.9, 12)
+ok("10 dk sonrası, zirve düşük, eşik altı -> FASTFAIL", f1.st[XP.FAST_POLICY]["done"] and f1.st[XP.FAST_POLICY]["outcome"] == "FASTFAIL",
+   f1.st[XP.FAST_POLICY])
+f2 = XP.PolicyRace(100.0, 4.0, 2.0, 0.5, 1, "NEUTRAL", 180, 0.2)
+f2.step(100.5, 3)                                 # erken zirve +0,5
+f2.step(98.9, 12)
+ok("zirve >=%0,2 ise hızlı kesme yok", not f2.st[XP.FAST_POLICY]["done"])
 print(f"\n{n} kontrol geçti.")
