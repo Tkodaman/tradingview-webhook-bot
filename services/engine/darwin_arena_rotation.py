@@ -1075,6 +1075,10 @@ class DarwinArenaRotation:
                     for w in (5, 15, 30):
                         if amin <= w:
                             p[f"mfe_{w}"] = round(max(p.get(f"mfe_{w}", pnl), pnl), 3)
+                            # konsey 24 Eki (S2): erken takip kapısı ancak N. dakikadaki ÇIKIŞ fiyatıyla sınanabilir -> pnl_N = ilk N dk'daki
+                            # son gözlenen getiri (o anda çıkılsaydı), mae_N = ilk N dk'nın en kötüsü (N'den önce stop olur muydu)
+                            p[f"pnl_{w}"] = round(pnl, 3)
+                            p[f"mae_{w}"] = round(min(p.get(f"mae_{w}", pnl), pnl), 3)
                     if px >= p["peak"]:
                         p["t_mfe_min"] = round(amin, 1)
                     if px <= p["trough"]:

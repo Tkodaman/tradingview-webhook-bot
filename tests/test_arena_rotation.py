@@ -220,6 +220,17 @@ def test_path_log_tick_age_and_sl_gap_cap():
     assert not a.track(up, NOW + 120)
     q = a.open_picks[0]
     assert q["mfe_5"] == 0.3 and q["mfe_15"] == 0.3 and q["mfe_30"] == 0.3 and q["t_mfe_min"] == 2.0
+    # N. dakikadaki çıkış vekili: 10. dakikada fiyat geri düşer -> pnl_5 dondu (+0,3), pnl_15/30 son gözlem (-0,2), mae_15 en kötü
+    mid = {k: dict(v) for k, v in u.items()}
+    mid["X1USDT"]["price"] = 99.8
+    assert not a.track(mid, NOW + 600)
+    q = a.open_picks[0]
+    assert q["pnl_5"] == 0.3 and q["pnl_15"] == -0.2 and q["pnl_30"] == -0.2 and q["mae_5"] == 0.3 and q["mae_15"] == -0.2, q
+    late = {k: dict(v) for k, v in u.items()}
+    late["X1USDT"]["price"] = 100.5
+    assert not a.track(late, NOW + 1200)                                  # 20. dk: pnl_15 donar, pnl_30 güncellenir
+    q = a.open_picks[0]
+    assert q["pnl_15"] == -0.2 and q["pnl_30"] == 0.5, q
     dn = {k: dict(v) for k, v in u.items()}
     dn["X1USDT"]["price"] = 100 * (1 - p["sl_pct"] / 100 - 0.10)      # stoptan %10 aşağı: tek tik boşluğu
     done = a.track(dn, NOW + 600)

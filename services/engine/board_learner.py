@@ -324,8 +324,16 @@ class BoardLearner:
                     if grid is None:
                         continue
                     base = grid[OL.pair_key(*OL.BASE_PAIR)]
+                    # konsey 24 Eki (S5): çıkıştan bağımsız tam yol (180 dk mfe/mae, ham getiri) + temel çiftte aynı mumda TP&SL belirsizliği
+                    # kayda girer; böylece yeni çıkış/erken takip kuralları mum yeniden çekmeden sınanabilir
+                    try:
+                        _raw = OL.label_path(float(r["price"]), c, 1e9, 1e9, 0.0, hold_min) or {}
+                        _bp = OL.label_path(float(r["price"]), c, *OL.BASE_PAIR, cost_pct, hold_min) or {}
+                    except Exception:
+                        _raw, _bp = {}, {}
                     out_rows.append({"ts": r["ts"], "sym": r["symbol"], "phase": r.get("phase"), "tier": r.get("tier"), "podium": bool(r.get("podium")),
                                      "rank": r.get("rank"), "ready": bool(r.get("entry_ready")), "dims": dims_of(r), "out": base[0], "net": base[1], "grid": grid,
+                                     "mfe": _raw.get("mfe_pct"), "mae": _raw.get("mae_pct"), "ret": _raw.get("net_pct"), "amb": bool(_bp.get("ambiguous")),
                                      "fam": _fam_of(r)})     # strateji turnuvası (MOM/DIP) ailesi: anlık görüntünün HAM değerlerinden
                     time.sleep(0.05)
                 if attempted and (res["failed"] == attempted or (attempted >= 5 and res["failed"] / attempted >= BAD_FETCH_SHARE)):

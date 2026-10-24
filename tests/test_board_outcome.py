@@ -277,6 +277,9 @@ ok("toplama: seyreltilmiş etiketleme (AAA tek, BBB tek)", res["labeled"] == 2 a
 ok("toplama: süresi dolmayan örnek etiketlenmez", "NEWUSDT" not in fetched)
 labs = lrn.read_labels()
 ok("etiket satırı: ızgara + boyutlar + taban sonuç", len(labs) == 2 and len(labs[0]["grid"]) == 12 and labs[0]["out"] == "TO" and labs[0]["dims"]["phase"] == "ACCUMULATION")
+_a = [l for l in labs if l["sym"] == "AAAUSDT"][0]
+ok("etiket satırı: çıkıştan bağımsız tam yol (mfe/mae %0,1, ham getiri 0) + belirsizlik bayrağı",
+   _a["mfe"] == 0.1 and _a["mae"] == -0.1 and _a["ret"] == 0.0 and _a["amb"] is False)
 ok("ikinci tur: aynı örnekler tekrar etiketlenmez (filigran)", lrn.collect(now=NOW)["labeled"] == 0)
 lrn2 = BL.BoardLearner(snap, os.path.join(d2, "labels.jsonl"), os.path.join(d2, "state.json"), fake_fetch)
 ok("durum diskten yüklenir (yeniden başlatma)", lrn2.state["watermark"] > 0 and lrn2.collect(now=NOW)["labeled"] == 0)
