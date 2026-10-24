@@ -459,9 +459,9 @@ def get_horizon_book():
     return horizon_book.status()
 
 
-@router.get("/engine/source-scorecard")
-def get_source_scorecard():
-    """KAYNAK KARNESİ: canlı MANUEL alımlar, OTONOM girişler ve GÖLGE arena birikimi ayrı gruplar; rejim x pazar ve DYL giriş sırası
+@router.get("/engine/entry-source")
+def get_entry_source_scorecard():
+    """GİRİŞ KAYNAĞI KARNESİ (haber kaynağı karnesi /engine/source-scorecard ile karıştırma): canlı MANUEL alımlar, OTONOM girişler ve GÖLGE arena birikimi ayrı gruplar; rejim x pazar ve DYL giriş sırası
     kırılımı. Hüküm sembol-gün kümeli t + deneme barajı; hiçbir işlemi değiştirmez."""
     from services.engine import source_ledger
     return source_ledger.report()
