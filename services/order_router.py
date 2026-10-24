@@ -178,9 +178,10 @@ def _market_budget(market: str) -> float:
 
 def _kelly_trades(market: str) -> List[Dict[str, Any]]:
     """Kelly için son 20 GERÇEK işlem (trade_history en yeni başta; eski kod [-20:] ile en ESKİ 20'yi alıyordu)."""
+    from services.engine.source_ledger import is_autonomous
     out = []
     for t in getattr(live_trade_manager, "trade_history", []):
-        if t.get("is_shadow"):
+        if not is_autonomous(t):          # gölge ve admin MANUEL alımları botun boyutlandırmasını etkilemez
             continue
         t_market = str(t.get("market", "")).upper()
         if (t_market == "CRYPTO") == (market == "CRYPTO"):

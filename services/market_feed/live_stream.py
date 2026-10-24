@@ -642,6 +642,11 @@ class LiveTradeManager:
             
             # Trade history is managed in DB separately but cached for API usage (last 100)
             self.trade_history = db_manager.get_all_trade_history()
+            try:   # DB'de kaynak/pazar sütunu yok: kaynak defterinden geri doldur (Kelly manuel alımları ayırabilsin)
+                from services.engine.source_ledger import enrich_history as _eh
+                _eh(self.trade_history)
+            except Exception:
+                pass
 
             # Otonom al-sat anahtari da kalicidir; sunucu yeniden baslasa bile korunur.
             auto_trade_data = db_manager.get_store("auto_trade_flag")

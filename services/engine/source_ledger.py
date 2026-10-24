@@ -111,6 +111,28 @@ def _read_jsonl(path: str) -> List[Dict[str, Any]]:
     return out
 
 
+def enrich_history(history: List[Dict[str, Any]], path: str = LOG_PATH) -> List[Dict[str, Any]]:
+    """trade_history DB'den yüklenince 'source'/'market' yoktur (tabloda sütun yok); kaynak defterinden pos_id ile geri doldurulur.
+    Defterde olmayan eski satırlar dokunulmadan kalır (kaynak uydurulmaz)."""
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for r in _read_jsonl(path):
+        if r.get("pos_id"):
+            by_id[str(r["pos_id"])] = r
+    for t in history or []:
+        r = by_id.get(str(t.get("pos_id")))
+        if r:
+            t.setdefault("source", r.get("source"))
+            if not t.get("market") and r.get("market"):
+                t["market"] = r["market"]
+    return history
+
+
+def is_autonomous(t: Dict[str, Any]) -> bool:
+    """Kelly/boyutlandırma girdisi: botun kendi girişleri. Admin MANUEL alımları ve gölge pozisyonları dışarıda.
+    Kaynağı bilinmeyen eski satırlar (defter öncesi) dahil kalır: ayırt edilemez, önceki davranış korunur."""
+    return not t.get("is_shadow") and t.get("source") not in ("MANUEL", "GÖLGE_POZ")
+
+
 def _day(ts: Any) -> Optional[str]:
     t = _f(ts)
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d") if t else None

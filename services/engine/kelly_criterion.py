@@ -17,10 +17,11 @@ class KellyCriterionEngine:
     def calculate_multiplier(self, trade_history: List[Dict[str, Any]], market: str = None) -> float:
         # trade_history EN YENİ BAŞTA tutulur (LiveTradeManager.trade_history.insert(0, ...)).
         # Eski kod [-3:] / [-30:] ile EN ESKİ işlemleri "son işlemler" sanıyordu.
-        # Yalnızca GERÇEK işlemler (gölge değil), istenirse tek piyasa için hesaplanır.
+        # Yalnızca botun KENDİ işlemleri (gölge ve admin MANUEL alımları değil), istenirse tek piyasa için hesaplanır.
+        from services.engine.source_ledger import is_autonomous
         trade_history = [
             t for t in (trade_history or [])
-            if not t.get("is_shadow") and (market is None or str(t.get("market", "")).upper() == market.upper())
+            if is_autonomous(t) and (market is None or str(t.get("market", "")).upper() == market.upper())
         ]
         if len(trade_history) < 5:
             return 1.0  # Yeterli veri yoksa nötr çarpan
