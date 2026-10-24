@@ -163,11 +163,24 @@ def pick_dyl_olgun(rows):        # OTONOM YÜRÜTÜCÜNÜN KENDİ HUNİSİ (hori
     return [r for r, _, _ in funnel(rows, require_gate=False)][:PODIUM_N]
 
 
+# 24 Eki Ar-Ge (arena 311 kapanış, ~25 sa, örneklem içi): giriş öncesi 4 sa geri çekilme derinleştikçe net düzenli iyileşiyor
+# (kalan -0,53 t -7,9; chg_4h<=-1: -0,26; <=-2: +0,01, n=44). Kaybedenlerin %71'i hiç +%0,5 görmedi, 4 sa medyanı -0,4; kazananlar -1,6,
+# kaçırılan pompalar -3,0. Hacim filtresi katkı vermedi, katalizör/sıkışma ayırmadı. Yalnız ileriye dönük yarışır (kâr kanıtı değil).
+PULLBACK_4H_MAX = -2.0
+
+
+def pick_derin_4s(rows):         # ulaşılabilir, geç faz değil, son 4 sa en az %2 geri çekilmiş; en derin önce
+    return _top([r for r in rows if _reachable(r) and r.get("phase") != LATE_PHASE
+                 and (_f(r.get("chg_4h"), 0.0) or 0.0) <= PULLBACK_4H_MAX],
+                lambda r: (_f(r.get("chg_4h"), 0.0), _rank(r)))
+
+
 VARIANTS: Dict[str, Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = {
     "TABAN": pick_taban, "SIRA_İLK4": pick_sira, "ULAŞILIR": pick_ulasilir, "DİP_EĞİMİ": pick_dip,
     "GERİ_ÇEKİLMİŞ": pick_geri_cekilmis, "TEMİZ_YOL": pick_temiz_yol,
     "DÜŞÜK_RSI": pick_dusuk_rsi, "İVME_1S": pick_ivme_1s, "FLASH_ÖNCE": pick_flash_once, "HACİM_YOL": pick_hacim_yol,
     "GEÇ_DEĞİL": pick_gec_degil, "ERKEN_BİLEŞİK": pick_erken_bilesik, "DYL_OLGUN": pick_dyl_olgun,
+    "DERİN_4S": pick_derin_4s,
 }
 
 

@@ -54,6 +54,11 @@ ok("yeni erken varyantlar turnuvada", "GEÇ_DEĞİL" in R.VARIANTS and "ERKEN_B�
 board6 = [row("O1", 1, T0, phase="LATE_MOMENTUM", podium=True, tier=2), row("O2", 2, T0, phase="NEUTRAL", podium=True, tier=2),
           row("O3", 3, T0, phase="NEUTRAL", podium=True, entry_ready=True, tier=2), row("O4", 4, T0, phase="NEUTRAL", tier=2)]
 ok("DYL_OLGUN: yürütücü hunisi — hazır > podyum, geç faz elenir", [r["symbol"] for r in R.pick_dyl_olgun(board6)] == ["O3", "O2"], [r["symbol"] for r in R.pick_dyl_olgun(board6)])
+board7 = [row("K1", 1, T0, chg_4h=-1.0), row("K2", 2, T0, chg_4h=-2.5), row("K3", 3, T0, chg_4h=-4.0, phase="LATE_MOMENTUM"),
+          row("K4", 4, T0, chg_4h=-3.0), row("K5", 5, T0, chg_4h=-5.0, atr_pct=0.3), row("K6", 6, T0)]
+ok("DERİN_4S: 4 sa <=-%2, geç faz/yavaş/ölçülmemiş elenir, en derin önce", [r["symbol"] for r in R.pick_derin_4s(board7)] == ["K4", "K2"],
+   [r["symbol"] for r in R.pick_derin_4s(board7)])
+ok("DERİN_4S turnuvada", "DERİN_4S" in R.VARIANTS)
 ok("yükseliş varyantları turnuvada", all(v in R.VARIANTS for v in ("DÜŞÜK_RSI", "İVME_1S", "FLASH_ÖNCE")))
 ok("AİLE: NAKİT duruşunda seçim yok", R.pick_aile(board, "NAKİT") == [] and R.pick_aile(board, "KANIT_YOK") == [])
 ok("AİLE: DIP -> dip eğimi", R.pick_aile(board, "DIP") == R.pick_dip(board))
