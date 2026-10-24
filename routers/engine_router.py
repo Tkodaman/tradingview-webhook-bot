@@ -459,6 +459,13 @@ def get_horizon_book():
     return horizon_book.status()
 
 
+@router.get("/engine/mem-diag")
+def get_mem_diag():
+    """BELLEK TEŞHİSİ (salt okuma): RSS, en büyük kaplar, nesne türleri; ardışık çağrılar arası fark büyüyeni gösterir."""
+    from services.engine import mem_diag
+    return mem_diag.report()
+
+
 @router.get("/engine/entry-source")
 def get_entry_source_scorecard():
     """GİRİŞ KAYNAĞI KARNESİ (haber kaynağı karnesi /engine/source-scorecard ile karıştırma): canlı MANUEL alımlar, OTONOM girişler ve GÖLGE arena birikimi ayrı gruplar; rejim x pazar ve DYL giriş sırası
