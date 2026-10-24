@@ -1,0 +1,55 @@
+=== PIYASA CANLI TARAMA VE LIDERLER ===
+
+=================== CRYPTO (22 Varlik) ===================
+1. [TIAUSDT] HOLD | Skor: 57.0 | Fiyat: 0.6275 | RSI: 53.89 | Hacim: 0.57x | 24s: 0% | ADX: 12.61 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%+0.5): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+2. [COMPUSDT] HOLD | Skor: 56.5 | Fiyat: 25.71 | RSI: 55.01 | Hacim: 2.66x | 24s: 0% | ADX: 7.99 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%-0.8): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+3. [SNDKBUSDT] HOLD | Skor: 52.1 | Fiyat: 1378.1 | RSI: 44.83 | Hacim: 1.15x | 24s: 0% | ADX: 28.8 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 44.8 | Yön ve hacim teyidi bekleniyor.
+4. [TRXUSDT] HOLD | Skor: 41.4 | Fiyat: 0.3322 | RSI: 60.43 | Hacim: 0.76x | 24s: 0% | ADX: 31.95 () | Rejim: 
+   Analiz: ⏸️ Düzeltme Bekleniyor (%+0.2 | RSI 60.4 | İğne: %0.1): Varlık primlendi veya tepeye yakın, tepeden alım kesinlikle kilitli.
+5. [FETUSDT] HOLD | Skor: 40.6 | Fiyat: 0.1985 | RSI: 58.8 | Hacim: 0.84x | 24s: 0% | ADX: 13.74 () | Rejim: 
+   Analiz: ⏸️ Düzeltme Bekleniyor (%+1.0 | RSI 58.8 | İğne: %0.2): Varlık primlendi veya tepeye yakın, tepeden alım kesinlikle kilitli.
+6. [WLDUSDT] HOLD | Skor: 40.2 | Fiyat: 0.5736 | RSI: 45.79 | Hacim: 1.36x | 24s: 0% | ADX: 24.61 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 45.8 | Yön ve hacim teyidi bekleniyor.
+7. [DASHUSDT] HOLD | Skor: 39.3 | Fiyat: 53.68 | RSI: 79.9 | Hacim: 1.94x | 24s: 0% | ADX: 44.1 () | Rejim: 
+   Analiz: ⏸️ Düzeltme Bekleniyor (%+6.3 | RSI 79.9 | İğne: %0.3): Varlık primlendi veya tepeye yakın, tepeden alım kesinlikle kilitli.
+8. [TAOUSDT] HOLD | Skor: 38.5 | Fiyat: 276.6 | RSI: 61.88 | Hacim: 1.02x | 24s: 0% | ADX: 16.17 () | Rejim: 
+   Analiz: ⏸️ Düzeltme Bekleniyor (%+0.9 | RSI 61.9 | İğne: %0.3): Varlık primlendi veya tepeye yakın, tepeden alım kesinlikle kilitli.
+
+=================== BIST (12 Varlik) ===================
+1. [ASELS] HOLD | Skor: 77.6 | Fiyat: 345.75 | RSI: 50.63 | Hacim: 0x | 24s: 0% | ADX: 30.55 () | Rejim: 
+   Analiz: 🛡️ Güçlü Duruş: Piyasa satıcılıyken yeşil kalan öncü aday (+%0.9)
+2. [BIMAS] HOLD | Skor: 59.7 | Fiyat: 385.5 | RSI: 50.41 | Hacim: 0x | 24s: 0% | ADX: 12.44 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 50.4 | Yön ve hacim teyidi bekleniyor.
+3. [YKBNK] HOLD | Skor: 54.0 | Fiyat: 36.42 | RSI: 52.49 | Hacim: 0x | 24s: 0% | ADX: 21.06 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%-0.7): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+4. [EREGL] HOLD | Skor: 46.2 | Fiyat: 36.52 | RSI: 53.32 | Hacim: 0x | 24s: 0% | ADX: 16.17 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 53.3 | Yön ve hacim teyidi bekleniyor.
+5. [TUPRS] HOLD | Skor: 44.5 | Fiyat: 359.25 | RSI: 44.92 | Hacim: 0x | 24s: 0% | ADX: 13.48 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%-0.8): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+6. [PGSUS] HOLD | Skor: 43.4 | Fiyat: 129.3 | RSI: 46.94 | Hacim: 0x | 24s: 0% | ADX: 13.32 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 46.9 | Yön ve hacim teyidi bekleniyor.
+7. [SAHOL] HOLD | Skor: 43.0 | Fiyat: 88.15 | RSI: 45.15 | Hacim: 0x | 24s: 0% | ADX: 28.39 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 45.1 | Yön ve hacim teyidi bekleniyor.
+8. [GARAN] HOLD | Skor: 41.6 | Fiyat: 132.6 | RSI: 42.29 | Hacim: 0x | 24s: 0% | ADX: 21.28 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 42.3 | Yön ve hacim teyidi bekleniyor.
+
+=================== NASDAQ (22 Varlik) ===================
+1. [SNOW] HOLD | Skor: 71.3 | Fiyat: 323.5 | RSI: 51.27 | Hacim: 0.68x | 24s: 0% | ADX: 17.35 () | Rejim: 
+   Analiz: 🛡️ Güçlü Duruş: Piyasa satıcılıyken yeşil kalan öncü aday (+%1.2)
+2. [GLW] HOLD | Skor: 69.8 | Fiyat: 134.42 | RSI: 49.14 | Hacim: 0.86x | 24s: 0% | ADX: 27.96 () | Rejim: 
+   Analiz: 🛡️ Güçlü Duruş: Piyasa satıcılıyken yeşil kalan öncü aday (+%1.6)
+3. [SNPS] HOLD | Skor: 69.0 | Fiyat: 454.79 | RSI: 47.41 | Hacim: 0.64x | 24s: 0% | ADX: 25.95 () | Rejim: 
+   Analiz: 🛡️ Güçlü Duruş: Piyasa satıcılıyken yeşil kalan öncü aday (+%1.6)
+4. [LRCX] HOLD | Skor: 60.6 | Fiyat: 265.74 | RSI: 43.18 | Hacim: 1.41x | 24s: 0% | ADX: 21.91 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 43.2 | Yön ve hacim teyidi bekleniyor.
+5. [LIN] HOLD | Skor: 59.3 | Fiyat: 499.78 | RSI: 52.89 | Hacim: 0.62x | 24s: 0% | ADX: 22.51 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%-0.4): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+6. [AMZN] HOLD | Skor: 58.8 | Fiyat: 261.68 | RSI: 54.04 | Hacim: 1.28x | 24s: 0% | ADX: 24.55 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%-0.4): Ana trend pozitif, nefeslenme ve güç toplama aşaması.
+7. [CMCSA] HOLD | Skor: 56.0 | Fiyat: 21.89 | RSI: 49.89 | Hacim: 1.7x | 24s: 0% | ADX: 24.82 () | Rejim: 
+   Analiz: 👁️ Konsolidasyon: RSI 49.9 | Yön ve hacim teyidi bekleniyor.
+8. [CSCO] HOLD | Skor: 55.4 | Fiyat: 107.15 | RSI: 45.63 | Hacim: 0.81x | 24s: 0% | ADX: 19.35 () | Rejim: 
+   Analiz: ⏸️ Destek Testi (%+0.5): Ana trend pozitif, nefeslenme ve güç toplama aşaması.

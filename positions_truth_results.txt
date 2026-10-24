@@ -1,0 +1,1291 @@
+=== ACTIVE POSITIONS ===
+{
+  "account_balance": 99182.79,
+  "available_cash": 98983.76,
+  "total_commissions_paid": 0.0,
+  "alpaca_commission": 0.0,
+  "binance_commission": 1.5,
+  "binance_cash": 0.0,
+  "binance_budget_limit": 1998.83,
+  "binance_paper_max": 8,
+  "binance_tr_max": 5,
+  "active_positions": [
+    {
+      "id": "POS-NFLX-1792508928",
+      "symbol": "NFLX",
+      "market": "US_EQUITY",
+      "broker": "PAPER",
+      "broker_badge": "\ud83e\uddea K\u00e2\u011f\u0131t (sim\u00fclasyon)",
+      "is_binance_tr": false,
+      "is_paper": true,
+      "currency": "USD",
+      "currency_symbol": "$",
+      "side": "BUY",
+      "entry_price": 70.25,
+      "current_price": 70.02,
+      "quantity": 1.4228,
+      "nominal_value": 99.624456,
+      "target_profit_price": 74.5034,
+      "stop_loss_price": 68.1565,
+      "unrealized_pnl": -0.3272440000000057,
+      "unrealized_pnl_pct": -0.3274021352313224,
+      "opened_at": "2026-10-20T15:08:48.083057+00:00",
+      "status": "OPEN",
+      "session_badge": "",
+      "is_manual": false,
+      "source": "MANUEL",
+      "trailing_stop_activated": false,
+      "break_even_activated": false,
+      "break_even_trigger_price": 71.1296,
+      "highest_price_seen": 70.2862
+    },
+    {
+      "id": "POS-U-1792425924",
+      "symbol": "U",
+      "market": "US_EQUITY",
+      "broker": "PAPER",
+      "broker_badge": "\ud83e\uddea K\u00e2\u011f\u0131t (sim\u00fclasyon)",
+      "is_binance_tr": false,
+      "is_paper": true,
+      "currency": "USD",
+      "currency_symbol": "$",
+      "side": "BUY",
+      "entry_price": 40.75,
+      "current_price": 40.52,
+      "quantity": 2.4532,
+      "nominal_value": 99.403664,
+      "target_profit_price": 43.2084,
+      "stop_loss_price": 40.0179,
+      "unrealized_pnl": -0.5642359999999923,
+      "unrealized_pnl_pct": -0.5644171779141027,
+      "opened_at": "2026-10-19T16:05:24.104297+00:00",
+      "status": "OPEN",
+      "session_badge": "",
+      "is_manual": false,
+      "source": "MANUEL",
+      "trailing_stop_activated": false,
+      "break_even_activated": false,
+      "break_even_trigger_price": 41.374,
+      "highest_price_seen": 40.93
+    },
+    {
+      "id": "binance_tr_1792396101_APT_TRY",
+      "symbol": "APT_TRY",
+      "market": "CRYPTO",
+      "broker": "BinanceTR",
+      "broker_badge": "\ud83c\uddf9\ud83c\uddf7 BinanceTR",
+      "is_binance_tr": true,
+      "is_paper": false,
+      "currency": "TRY",
+      "currency_symbol": "\u20ba",
+      "side": "BUY",
+      "entry_price": 38.739999999999995,
+      "current_price": 39.495,
+      "quantity": 102.7971,
+      "nominal_value": 4059.9714645,
+      "target_profit_price": 45.7132,
+      "stop_loss_price": 38.9337,
+      "unrealized_pnl": 77.61181050000026,
+      "unrealized_pnl_pct": 1.9488900361383652,
+      "opened_at": "2026-10-19T07:48:21.009459+00:00",
+      "status": "OPEN",
+      "session_badge": "",
+      "is_manual": false,
+      "source": "BINANCE_TR_SYNC",
+      "trailing_stop_activated": true,
+      "break_even_activated": false,
+      "break_even_trigger_price": 39.7085,
+      "highest_price_seen": 40.93,
+      "backup_stop_price": 38.81,
+      "backup_stop_qty": 102.79
+    },
+    {
+      "id": "POS-SNDKBUSDT-1792509165",
+      "symbol": "SNDKBUSDT",
+      "market": "CRYPTO",
+      "broker": "PAPER",
+      "broker_badge": "\ud83e\uddea K\u00e2\u011f\u0131t (sim\u00fclasyon)",
+      "is_binance_tr": false,
+      "is_paper": true,
+      "currency": "USD",
+      "currency_symbol": "$",
+      "side": "BUY",
+      "entry_price": 1382.16,
+      "current_price": 1376.5,
+      "quantity": 0.07235052,
+      "nominal_value": 99.59049078,
+      "target_profit_price": 1478.91,
+      "stop_loss_price": 1333.78,
+      "unrealized_pnl": -0.40950394320000594,
+      "unrealized_pnl_pct": -0.4095039648087111,
+      "opened_at": "2026-10-20T15:12:45.289962+00:00",
+      "status": "OPEN",
+      "session_badge": "",
+      "is_manual": false,
+      "source": "MANUEL",
+      "trailing_stop_activated": false,
+      "break_even_activated": false,
+      "break_even_trigger_price": 1409.8032,
+      "highest_price_seen": 1382.16
+    }
+  ],
+  "history": [
+    {
+      "pos_id": "POS-WLDUSDT-1792490540",
+      "symbol": "WLDUSDT",
+      "market": "CRYPTO",
+      "side": "BUY",
+      "entry_price": 0.53493,
+      "exit_price": 0.5493,
+      "quantity": 186.94034734,
+      "gross_pnl": 2.69,
+      "alpaca_commission": 0.3,
+      "net_pnl": 2.39,
+      "reason": "CLOSED_TRAILING",
+      "opened_at": "2026-10-20T10:02:20.015240+00:00",
+      "closed_at": "2026-10-20 16:02:59",
+      "trade_mode": "PAPER",
+      "is_shadow": false,
+      "entry_estimated": false
+    },
+    {
+      "pos_id": "POS-TSLABUSDT-1792448056",
+      "symbol": "TSLABUSDT",
+      "market": "CRYPTO",
+      "side": "BUY",
+      "entry_price": 368.64,
+      "exit_price": 366.98,
+      "quantity": 0.27126736,
+      "gross_pnl": -0.45,
+      "alpaca_commission": 0.3,
+      "net_pnl": -0.75,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T22:14:16.632694+00:00",
+      "closed_at": "2026-10-20 03:24:20",
+      "trade_mode": "PAPER",
+      "is_shadow": false,
+      "entry_estimated": false
+    },
+    {
+      "pos_id": "POS-SPCXBUSDT-1792430695",
+      "symbol": "SPCXBUSDT",
+      "market": "CRYPTO",
+      "side": "BUY",
+      "entry_price": 148.52,
+      "exit_price": 148.59,
+      "quantity": 0.67330999,
+      "gross_pnl": 0.05,
+      "alpaca_commission": 0.3,
+      "net_pnl": -0.25,
+      "reason": "CLOSED_TRAILING",
+      "opened_at": "2026-10-19T17:24:55.202603+00:00",
+      "closed_at": "2026-10-20 03:05:44",
+      "trade_mode": "PAPER",
+      "is_shadow": false,
+      "entry_estimated": false
+    },
+    {
+      "pos_id": "POS-SNDKBUSDT-1792448112",
+      "symbol": "SNDKBUSDT",
+      "market": "CRYPTO",
+      "side": "BUY",
+      "entry_price": 1379.67,
+      "exit_price": 1374.45,
+      "quantity": 0.0724811,
+      "gross_pnl": -0.38,
+      "alpaca_commission": 0.3,
+      "net_pnl": -0.68,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T22:15:12.149327+00:00",
+      "closed_at": "2026-10-20 02:48:48",
+      "trade_mode": "PAPER",
+      "is_shadow": false,
+      "entry_estimated": false
+    },
+    {
+      "pos_id": "POS-UNIUSDT-1792447734",
+      "symbol": "UNIUSDT",
+      "market": "CRYPTO",
+      "side": "BUY",
+      "entry_price": 7.3068,
+      "exit_price": 7.301,
+      "quantity": 13.68588164,
+      "gross_pnl": -0.08,
+      "alpaca_commission": 0.3,
+      "net_pnl": -0.38,
+      "reason": "CLOSED_TRAILING",
+      "opened_at": "2026-10-19T22:08:54.003538+00:00",
+      "closed_at": "2026-10-20 01:32:03",
+      "trade_mode": "PAPER",
+      "is_shadow": false,
+      "entry_estimated": false
+    },
+    {
+      "id": 1137,
+      "pos_id": "POS-MSTRBUSDT-1792426611",
+      "symbol": "MSTRBUSDT",
+      "side": "BUY",
+      "entry_price": 138.83,
+      "exit_price": 136.14,
+      "quantity": 0.7203054,
+      "net_pnl": -2.24,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T16:16:51.643432+00:00",
+      "closed_at": "2026-10-20 00:51:57"
+    },
+    {
+      "id": 1136,
+      "pos_id": "POS-ARUSDT-1792430750",
+      "symbol": "ARUSDT",
+      "side": "BUY",
+      "entry_price": 3.772,
+      "exit_price": 3.735,
+      "quantity": 26.511135,
+      "net_pnl": -1.28,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T17:25:50.895549+00:00",
+      "closed_at": "2026-10-19 21:25:01"
+    },
+    {
+      "id": 1135,
+      "pos_id": "POS-MORPHOUSDT-1792433036",
+      "symbol": "MORPHOUSDT",
+      "side": "BUY",
+      "entry_price": 2.496,
+      "exit_price": 2.475,
+      "quantity": 40.064102,
+      "net_pnl": -1.14,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T18:03:56.234344+00:00",
+      "closed_at": "2026-10-19 21:19:32"
+    },
+    {
+      "id": 1134,
+      "pos_id": "POS-UNIUSDT-1792424844",
+      "symbol": "UNIUSDT",
+      "side": "BUY",
+      "entry_price": 7.3229,
+      "exit_price": 7.253,
+      "quantity": 13.655792,
+      "net_pnl": -1.25,
+      "reason": "CLOSED_SL",
+      "opened_at": "2026-10-19T15:47:24.006165+00:00",
+      "closed_at": "2026-10-19 20:52:38"
+    },
+    {
+      "id": 1133,
+      "pos_id": "alpaca_AMD",
+      "symbol": "AMD",
+      "side": "BUY",
+      "entry_price": 541.19,
+      "exit_price": 539.96,
+      "quantity": 0.1847,
+      "net_pnl": -0.23,
+      "reason": "CLOSED_OFFLINE_SYNC",
+      "opened_at": "2026-10-19T17:39:18.387547+00:00",
+      "closed_at": "2026-10-19 20:41:36"
+    }
+  ],
+  "trading_mode": "PAPER",
+  "api_health": {
+    "binance": true,
+    "alpaca": true
+  }
+}
+
+=== SYSTEM TRUTH ===
+{
+  "ts": 1792509363,
+  "pipeline": {
+    "summary": "Haz\u0131r 0 \u00b7 ramak kala 27 \u00b7 olgunla\u015fan 93 \u00b7 izlemede 21. En yak\u0131nlar: GTCUSDT ramak kala (eksik: podyuma uygun de\u011fil (r\u00fctbe/g\u00fcven baraj\u0131)); NFLX ramak kala (eksik: yol %0.9 < %4 (diren\u00e7 %8.6)); XLMUSDT ramak kala (eksik: yol %0.5 < %4 (diren\u00e7 %0.5)); CRM ramak kala (eksik: yol %1.6 < %4).",
+    "counts": {
+      "\u0130ZLEMEDE": 21,
+      "OLGUNLA\u015eIYOR": 93,
+      "RAMAK KALA": 27,
+      "G\u0130R\u0130\u015eE HAZIR": 0
+    },
+    "age_s": 10
+  },
+  "flash": null,
+  "darwin": {
+    "winners": 2,
+    "penalized": 0,
+    "boost_min": -8.0,
+    "boost_max": 5.0
+  },
+  "risk": {
+    "lot_mult_cooldown": null,
+    "last3_real_losses": false,
+    "open_real": 1,
+    "open_paper": 3,
+    "trailing_active": 1,
+    "break_even": 0
+  },
+  "quota": {
+    "per_market": {
+      "CRYPTO": 24,
+      "NASDAQ": 24,
+      "BIST": 10
+    },
+    "total_max": 40
+  },
+  "tape": {
+    "CRYPTO": "RISK_ON"
+  },
+  "loss_guard": {
+    "mode": "PROBE",
+    "regime": "PANIC_CRASH",
+    "why": "PANIC_CRASH: n=787 ort net -0.43% < -0.05% -> d\u00fc\u015f\u00fck maruziyetle ke\u015fif"
+  },
+  "macro": {
+    "level": 0,
+    "block_new_entries": false,
+    "reasons": []
+  },
+  "regime": {
+    "by_market": {
+      "CRYPTO": {
+        "stance": "DEFANS",
+        "sources": {
+          "konsey": "PANIC_CRASH",
+          "rejim_motoru": "BULL",
+          "darwin": "GUARD"
+        },
+        "classes": {
+          "konsey": "DEF",
+          "rejim_motoru": "ATT",
+          "darwin": "DEF"
+        },
+        "conflict": true,
+        "why": "en az bir kaynak \u00e7\u00f6k\u00fc\u015f/ay\u0131 diyor: konsey=PANIC_CRASH, darwin=GUARD",
+        "darwin_age_min": 77,
+        "darwin_stale": false
+      },
+      "NASDAQ": {
+        "stance": "DEFANS",
+        "sources": {
+          "konsey": "PANIC_CRASH",
+          "rejim_motoru": "BULL"
+        },
+        "classes": {
+          "konsey": "DEF",
+          "rejim_motoru": "ATT"
+        },
+        "conflict": true,
+        "why": "en az bir kaynak \u00e7\u00f6k\u00fc\u015f/ay\u0131 diyor: konsey=PANIC_CRASH",
+        "darwin_age_min": null,
+        "darwin_stale": false
+      },
+      "BIST": {
+        "stance": "DEFANS",
+        "sources": {
+          "konsey": "PANIC_CRASH",
+          "rejim_motoru": "BULL"
+        },
+        "classes": {
+          "konsey": "DEF",
+          "rejim_motoru": "ATT"
+        },
+        "conflict": true,
+        "why": "en az bir kaynak \u00e7\u00f6k\u00fc\u015f/ay\u0131 diyor: konsey=PANIC_CRASH",
+        "darwin_age_min": null,
+        "darwin_stale": false
+      }
+    }
+  },
+  "scenario": {
+    "CRYPTO": {
+      "scenario": "YATAY_TESTERE",
+      "posture": "BEKLE",
+      "doctrine": "Bekle ve se\u00e7. Testere iki y\u00f6n\u00fc de keser: kotan\u0131n yar\u0131s\u0131, yar\u0131 nakit (skor baraj\u0131n\u0131 rejim matrisi zaten y\u00fckseltir); ger\u00e7ek para yaln\u0131z elit f\u0131rsata.",
+      "slot_frac": 0.5,
+      "cash_floor": 0.5,
+      "tr_live": "ELIT",
+      "raw": "BULL",
+      "why": "ham rejim BULL ama konsens\u00fcs DEFANS (konsey/Darwin ay\u0131 diyor) -> \u00e7eli\u015fkide BEKLE",
+      "since": 1792498640.2584448,
+      "pending": 0,
+      "history": [
+        {
+          "ts": 1792496642,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792496894,
+          "from": "YATAY_TESTERE",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792497916,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792498310,
+          "from": "YATAY_TESTERE",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792498640,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        }
+      ]
+    },
+    "NASDAQ": {
+      "scenario": "YATAY_TESTERE",
+      "posture": "BEKLE",
+      "doctrine": "Bekle ve se\u00e7. Testere iki y\u00f6n\u00fc de keser: kotan\u0131n yar\u0131s\u0131, yar\u0131 nakit (skor baraj\u0131n\u0131 rejim matrisi zaten y\u00fckseltir); ger\u00e7ek para yaln\u0131z elit f\u0131rsata.",
+      "slot_frac": 0.5,
+      "cash_floor": 0.5,
+      "tr_live": "ELIT",
+      "raw": "BULL",
+      "why": "ham rejim BULL ama konsens\u00fcs DEFANS (konsey/Darwin ay\u0131 diyor) -> \u00e7eli\u015fkide BEKLE",
+      "since": 1792178392.7059448,
+      "pending": 0,
+      "history": [
+        {
+          "ts": 1792175305,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792175585,
+          "from": "YATAY_TESTERE",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792177558,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792177656,
+          "from": "YATAY_TESTERE",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792178393,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        }
+      ]
+    },
+    "BIST": {
+      "scenario": "YATAY_TESTERE",
+      "posture": "BEKLE",
+      "doctrine": "Bekle ve se\u00e7. Testere iki y\u00f6n\u00fc de keser: kotan\u0131n yar\u0131s\u0131, yar\u0131 nakit (skor baraj\u0131n\u0131 rejim matrisi zaten y\u00fckseltir); ger\u00e7ek para yaln\u0131z elit f\u0131rsata.",
+      "slot_frac": 0.5,
+      "cash_floor": 0.5,
+      "tr_live": "ELIT",
+      "raw": "BULL",
+      "why": "ham rejim BULL ama konsens\u00fcs DEFANS (konsey/Darwin ay\u0131 diyor) -> \u00e7eli\u015fkide BEKLE",
+      "since": 1792485469.7343574,
+      "pending": 0,
+      "history": [
+        {
+          "ts": 1792417495,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792419495,
+          "from": "YATAY_TESTERE",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792482612,
+          "from": "AYI",
+          "to": "COKUS_PANIK",
+          "why": "ham rejim CRASH -> an\u0131nda savunma"
+        },
+        {
+          "ts": 1792483304,
+          "from": "COKUS_PANIK",
+          "to": "AYI",
+          "why": "ham rejim BEAR -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        },
+        {
+          "ts": 1792485470,
+          "from": "AYI",
+          "to": "YATAY_TESTERE",
+          "why": "ham rejim SIDEWAYS -> 3 okuma onayl\u0131 y\u00fckseli\u015f"
+        }
+      ]
+    }
+  },
+  "strategy_tournament": {
+    "stance": "DIP",
+    "why": "DIP ailesi son 24 saatte pozitif kenarl\u0131",
+    "window_h": 24.0,
+    "families": {
+      "MOM": {
+        "n": 17,
+        "ort_net_%": -0.615,
+        "isabet_%": 5.9,
+        "durum": "KAYBED\u0130YOR"
+      },
+      "DIP": {
+        "n": 15,
+        "ort_net_%": 0.41,
+        "isabet_%": 6.7,
+        "durum": "KAZANIYOR"
+      }
+    },
+    "mode": "G\u00d6LGE (giri\u015fleri kapatmaz)"
+  },
+  "rank_variant_tournament": {
+    "mode": "G\u00d6LGE (giri\u015fleri de\u011fi\u015ftirmez; terfi kullan\u0131c\u0131 karar\u0131)",
+    "son_tur": "8 yeni kova, 136 mum iste\u011fi",
+    "ileri": {
+      "TABAN": {
+        "n": 203,
+        "isabet_%": 2.5,
+        "alt_%": 1.1,
+        "ort_net_%": -0.563,
+        "rejim": {
+          "DIP": {
+            "n": 85,
+            "ort_net_%": -0.554
+          },
+          "MOM": {
+            "n": 40,
+            "ort_net_%": -0.337
+          },
+          "NAK\u0130T": {
+            "n": 78,
+            "ort_net_%": -0.689
+          }
+        },
+        "nakit_kova": 83,
+        "tahta_kova": 38,
+        "tahta_ort_%": -0.502,
+        "tahtadan_fark_%": -0.395,
+        "terfi": "taban"
+      },
+      "SIRA_\u0130LK4": {
+        "n": 752,
+        "isabet_%": 3.7,
+        "alt_%": 2.6,
+        "ort_net_%": -0.315,
+        "rejim": {
+          "DIP": {
+            "n": 252,
+            "ort_net_%": -0.353
+          },
+          "MOM": {
+            "n": 168,
+            "ort_net_%": -0.45
+          },
+          "NAK\u0130T": {
+            "n": 332,
+            "ort_net_%": -0.218
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.024,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.02 iyi)"
+      },
+      "ULA\u015eILIR": {
+        "n": 576,
+        "isabet_%": 6.9,
+        "alt_%": 5.1,
+        "ort_net_%": -0.411,
+        "rejim": {
+          "DIP": {
+            "n": 192,
+            "ort_net_%": -0.404
+          },
+          "MOM": {
+            "n": 107,
+            "ort_net_%": -0.498
+          },
+          "NAK\u0130T": {
+            "n": 277,
+            "ort_net_%": -0.382
+          }
+        },
+        "nakit_kova": 7,
+        "tahta_kova": 60,
+        "tahta_ort_%": -0.35,
+        "tahtadan_fark_%": 0.003,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.00 iyi)"
+      },
+      "D\u0130P_E\u011e\u0130M\u0130": {
+        "n": 687,
+        "isabet_%": 8.0,
+        "alt_%": 6.2,
+        "ort_net_%": -0.373,
+        "rejim": {
+          "DIP": {
+            "n": 237,
+            "ort_net_%": -0.411
+          },
+          "MOM": {
+            "n": 131,
+            "ort_net_%": -0.48
+          },
+          "NAK\u0130T": {
+            "n": 319,
+            "ort_net_%": -0.3
+          }
+        },
+        "nakit_kova": 2,
+        "tahta_kova": 61,
+        "tahta_ort_%": -0.356,
+        "tahtadan_fark_%": 0.021,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.02 iyi)"
+      },
+      "GER\u0130_\u00c7EK\u0130LM\u0130\u015e": {
+        "n": 186,
+        "isabet_%": 14.0,
+        "alt_%": 9.7,
+        "ort_net_%": -0.209,
+        "rejim": {
+          "DIP": {
+            "n": 50,
+            "ort_net_%": -0.399
+          },
+          "MOM": {
+            "n": 27,
+            "ort_net_%": 0.175
+          },
+          "NAK\u0130T": {
+            "n": 109,
+            "ort_net_%": -0.216
+          }
+        },
+        "nakit_kova": 98,
+        "tahta_kova": 30,
+        "tahta_ort_%": -0.332,
+        "tahtadan_fark_%": -0.047,
+        "terfi": "taban\u0131 yendi ama TAHTA ortalamas\u0131n\u0131 ge\u00e7medi (fark -0.05)"
+      },
+      "TEM\u0130Z_YOL": {
+        "n": 431,
+        "isabet_%": 13.5,
+        "alt_%": 10.6,
+        "ort_net_%": -0.335,
+        "rejim": {
+          "DIP": {
+            "n": 136,
+            "ort_net_%": -0.374
+          },
+          "MOM": {
+            "n": 80,
+            "ort_net_%": -0.59
+          },
+          "NAK\u0130T": {
+            "n": 215,
+            "ort_net_%": -0.215
+          }
+        },
+        "nakit_kova": 27,
+        "tahta_kova": 45,
+        "tahta_ort_%": -0.334,
+        "tahtadan_fark_%": 0.077,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.08 iyi)"
+      },
+      "D\u00dc\u015e\u00dcK_RSI": {
+        "n": 287,
+        "isabet_%": 7.7,
+        "alt_%": 5.1,
+        "ort_net_%": -0.135,
+        "rejim": {
+          "DIP": {
+            "n": 146,
+            "ort_net_%": -0.656
+          },
+          "MOM": {
+            "n": 21,
+            "ort_net_%": -0.557
+          },
+          "NAK\u0130T": {
+            "n": 120,
+            "ort_net_%": 0.572
+          }
+        },
+        "nakit_kova": 3,
+        "tahta_kova": 59,
+        "tahta_ort_%": -0.333,
+        "tahtadan_fark_%": 0.055,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "\u0130VME_1S": {
+        "n": 216,
+        "isabet_%": 7.9,
+        "alt_%": 5.0,
+        "ort_net_%": -0.26,
+        "rejim": {
+          "DIP": {
+            "n": 117,
+            "ort_net_%": -0.645
+          },
+          "MOM": {
+            "n": 8,
+            "ort_net_%": -0.1
+          },
+          "NAK\u0130T": {
+            "n": 91,
+            "ort_net_%": 0.221
+          }
+        },
+        "nakit_kova": 17,
+        "tahta_kova": 50,
+        "tahta_ort_%": -0.436,
+        "tahtadan_fark_%": -0.205,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "FLASH_\u00d6NCE": {
+        "n": 351,
+        "isabet_%": 8.5,
+        "alt_%": 6.1,
+        "ort_net_%": -0.244,
+        "rejim": {
+          "DIP": {
+            "n": 180,
+            "ort_net_%": -0.62
+          },
+          "MOM": {
+            "n": 27,
+            "ort_net_%": -0.276
+          },
+          "NAK\u0130T": {
+            "n": 144,
+            "ort_net_%": 0.233
+          }
+        },
+        "nakit_kova": 1,
+        "tahta_kova": 61,
+        "tahta_ort_%": -0.356,
+        "tahtadan_fark_%": -0.088,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "HAC\u0130M_YOL": {
+        "n": 235,
+        "isabet_%": 10.2,
+        "alt_%": 7.0,
+        "ort_net_%": -0.141,
+        "rejim": {
+          "DIP": {
+            "n": 123,
+            "ort_net_%": -0.589
+          },
+          "MOM": {
+            "n": 15,
+            "ort_net_%": 0.364
+          },
+          "NAK\u0130T": {
+            "n": 97,
+            "ort_net_%": 0.349
+          }
+        },
+        "nakit_kova": 3,
+        "tahta_kova": 59,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": -0.137,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "A\u0130LE_ANAHTARI": {
+        "n": 344,
+        "isabet_%": 5.5,
+        "alt_%": 3.6,
+        "ort_net_%": -0.438,
+        "rejim": {
+          "DIP": {
+            "n": 237,
+            "ort_net_%": -0.411
+          },
+          "MOM": {
+            "n": 107,
+            "ort_net_%": -0.498
+          }
+        },
+        "nakit_kova": 85,
+        "tahta_kova": 34,
+        "tahta_ort_%": -0.319,
+        "tahtadan_fark_%": -0.087,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "\u00d6\u011eRENEN": {
+        "n": 368,
+        "isabet_%": 1.1,
+        "alt_%": 0.4,
+        "ort_net_%": -0.241,
+        "rejim": {
+          "DIP": {
+            "n": 184,
+            "ort_net_%": -0.521
+          },
+          "MOM": {
+            "n": 32,
+            "ort_net_%": -0.494
+          },
+          "NAK\u0130T": {
+            "n": 152,
+            "ort_net_%": 0.15
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.003,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.00 iyi)"
+      },
+      "TAHTA": {
+        "n": 744,
+        "isabet_%": 0.9,
+        "alt_%": 0.5,
+        "ort_net_%": -0.357,
+        "rejim": {
+          "DIP": {
+            "n": 372,
+            "ort_net_%": -0.417
+          },
+          "MOM": {
+            "n": 36,
+            "ort_net_%": 0.688
+          },
+          "NAK\u0130T": {
+            "n": 336,
+            "ort_net_%": -0.403
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.0,
+        "terfi": "referans (tahta ortalamas\u0131)"
+      }
+    },
+    "geriye_dahil": {
+      "TABAN": {
+        "n": 252,
+        "isabet_%": 2.8,
+        "alt_%": 1.4,
+        "ort_net_%": -0.473,
+        "rejim": {
+          "DIP": {
+            "n": 130,
+            "ort_net_%": -0.405
+          },
+          "KANIT_YOK": {
+            "n": 4,
+            "ort_net_%": 0.208
+          },
+          "MOM": {
+            "n": 40,
+            "ort_net_%": -0.337
+          },
+          "NAK\u0130T": {
+            "n": 78,
+            "ort_net_%": -0.689
+          }
+        },
+        "nakit_kova": 106,
+        "tahta_kova": 38,
+        "tahta_ort_%": -0.502,
+        "tahtadan_fark_%": -0.395,
+        "terfi": "taban"
+      },
+      "SIRA_\u0130LK4": {
+        "n": 948,
+        "isabet_%": 3.9,
+        "alt_%": 2.8,
+        "ort_net_%": -0.227,
+        "rejim": {
+          "DIP": {
+            "n": 420,
+            "ort_net_%": -0.277
+          },
+          "KANIT_YOK": {
+            "n": 28,
+            "ort_net_%": 1.758
+          },
+          "MOM": {
+            "n": 168,
+            "ort_net_%": -0.45
+          },
+          "NAK\u0130T": {
+            "n": 332,
+            "ort_net_%": -0.218
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.024,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.02 iyi)"
+      },
+      "ULA\u015eILIR": {
+        "n": 698,
+        "isabet_%": 7.4,
+        "alt_%": 5.7,
+        "ort_net_%": -0.282,
+        "rejim": {
+          "DIP": {
+            "n": 287,
+            "ort_net_%": -0.385
+          },
+          "KANIT_YOK": {
+            "n": 27,
+            "ort_net_%": 2.69
+          },
+          "MOM": {
+            "n": 107,
+            "ort_net_%": -0.498
+          },
+          "NAK\u0130T": {
+            "n": 277,
+            "ort_net_%": -0.382
+          }
+        },
+        "nakit_kova": 13,
+        "tahta_kova": 60,
+        "tahta_ort_%": -0.35,
+        "tahtadan_fark_%": 0.003,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.00 iyi)"
+      },
+      "D\u0130P_E\u011e\u0130M\u0130": {
+        "n": 878,
+        "isabet_%": 8.3,
+        "alt_%": 6.7,
+        "ort_net_%": -0.202,
+        "rejim": {
+          "DIP": {
+            "n": 400,
+            "ort_net_%": -0.255
+          },
+          "KANIT_YOK": {
+            "n": 28,
+            "ort_net_%": 2.989
+          },
+          "MOM": {
+            "n": 131,
+            "ort_net_%": -0.48
+          },
+          "NAK\u0130T": {
+            "n": 319,
+            "ort_net_%": -0.3
+          }
+        },
+        "nakit_kova": 2,
+        "tahta_kova": 61,
+        "tahta_ort_%": -0.356,
+        "tahtadan_fark_%": 0.021,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.02 iyi)"
+      },
+      "GER\u0130_\u00c7EK\u0130LM\u0130\u015e": {
+        "n": 281,
+        "isabet_%": 18.1,
+        "alt_%": 14.1,
+        "ort_net_%": 0.126,
+        "rejim": {
+          "DIP": {
+            "n": 125,
+            "ort_net_%": -0.094
+          },
+          "KANIT_YOK": {
+            "n": 20,
+            "ort_net_%": 3.308
+          },
+          "MOM": {
+            "n": 27,
+            "ort_net_%": 0.175
+          },
+          "NAK\u0130T": {
+            "n": 109,
+            "ort_net_%": -0.216
+          }
+        },
+        "nakit_kova": 111,
+        "tahta_kova": 30,
+        "tahta_ort_%": -0.332,
+        "tahtadan_fark_%": -0.047,
+        "terfi": "taban\u0131 yendi ama TAHTA ortalamas\u0131n\u0131 ge\u00e7medi (fark -0.05)"
+      },
+      "TEM\u0130Z_YOL": {
+        "n": 590,
+        "isabet_%": 15.9,
+        "alt_%": 13.2,
+        "ort_net_%": -0.147,
+        "rejim": {
+          "DIP": {
+            "n": 267,
+            "ort_net_%": -0.17
+          },
+          "KANIT_YOK": {
+            "n": 28,
+            "ort_net_%": 1.854
+          },
+          "MOM": {
+            "n": 80,
+            "ort_net_%": -0.59
+          },
+          "NAK\u0130T": {
+            "n": 215,
+            "ort_net_%": -0.215
+          }
+        },
+        "nakit_kova": 28,
+        "tahta_kova": 45,
+        "tahta_ort_%": -0.334,
+        "tahtadan_fark_%": 0.077,
+        "terfi": "TERF\u0130 ADAYI (iki rejimde taban\u0131 yendi, tahtadan +0.08 iyi)"
+      },
+      "D\u00dc\u015e\u00dcK_RSI": {
+        "n": 287,
+        "isabet_%": 7.7,
+        "alt_%": 5.1,
+        "ort_net_%": -0.135,
+        "rejim": {
+          "DIP": {
+            "n": 146,
+            "ort_net_%": -0.656
+          },
+          "MOM": {
+            "n": 21,
+            "ort_net_%": -0.557
+          },
+          "NAK\u0130T": {
+            "n": 120,
+            "ort_net_%": 0.572
+          }
+        },
+        "nakit_kova": 3,
+        "tahta_kova": 59,
+        "tahta_ort_%": -0.333,
+        "tahtadan_fark_%": 0.055,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "\u0130VME_1S": {
+        "n": 216,
+        "isabet_%": 7.9,
+        "alt_%": 5.0,
+        "ort_net_%": -0.26,
+        "rejim": {
+          "DIP": {
+            "n": 117,
+            "ort_net_%": -0.645
+          },
+          "MOM": {
+            "n": 8,
+            "ort_net_%": -0.1
+          },
+          "NAK\u0130T": {
+            "n": 91,
+            "ort_net_%": 0.221
+          }
+        },
+        "nakit_kova": 17,
+        "tahta_kova": 50,
+        "tahta_ort_%": -0.436,
+        "tahtadan_fark_%": -0.205,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "FLASH_\u00d6NCE": {
+        "n": 351,
+        "isabet_%": 8.5,
+        "alt_%": 6.1,
+        "ort_net_%": -0.244,
+        "rejim": {
+          "DIP": {
+            "n": 180,
+            "ort_net_%": -0.62
+          },
+          "MOM": {
+            "n": 27,
+            "ort_net_%": -0.276
+          },
+          "NAK\u0130T": {
+            "n": 144,
+            "ort_net_%": 0.233
+          }
+        },
+        "nakit_kova": 1,
+        "tahta_kova": 61,
+        "tahta_ort_%": -0.356,
+        "tahtadan_fark_%": -0.088,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "HAC\u0130M_YOL": {
+        "n": 235,
+        "isabet_%": 10.2,
+        "alt_%": 7.0,
+        "ort_net_%": -0.141,
+        "rejim": {
+          "DIP": {
+            "n": 123,
+            "ort_net_%": -0.589
+          },
+          "MOM": {
+            "n": 15,
+            "ort_net_%": 0.364
+          },
+          "NAK\u0130T": {
+            "n": 97,
+            "ort_net_%": 0.349
+          }
+        },
+        "nakit_kova": 3,
+        "tahta_kova": 59,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": -0.137,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "A\u0130LE_ANAHTARI": {
+        "n": 507,
+        "isabet_%": 4.9,
+        "alt_%": 3.4,
+        "ort_net_%": -0.307,
+        "rejim": {
+          "DIP": {
+            "n": 400,
+            "ort_net_%": -0.255
+          },
+          "MOM": {
+            "n": 107,
+            "ort_net_%": -0.498
+          }
+        },
+        "nakit_kova": 92,
+        "tahta_kova": 34,
+        "tahta_ort_%": -0.319,
+        "tahtadan_fark_%": -0.087,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "\u00d6\u011eRENEN": {
+        "n": 368,
+        "isabet_%": 1.1,
+        "alt_%": 0.4,
+        "ort_net_%": -0.241,
+        "rejim": {
+          "DIP": {
+            "n": 184,
+            "ort_net_%": -0.521
+          },
+          "MOM": {
+            "n": 32,
+            "ort_net_%": -0.494
+          },
+          "NAK\u0130T": {
+            "n": 152,
+            "ort_net_%": 0.15
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.003,
+        "terfi": "kan\u0131t birikiyor (1/2 rejim)"
+      },
+      "TAHTA": {
+        "n": 744,
+        "isabet_%": 0.9,
+        "alt_%": 0.5,
+        "ort_net_%": -0.357,
+        "rejim": {
+          "DIP": {
+            "n": 372,
+            "ort_net_%": -0.417
+          },
+          "MOM": {
+            "n": 36,
+            "ort_net_%": 0.688
+          },
+          "NAK\u0130T": {
+            "n": 336,
+            "ort_net_%": -0.403
+          }
+        },
+        "nakit_kova": 0,
+        "tahta_kova": 62,
+        "tahta_ort_%": -0.357,
+        "tahtadan_fark_%": 0.0,
+        "terfi": "referans (tahta ortalamas\u0131)"
+      }
+    },
+    "kural": "terfi: iki farkl\u0131 rejimde n>=30 ile TABAN'dan y\u00fcksek ort. net (yaln\u0131z ileri kovalar)",
+    "ogrenen": {
+      "egitim_n": 2112,
+      "art\u0131": [
+        [
+          "surge",
+          0.4893
+        ],
+        [
+          "rs_4h_yok",
+          0.3556
+        ],
+        [
+          "chg_4h_yok",
+          0.3556
+        ],
+        [
+          "atr_pct",
+          0.3462
+        ],
+        [
+          "is_flash",
+          0.2718
+        ],
+        [
+          "rank_delta_yok",
+          0.2482
+        ]
+      ],
+      "eksi": [
+        [
+          "runway",
+          -0.5444
+        ],
+        [
+          "classic_podium",
+          -0.4643
+        ],
+        [
+          "chg_1h",
+          -0.3362
+        ],
+        [
+          "squeeze_pct",
+          -0.2597
+        ],
+        [
+          "cell_pts",
+          -0.1963
+        ],
+        [
+          "rank_delta",
+          -0.144
+        ]
+      ]
+    }
+  },
+  "global_binance": {
+    "ready": false,
+    "state": "ANAHTAR_YOK",
+    "issues": [
+      "global anahtar tan\u0131ml\u0131 de\u011fil (VPS .env: BINANCE_GLOBAL_API_KEY/SECRET)"
+    ],
+    "warnings": [],
+    "usdt_free": null,
+    "enabled": false
+  },
+  "final_check": "3 kural (RSI>75, hacim<0.8x, RSI<30+zay\u0131f skor) \u2014 kural tabanl\u0131, LLM de\u011fil"
+}

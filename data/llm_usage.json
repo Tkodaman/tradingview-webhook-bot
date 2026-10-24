@@ -1,0 +1,14 @@
+{
+ "since": 1792845532.7103937,
+ "callers": {
+  "__main__": {
+   "calls": 1,
+   "in_tokens": 132,
+   "out_tokens": 3,
+   "cached": 0,
+   "max_in": 132
+  }
+ },
+ "pruned_tokens": 0,
+ "cache_hits": 0
+}

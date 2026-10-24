@@ -404,7 +404,16 @@ async def job_active_trade_reporter(context: ContextTypes.DEFAULT_TYPE):
                     continue
                 
                 clean_content = content.replace("**", "*")
-                msg = f"🎖️ *KESİNLEŞMİŞ SAVAŞ EMRİ ({sym})*\n\n{clean_content}"
+                is_rejected = (
+                    r.get("status") == "REJECTED"
+                    or "OPERASYON İPTAL" in clean_content
+                    or "RED SEBEBİ" in clean_content
+                    or "İPTAL EDİLDİ" in clean_content
+                )
+                if is_rejected:
+                    msg = f"🛡️ *RİSK FİLTRESİ VETOSU ({sym})*\n\n{clean_content}"
+                else:
+                    msg = f"🎖️ *KESİNLEŞMİŞ SAVAŞ EMRİ ({sym})*\n\n{clean_content}"
                 
                 if "sent_reports" not in context.bot_data:
                     context.bot_data["sent_reports"] = []

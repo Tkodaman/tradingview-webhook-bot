@@ -15,9 +15,37 @@ def generate_deterministic_sitrep(symbol: str, price: float, tp1: float, tp2: fl
 🧠 KONSEYİN NİHAİ KARARI: Kuantitatif Konsey teyitli. Dinamik koruma devrede, hedefe kilitlenildi."""
 
 def generate_deterministic_reject_report(symbol: str, error_msg: str) -> str:
+    err = str(error_msg or "").upper()
+    
+    if "GRID_UNPROFITABLE" in err or "COMMISSION" in err:
+        reason = "Yatay Rejimde Komisyon Koruması (GRID_UNPROFITABLE_DUE_TO_COMMISSION)"
+        desc = "Fiyat aralığı (oynaklık) dar olduğu için beklenen kazanç borsa komisyonunu ve makası kurtarmıyor."
+        sol = "Müdahale gerekmez. Volatilite (ATR) arttığında veya net bir trend başladığında bot otomatik işleme girecektir."
+    elif "KNIFE" in err or "GUARDIAN_DROP" in err:
+        reason = "Serbest Düşüş Koruması (Düşen Bıçak)"
+        desc = "Varlık gün içinde sert düştüğü için sermayeyi korumak amacıyla alım veto edildi."
+        sol = "Düşüş durulup toparlanma teyidi geldiğinde radar yeniden açılacaktır."
+    elif "SPREAD" in err:
+        reason = "Yüksek Alış-Satış Makası (Spread Koruması)"
+        desc = "Borsa tahtasındaki alış-satış makası izin verilen limitin üzerinde; kayma (slippage) yememek için engellendi."
+        sol = "Tahtada likidite normale döndüğünde işlem açılabilir."
+    elif "INSUFFICIENT" in err or "BALANCE" in err or "BAKIYE" in err:
+        reason = "Yetersiz Bakiye / Bütçe Kotası"
+        desc = "Piyasa için ayrılan nakit veya bütçe kotası dolu."
+        sol = "Borsa nakit bakiyesini veya tahsis edilen bütçe limitlerini kontrol edin."
+    elif "API" in err or "PERMISSION" in err or "IP" in err:
+        reason = f"Borsa API Hatası ({error_msg})"
+        desc = "Borsa API bağlantısı veya yetkilendirme yanıt vermedi."
+        sol = "Borsa API anahtarlarınızı, IP kısıtlamalarını ve Spot yetkilerini kontrol edin."
+    else:
+        reason = f"Risk/Broker Koruması ({error_msg or 'Kural İptali'})"
+        desc = "Sistem sermaye güvenliğini sağlamak için işlemi veto etti."
+        sol = "Piyasa koşulları ve risk filtreleri uygun olduğunda yeni fırsatlar değerlendirilecektir."
+
     return f"""🚨 OPERASYON İPTAL EDİLDİ: [{symbol}]
-⚠️ RED SEBEBİ: Borsa/Broker Koruması ({error_msg or 'Filtre Koruması'}).
-🛠️ ÇÖZÜM ÖNERİSİ: API yetkilerini, marjin limitlerini ve spread filtrelerini kontrol edin."""
+⚠️ RED SEBEBİ: {reason}
+💡 AÇIKLAMA: {desc}
+🛠️ DURUM: {sol}"""
 
 async def ask_gemini(prompt: str) -> str:
     """Eski ad korundu; artık LLM zinciri (Claude -> Gemini). Yanıt yoksa None (çağıran deterministik rapora düşer)."""
@@ -66,14 +94,16 @@ Raporu şu formatta hazırla (Kısa, vurucu ve okunabilir Markdown formatında):
                     ai_response = generate_deterministic_sitrep(symbol, price, tp1, tp2, sl, action)
             else:
                 prompt = f"""
-Komutanın emriyle az önce {symbol} varlığına atılan füze (Otonom İşlem) BORSA TARAFINDAN REDDEDİLDİ!
-Borsa / API Hata Detayı: {error_msg}
+Komutanın emriyle az önce {symbol} varlığına planlanan otonom operasyon risk/filtre motoru tarafından VETO EDİLDİ!
+Red Detayı / Hata: {error_msg}
 
 SENİN GÖREVİN: Yüce Divan Kriz Yöneticisi olarak komutana bu durumu kısa, net ve vurucu şekilde raporlamak.
+ÖNEMLİ: Hata sebebi GRID_UNPROFITABLE veya komisyon/oynaklık ise, 'API yetkisi arızası' gibi yanlış ifadeler kullanma; yatay piyasada komisyon kaybını önleme amacıyla emrin bilinçli durdurulduğunu açıkla.
 Raporu şu formatta hazırla:
 🚨 OPERASYON İPTAL EDİLDİ: [{symbol}]
 ⚠️ RED SEBEBİ: [Hatanın senin gözünden analizi]
-🛠️ ÇÖZÜM ÖNERİSİ: [API kontrolü, bakiye kontrolü vs.]
+💡 AÇIKLAMA: [Risk/Komisyon açıklaması]
+🛠️ ÇÖZÜM ÖNERİSİ / DURUM: [Durum değerlendirmesi]
 """
                 ai_response = await ask_gemini(prompt)
                 if not ai_response:
@@ -85,6 +115,7 @@ Raporu şu formatta hazırla:
                 "symbol": symbol,
                 "action": action,
                 "price": price,
+                "status": status,
                 "content": ai_response,
                 "is_new": True
             }
