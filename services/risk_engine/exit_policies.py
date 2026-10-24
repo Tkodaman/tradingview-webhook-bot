@@ -19,6 +19,12 @@ RACE_POLICIES = DX.POLICIES
 SCALE_POLICY = "DYN_PLUS_SCALE"
 SCALE_FIRST_W, SCALE_ADD_W = 0.5, 0.5
 SCALE_MIN_PROGRESS = 0.20           # hedefe ilerleme >= %20 ve katalizör çürümedi + piyasa RISK_OFF değil: ikinci yarıyı ekle
+# KÂR GERİ VERME KURALI (24 Eki, konsey: zarar nedenleri arasında 'kâr geri verildi' ~460): kâr zirvesi >= hedefin yarısına ulaşınca
+# zirve kârının en az GIVEBACK_KEEP'i kilitlenir. Yalnız GÖLGE yarışında ölçülür; RACE_POLICIES'e EKLENMEZ (öğrenme yöneticisi canlı
+# politikayı oradan seçer; bu kural canlıya ancak kanıtla terfi eder).
+GIVEBACK_POLICY = "GIVEBACK50"
+GIVEBACK_ARM_FRAC = 0.5             # zirve kârı >= tp0 * 0,5
+GIVEBACK_KEEP = 0.5                 # zirve kârının %50'si kilitlenir (geri verilebilecek en fazla %50)
 
 
 class PolicyRace:
@@ -29,7 +35,7 @@ class PolicyRace:
         self.atr0 = float(atr_pct) if atr_pct else None
         self.tier, self.tape0 = tier, tape0 or "UNKNOWN"
         self.hold_min, self.cost = float(hold_min), float(cost_pct)
-        names = list(RACE_POLICIES) + ([SCALE_POLICY] if probe else [])
+        names = list(RACE_POLICIES) + [GIVEBACK_POLICY] + ([SCALE_POLICY] if probe else [])
         self.st: Dict[str, Dict[str, Any]] = {n: self._new(n) for n in names}
 
     # ── durum ───────────────────────────────────────────────────────────────────────────────
@@ -88,6 +94,10 @@ class PolicyRace:
                 if peak_pnl >= 0.5 * self.tp0:
                     s["stop_pct"] = max(s["stop_pct"], peak_pnl - max(self.sl0 * 0.6, 0.4), 0.1)
                     s["sl"] = max(s["sl"], e * (1 + s["stop_pct"] / 100))
+            elif name == GIVEBACK_POLICY:
+                peak_pnl = (s["peak"] / e - 1.0) * 100.0
+                if peak_pnl >= GIVEBACK_ARM_FRAC * self.tp0:
+                    s["sl"] = max(s["sl"], e * (1 + GIVEBACK_KEEP * peak_pnl / 100))
             elif base:
                 feats = DX.POLICY_FEATURES[base]
                 res = DX.manage(entry=e, price=price, peak=s["peak"], sl=s["sl"], tp=s["tp"], init_tp=e * (1 + self.tp0 / 100),
