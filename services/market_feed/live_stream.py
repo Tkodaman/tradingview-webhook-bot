@@ -143,6 +143,10 @@ def _release_backup_stop(pos, broker) -> Dict[str, Any]:
         return {"state": "error", "error": str(e)}
 
 
+# Pozisyon broker'da zaten kapanmış: close_position broker'a ikinci bir kapatma emri GÖNDERMEZ.
+BROKER_ALREADY_CLOSED = frozenset({"CLOSED_OFFLINE_SYNC", "CLOSED_BY_BROKER_TP_SL_OR_MANUAL"})
+
+
 def _sim_crypto(pos) -> bool:
     """Kâğıt (simülasyon) kripto pozisyonu mu? Bu tür pozisyonda HİÇBİR broker çağrısı yapılmaz: aynı sembolde
     gerçek bir Binance bakiyesi varsa onu satmak/güncellemek olur."""
@@ -605,8 +609,10 @@ class LiveTradeManager:
                             stale_positions.append(p) # Eger tarih parse edilemezse silinebilir
                 
                 for sp in stale_positions:
-                    logger.info(f"[GHOST CLEANUP] {sp.symbol} broker'da yok (status={sp.status}). Hayalet pozisyon silindi.")
-                    self.close_position(sp.id, "CLOSED_OFFLINE_SYNC")
+                    _rsn, _px = self.resolve_offline_close(sp)
+                    logger.info(f"[GHOST CLEANUP] {sp.symbol} broker'da yok (status={sp.status}) -> {_rsn}"
+                                + (f" @ {_px} (gerçek dolum)" if _px else " (dolum yok: hayalet)"))
+                    self.close_position(sp.id, _rsn, exit_price=_px)
                     self.positions.pop(sp.id, None)
 
             
@@ -1903,7 +1909,20 @@ class LiveTradeManager:
         if changed:
             self.save_state()
 
-    def close_position(self, pos_id: str, reason: str = "MANUAL_CLOSE") -> Optional[Dict[str, Any]]:
+    def resolve_offline_close(self, pos: "ActivePosition") -> tuple:
+        """Broker'da artık olmayan NASDAQ pozisyonu: gerçekten dolmuş bir çıkış (WS olayı kaçmış TP/SL ya da admin'in Alpaca'da elle
+        kapatması) mı, hiç dolmamış hayalet mi? Dolum varsa (CLOSED_BY_BROKER_TP_SL_OR_MANUAL, gerçek dolum fiyatı), yoksa
+        (CLOSED_OFFLINE_SYNC, None). Eskiden hepsi CLOSED_OFFLINE_SYNC + yereldeki son fiyat + komisyonsuz yazılıyordu."""
+        try:
+            from services.broker.alpaca_client import alpaca_client
+            fill = alpaca_client.last_exit_fill(pos.symbol, pos.side, pos.opened_at)
+            if fill:
+                return "CLOSED_BY_BROKER_TP_SL_OR_MANUAL", float(fill["price"])
+        except Exception as e:
+            logger.error(f"[OFFLINE CLOSE] {pos.symbol} son dolum sorgulanamadı: {e}")
+        return "CLOSED_OFFLINE_SYNC", None
+
+    def close_position(self, pos_id: str, reason: str = "MANUAL_CLOSE", exit_price: Optional[float] = None) -> Optional[Dict[str, Any]]:
         # [KARARGAH DÜZELTMESİ] Tekil VPS sunucusunda High Availability kilit mekanizması TP/SL çıkışlarını engelliyordu. Bypass edildi.
         # from services.engine.ha_manager import ha_manager
         # if not ha_manager.is_leader and reason != "MANUAL_CLOSE":
@@ -1922,15 +1941,17 @@ class LiveTradeManager:
         pos._is_close_locked = True
 
         curr_price = self.market_prices.get(pos.symbol, {}).get("price", pos.current_price)
+        if exit_price and exit_price > 0:             # broker'ın bildirdiği GERÇEK dolum fiyatı (WS dolum olayı / son dolum sorgusu)
+            curr_price = float(exit_price)
         if pos.side == "BUY":
             gross_pnl = round(pos.quantity * (curr_price - pos.entry_price), 2)
         else:
             gross_pnl = round(pos.quantity * (pos.entry_price - curr_price), 2)
 
         # 🚨 BROKER-SIDE LIQUIDATION 🚨
-        # CLOSED_OFFLINE_SYNC: pozisyon broker'da ZATEN yok (hayalet temizliği) -> broker'a kapatma GİTMEZ;
-        # aksi halde aynı sembolde sonradan açılmış yeni bir pozisyonu satabilirdi.
-        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW") and reason != "CLOSED_OFFLINE_SYNC" and not _sim_crypto(pos):
+        # Pozisyon broker'da ZATEN kapalı -> broker'a kapatma GİTMEZ (aynı sembolde sonradan açılmış yeni pozisyonu satabilirdi):
+        # CLOSED_OFFLINE_SYNC (hayalet) ve CLOSED_BY_BROKER_TP_SL_OR_MANUAL (broker TP/SL ya da admin'in borsada kapatması dolmuş).
+        if pos.market in ["NASDAQ", "CRYPTO"] and not pos.id.startswith("SHADOW") and reason not in BROKER_ALREADY_CLOSED and not _sim_crypto(pos):
             try:
                 from services.broker.factory import get_broker
                 # (yerel yeniden-import kaldırıldı: modül düzeyindeki logger/settings kullanılır)

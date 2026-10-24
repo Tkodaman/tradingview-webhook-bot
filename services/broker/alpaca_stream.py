@@ -129,7 +129,11 @@ class AlpacaTradeStream:
             if matched_pos:
                 if (matched_pos.side == "BUY" and side == "sell") or (matched_pos.side == "SELL" and side == "buy"):
                     reason = "CLOSED_BY_BROKER_TP_SL_OR_MANUAL"
-                    live_trade_manager.close_position(matched_pos.id, reason)
+                    try:
+                        _fill_px = float(price) if price else None      # broker'ın gerçek dolum fiyatı (yereldeki son tik değil)
+                    except (TypeError, ValueError):
+                        _fill_px = None
+                    live_trade_manager.close_position(matched_pos.id, reason, exit_price=_fill_px)
                     
                     await manager.broadcast({
                         "type": "TRADE_UPDATE",
@@ -198,8 +202,10 @@ class AlpacaTradeStream:
                                 closed_locally.append(pos)
                             
                     for pos in closed_locally:
-                        logger.info(f"[FALLBACK POLLING] {pos.symbol} pozisyonu REST API'de bulunamadi. Kapanis yansitiliyor.")
-                        live_trade_manager.close_position(pos.id, "CLOSED_OFFLINE_SYNC")
+                        _rsn, _px = live_trade_manager.resolve_offline_close(pos)    # kaçmış gerçek dolum mu, hayalet mi
+                        logger.info(f"[FALLBACK POLLING] {pos.symbol} pozisyonu REST API'de bulunamadi -> {_rsn}"
+                                    + (f" @ {_px} (gerçek dolum)" if _px else " (dolum yok)"))
+                        live_trade_manager.close_position(pos.id, _rsn, exit_price=_px)
                         # Hemen sil — bir sonraki polling dongusunde tekrar yazmasin (cift kayit virüsü)
                         live_trade_manager.positions.pop(pos.id, None)
                         await manager.broadcast({

@@ -201,6 +201,30 @@ class AlpacaClient:
             logger.error(f"❌ [ALPACA SYNC NETWORK ERROR] {e}")
             return None
 
+    def last_exit_fill(self, symbol: str, entry_side: str, after_iso: str) -> Optional[dict]:
+        """Pozisyon broker'da yoksa NEDEN yok? Girişten sonra dolmuş TERS yönlü (BUY pozisyonu için sell) son emir.
+        Dönen: {'price', 'qty', 'filled_at'} ya da None (dolum yok = gerçekten hayalet; okuma hatası da None: uydurma fiyat yok)."""
+        if not self.api_key or not self.api_secret or not self._check_circuit_breaker():
+            return None
+        try:
+            want = "sell" if str(entry_side).upper() == "BUY" else "buy"
+            sym = str(symbol).replace("/", "")
+            r = self.session.get(f"{self.base_url}/orders", params={"status": "closed", "symbols": sym, "after": after_iso,
+                                                                   "direction": "desc", "limit": 50})
+            if r.status_code != 200:
+                self._register_api_result(False)
+                return None
+            self._register_api_result(True)
+            for o in r.json() or []:
+                if o.get("side") == want and o.get("filled_at") and float(o.get("filled_qty") or 0) > 0:
+                    px = float(o.get("filled_avg_price") or 0)
+                    if px > 0:
+                        return {"price": px, "qty": float(o["filled_qty"]), "filled_at": o["filled_at"]}
+            return None
+        except Exception as e:
+            logger.error(f"❌ [ALPACA SON DOLUM] {symbol}: {e}")
+            return None
+
     def get_account_details(self) -> dict:
         if not self.api_key or not self.api_secret:
             return {}
