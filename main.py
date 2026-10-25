@@ -481,6 +481,14 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Konsey Telegram raporu başlatılamadı: {e}")
 
+    # --- AKIŞ KAYDI (tasfiye + çeyrek saat açılış dengesizliği; YALNIZ KAYIT, karara bağlı değil; FLOW_RECORDER=0 kapatır) ---
+    if os.getenv("FLOW_RECORDER", "1") != "0":
+        try:
+            from services.engine.flow_recorder import flow_recorder
+            asyncio.create_task(flow_recorder.run_loop())
+        except Exception as e:
+            logger.error(f"[STARTUP] Akış kaydı başlatılamadı: {e}")
+
     # Scheduler (BIST ve NASDAQ Zamanlanmış Görevleri)
     start_scheduler()
 

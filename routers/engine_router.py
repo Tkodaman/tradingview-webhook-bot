@@ -466,6 +466,21 @@ def get_mem_diag():
     return mem_diag.report()
 
 
+@router.get("/engine/flow-recorder")
+def get_flow_recorder_status():
+    """AKIŞ KAYDI (salt okuma): tasfiye + çeyrek saat açılış dengesizliği kaydının durumu. Hiçbir karara bağlı değil."""
+    from services.engine.flow_recorder import flow_recorder
+    return flow_recorder.status()
+
+
+@router.get("/engine/btc-trend")
+def get_btc_daily_trend():
+    """BTC GÜNLÜK TREND (salt okuma defans göstergesi): MA120/MA60/30g getiri oyları + oynaklık. Kararlara bağlı DEĞİL; kanıt ve sınırları
+    services/engine/btc_daily_trend.py başında (düşüşü kısar, getiriyi artırmaz)."""
+    from services.engine.btc_daily_trend import btc_daily_trend
+    return btc_daily_trend.state()
+
+
 @router.get("/engine/entry-source")
 def get_entry_source_scorecard():
     """GİRİŞ KAYNAĞI KARNESİ (haber kaynağı karnesi /engine/source-scorecard ile karıştırma): canlı MANUEL alımlar, OTONOM girişler ve GÖLGE arena birikimi ayrı gruplar; rejim x pazar ve DYL giriş sırası
