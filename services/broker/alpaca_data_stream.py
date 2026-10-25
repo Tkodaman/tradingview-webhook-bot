@@ -102,15 +102,18 @@ class AlpacaDataStream:
                 self.crypto_ws = None
                 await asyncio.sleep(5)
 
-    async def _subscribe_stocks(self, symbols):
-        if not self.stock_ws or not symbols: return
+    async def _subscribe_stocks(self, symbols, removed=None):
+        if not self.stock_ws: return
+        if removed:   # ücretsiz IEX planı 30 sembolle sınırlı: listeden düşenlerin aboneliği kaldırılır
+            await self.stock_ws.send(json.dumps({"action": "unsubscribe", "trades": list(removed), "quotes": list(removed)}))
+        if not symbols: return
         payload = {
             "action": "subscribe",
             "trades": symbols,
             "quotes": symbols
         }
         await self.stock_ws.send(json.dumps(payload))
-        logger.info(f"[ALPACA DATA WS - STOCKS] Abonelik guncellendi: {symbols}")
+        logger.info(f"[ALPACA DATA WS - STOCKS] Abonelik guncellendi: {len(symbols)} sembol")
 
     async def _subscribe_crypto(self, symbols):
         if not self.crypto_ws or not symbols: return
@@ -137,6 +140,12 @@ class AlpacaDataStream:
                 msg_type = item.get("T")
                 if msg_type in ["q", "t"]: # Quote or Trade
                     sym = item.get("S", "")
+                    if not is_crypto:   # NASDAQ tahmini taker oranı (XR~, yalnız gösterim): bkz. services/market_feed/stock_flow.py
+                        from services.market_feed.stock_flow import stock_flow
+                        if msg_type == "q":
+                            stock_flow.on_quote(sym, float(item.get("bp") or 0), float(item.get("ap") or 0))
+                        else:
+                            stock_flow.on_trade(sym, float(item.get("p") or 0), float(item.get("s") or 0))
                     
                     # Normalize crypto symbol back
                     if is_crypto:
@@ -168,10 +177,13 @@ class AlpacaDataStream:
                             current_crypto.add(pos.symbol)
                         elif mk == "NASDAQ":
                             current_stocks.add(pos.symbol)
-                            
+                # Paneldeki NASDAQ listesi (XR~ gösterimi için): sıraya göre, toplam IEX_MAX_SYMBOLS'u aşmadan
+                current_stocks |= set(self._listed_nasdaq(max(0, IEX_MAX_SYMBOLS - len(current_stocks))))
+
                 if current_stocks != self.active_stock_symbols:
+                    removed = self.active_stock_symbols - current_stocks
                     self.active_stock_symbols = current_stocks
-                    await self._subscribe_stocks(list(self.active_stock_symbols))
+                    await self._subscribe_stocks(list(self.active_stock_symbols), removed=removed)
                     
                 if current_crypto != self.active_crypto_symbols:
                     self.active_crypto_symbols = current_crypto
@@ -182,6 +194,23 @@ class AlpacaDataStream:
                 
             await asyncio.sleep(5) # Check every 5 seconds
 
+    @staticmethod
+    def _listed_nasdaq(limit: int):
+        """Canlı matris önbelleğindeki NASDAQ satırları (sıra numarasına göre ilk `limit`). Önbellek yoksa boş."""
+        if limit <= 0:
+            return []
+        try:
+            from routers.market_router import _matrix_cache
+            from services.engine.autonomous_loop import matrix_rows
+            rows = [r for r in matrix_rows(_matrix_cache.get("data")) if str(r.get("market", "")).upper() == "NASDAQ"
+                    and r.get("symbol") and "." not in str(r["symbol"])]
+            rows.sort(key=lambda r: r.get("rank_index") or 9999)
+            return [str(r["symbol"]).upper() for r in rows[:limit]]
+        except Exception:
+            return []
+
+
+IEX_MAX_SYMBOLS = 30
 alpaca_data_stream = AlpacaDataStream()
 
 async def start_alpaca_data_stream():

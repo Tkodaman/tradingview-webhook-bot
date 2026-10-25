@@ -4415,6 +4415,24 @@
                     }
                     
                     xrayStr = ` <span style="display:inline-flex; align-items:center; background:${xrBadgeBg}; color:${xrColor}; padding:1px 5px; border-radius:4px; font-weight:700; font-size:9.5px; border: 1px solid ${xrBadgeBg}; margin-left:auto; flex-shrink:0; white-space:nowrap;" title="${xrayTip}">${xrIcon} ${xrText}</span>`;
+                } else {
+                    // Hisse: borsa taker tarafını işaretlemez. NASDAQ'ta Alpaca IEX işlem+kotasyonundan TAHMİNİ oran (XR~, kesikli çerçeve);
+                    // karar kurallarına girmez (xray_ratio boş kalır). BIST'te ücretsiz kaynakta taraf verisi yok: uydurulmaz, nedeni gösterilir.
+                    const mkU = String(item.market || '').toUpperCase();
+                    const symU = String(item.symbol || '').toUpperCase();
+                    const isBistRow = mkU === 'BIST' || symU.endsWith('.IS') || (symU.endsWith('TRY') && mkU !== 'CRYPTO');
+                    const est = sanitizeXray(item.xray_est_ratio);
+                    const greyXr = (tip) => ` <span style="display:inline-flex; align-items:center; color:#64748b; padding:1px 5px; border-radius:4px; font-weight:700; font-size:9.5px; border:1px dashed rgba(100,116,139,0.5); margin-left:auto; flex-shrink:0; white-space:nowrap;" title="${_escHtml(tip)}">XR —</span>`;
+                    if (mkU === 'NASDAQ' && est !== null && !isNaN(est)) {
+                        const c = est >= 1.0 ? '#4ade80' : '#f87171';
+                        const tip = `TAHMİNİ taker oranı (alıcı/satıcı hacmi): Alpaca IEX işlemleri kotasyon ortasına göre sınıflandı (Lee-Ready). IEX ABD hacminin ~%2-3'ü (örneklem). `
+                            + `${item.xray_est_n || 0} işlem • son ${item.xray_est_window_min || 30} dk • karar kurallarına girmez`;
+                        xrayStr = ` <span style="display:inline-flex; align-items:center; color:${c}; padding:1px 5px; border-radius:4px; font-weight:700; font-size:9.5px; border:1px dashed ${c}; margin-left:auto; flex-shrink:0; white-space:nowrap;" title="${_escHtml(tip)}">XR~ ${est.toFixed(2)}</span>`;
+                    } else if (mkU === 'NASDAQ') {
+                        xrayStr = greyXr('NASDAQ XR~: ' + (item.xray_est_reason || 'henüz veri yok') + '. Seans açıkken Alpaca IEX akışından hesaplanır.');
+                    } else if (isBistRow) {
+                        xrayStr = greyXr('BIST: ücretsiz kaynakta işlem tarafı (taker) verisi yok; gerçek veri olmadan XR gösterilmez.');
+                    }
                 }
                 
                 // If it doesn't have an arrow yet, default based on change_pct

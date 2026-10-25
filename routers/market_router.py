@@ -44,6 +44,22 @@ def speak_turkish(text):
         pass
 # Kisa cache — karar matrix'i dashboard'da stale görünmesin (6 sn optimum stabil akış)
 _matrix_cache = {"data": None, "ts": 0}
+
+
+def _xray_est_fields(sym, market):
+    """NASDAQ satırı için Alpaca IEX işlem/kotasyonundan TAHMİNİ taker oranı (services/market_feed/stock_flow.py). Kripto/BIST: boş.
+    Ayrı alanlarda taşınır; xray_ratio (karar girdisi) hisse için doldurulmaz."""
+    if str(market).upper() != "NASDAQ":
+        return {}
+    try:
+        from services.market_feed.stock_flow import stock_flow
+        snap = stock_flow.snapshot(str(sym).upper())
+    except Exception:
+        snap = None
+    if not snap:
+        return {"xray_est_ratio": None, "xray_est_reason": "akış verisi yok (seans kapalı ya da abone değil)"}
+    return {"xray_est_ratio": snap.get("ratio"), "xray_est_n": snap.get("n_trades"), "xray_est_window_min": snap.get("window_min"),
+            "xray_est_age_s": snap.get("age_s"), "xray_est_method": snap.get("method"), "xray_est_reason": snap.get("reason")}
 # Gölge arena pozisyon kotaları (TEK KAYNAK: düşünce akışı/panel bu sayıları buradan okur; metne sabit sayı yazılmaz)
 from core.config import settings as _shadow_cfg
 # Gölge otonom arena TEST modudur: varlık sınırı yüksek (kullanıcı kararı toplam 40; örnek zenginliği = öğrenme). Ayarlardan okunur.
@@ -783,6 +799,7 @@ async def get_live_buy_sell_wait_matrix():
             "xray_window_min": data.get("xray_window_min"),
             "xray_imbalance": data.get("xray_imbalance"),
             "xray_source": data.get("xray_source"),
+            **_xray_est_fields(sym, market),   # NASDAQ tahmini taker oranı (XR~): yalnız gösterim, karar kurallarına girmez
             "mtf_raw": data.get("mtf"),
             "data_delay_s": data.get("data_delay_s", 0),
             "adx": adx_value if data.get("adx") is not None else None,
