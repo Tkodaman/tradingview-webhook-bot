@@ -1864,22 +1864,22 @@
                 </div>
             </div>
             <!-- Kripto -->
-            <div style="flex:2.2; min-width:540px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:12px; overflow:hidden;">
+            <div style="flex:2.4; min-width:560px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px 6px; overflow:hidden;">
                 <div style="font-size:14px; font-weight:bold; margin-bottom:8px; color:#4ade80; text-align:center;">🪙 Kripto Piyasası</div>
                 <div style="overflow:hidden; white-space:nowrap; margin-bottom:12px; background:rgba(0,0,0,0.2); border-radius:4px; padding:6px 0;">
                     <marquee id="tickerCrypto" scrollamount="4" style="font-size:12px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
                 </div>
-                <div id="top15CryptoBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:6px; font-size:11px;">
+                <div id="top15CryptoBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:8px; font-size:11px;">
                     <!-- Data here -->
                 </div>
             </div>
             <!-- Nasdaq -->
-            <div style="flex:2.2; min-width:540px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:12px; overflow:hidden;">
+            <div style="flex:2.4; min-width:560px; box-sizing:border-box; border: 1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px 6px; overflow:hidden;">
                 <div style="font-size:14px; font-weight:bold; margin-bottom:8px; color:#f472b6; text-align:center;">🇺🇸 NASDAQ Mega-Cap</div>
                 <div style="overflow:hidden; white-space:nowrap; margin-bottom:12px; background:rgba(0,0,0,0.2); border-radius:4px; padding:6px 0;">
                     <marquee id="tickerNasdaq" scrollamount="4" style="font-size:12px; color:#ffffff; font-family: 'JetBrains Mono', monospace;">Veriler Bekleniyor...</marquee>
                 </div>
-                <div id="top15NasdaqBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:6px; font-size:11px;">
+                <div id="top15NasdaqBody" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:8px; font-size:11px;">
                     <!-- Data here -->
                 </div>
             </div>
@@ -4414,7 +4414,7 @@
                         xrBadgeBg = 'rgba(244, 63, 94, 0.1)';
                     }
                     
-                    xrayStr = ` <span style="display:inline-flex; align-items:center; background:${xrBadgeBg}; color:${xrColor}; padding:1px 4px; border-radius:4px; font-weight:700; font-size:9px; border: 1px solid ${xrBadgeBg}; margin-left: 4px;" title="${xrayTip}">${xrIcon} ${xrText}</span>`;
+                    xrayStr = ` <span style="display:inline-flex; align-items:center; background:${xrBadgeBg}; color:${xrColor}; padding:1px 5px; border-radius:4px; font-weight:700; font-size:9.5px; border: 1px solid ${xrBadgeBg}; margin-left:auto; flex-shrink:0; white-space:nowrap;" title="${xrayTip}">${xrIcon} ${xrText}</span>`;
                 }
                 
                 // If it doesn't have an arrow yet, default based on change_pct
@@ -4493,13 +4493,13 @@
                 let box = document.getElementById('heatmap-box-' + item.symbol);
                 const currentLayoutVer = box ? box.dataset.layoutVer : null;
 
-                if (!box || currentLayoutVer !== 'v_classic_screenshot_v5') {
+                if (!box || currentLayoutVer !== 'v_classic_grid_v6') {
                     if (!box) {
                         box = document.createElement('div');
                         box.id = 'heatmap-box-' + item.symbol;
                     }
                     box.dataset.symbol = item.symbol;
-                    box.dataset.layoutVer = 'v_classic_screenshot_v5';
+                    box.dataset.layoutVer = 'v_classic_grid_v6';
                     box.onclick = () => { document.getElementById('newPosSymbol').value = item.symbol; openNewPositionModal(); };
                     box.oncontextmenu = (ev) => { ev.preventDefault(); explainSymbol(item.symbol); };   // sağ tık: 'Neden bu sırada?' (karar izi)
                     
@@ -4514,9 +4514,11 @@
                             '</div>' +
                             '<span class="curr-price" style="font-weight:800; font-size:13.5px; font-family:\'JetBrains Mono\', Consolas, monospace; flex-shrink:0; white-space:nowrap;"></span>' +
                         '</div>' +
-                        '<div class="card-line-2" style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:#94a3b8; font-family:\'JetBrains Mono\', Consolas, monospace; margin:2px 0; white-space:nowrap; overflow:hidden;">' +
-                            '<div class="vol-rsi" style="display:flex; align-items:center; gap:4px; overflow:hidden;"></div>' +
-                            '<div class="hedef-price" style="display:flex; align-items:center; gap:4px; flex-shrink:0;"></div>' +
+                        '<div class="card-line-2" style="font-size:10px; color:#94a3b8; font-family:\'JetBrains Mono\', Consolas, monospace; white-space:nowrap;">' +
+                            '<div class="vol-rsi" style="display:flex; align-items:center; gap:8px; min-width:0;"></div>' +
+                        '</div>' +
+                        '<div class="card-line-2b" style="font-size:10px; color:#94a3b8; font-family:\'JetBrains Mono\', Consolas, monospace; white-space:nowrap;">' +
+                            '<div class="hedef-price" style="display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;"></div>' +
                         '</div>' +
                         '<div class="card-line-3" style="display:flex; align-items:center; justify-content:space-between; font-size:10px; overflow:hidden; white-space:nowrap; color:#94a3b8; gap:6px;">' +
                             '<div style="display:flex; align-items:center; gap:5px; min-width:0; flex:1; overflow:hidden;">' +
@@ -4558,11 +4560,11 @@
                 box.style.cssText = 
                     'border-radius: 6px; ' +
                     'border: ' + boxBorder + '; ' +
-                    'padding: 6px 9px; ' +
+                    'padding: 7px 11px; ' +
                     'display: flex; ' +
                     'flex-direction: column; ' +
                     'justify-content: space-between; ' +
-                    'height: 72px; ' +
+                    'height: 92px; ' +
                     'box-sizing: border-box; ' +
                     'break-inside: avoid; ' +
                     'gap: 2px; ' +
