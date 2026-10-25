@@ -18,7 +18,9 @@ from typing import Dict, List, Optional
 
 from core.logger import logger
 
-WS_BASE = "wss://fstream.binance.com/stream?streams="
+# 25 Eki ölçümü: eski /stream yolu bağlantıyı kabul edip HİÇ veri göndermiyor; piyasa akışları yalnız /market/ yolundan geliyor.
+WS_BASE = "wss://fstream.binance.com/market/stream?streams="
+SILENCE_S = 600.0              # bu kadar süre mesaj yoksa bağlantı sessiz sayılır, yeniden kurulur
 REST_AGG = "https://fapi.binance.com/fapi/v1/aggTrades"
 OPEN_SYMBOLS = ["btcusdt", "ethusdt", "xrpusdt", "solusdt", "dogeusdt", "adausdt"]  # makaledeki altı kontrat
 OPEN_WINDOW_S = 10.0
@@ -190,9 +192,13 @@ class FlowRecorder:
         logger.info("🌊 [AKIŞ KAYDI] tasfiye akışı + çeyrek saat açılış dengesizliği kaydı başladı (yalnız kayıt).")
         while True:
             try:
-                async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_size=2 ** 20) as ws:
+                async with websockets.connect(url, open_timeout=60, ping_interval=20, ping_timeout=20, max_size=2 ** 20) as ws:
                     backoff = 5.0
-                    async for raw in ws:
+                    while True:
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), SILENCE_S)
+                        except asyncio.TimeoutError:
+                            raise RuntimeError(f"{SILENCE_S:.0f} sn hiç tasfiye mesajı yok (sessiz bağlantı; yol/akış değişmiş olabilir)")
                         try:
                             self.handle(json.loads(raw))
                         except Exception:
