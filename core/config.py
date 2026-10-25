@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     # tr_live_max_positions SERT üst sınırdır, tek varlığa en çok tr_live_max_single_pct %. Diğer her kripto kâğıt defterinde kalır
     # (crypto_paper_budget $, paper_crypto_max_positions pozisyon). Kapatmak için TR_LIVE_ENTRIES=false.
     # Global Binance anahtarı etkinleşince öncelik global'e geçecek, TR yedek kalacak (şimdilik yalnız TR gerçek).
-    tr_live_entries: bool = True
+    # 25 Eki admin kararı: Binance TR GERÇEK alım yalnız ADMIN kontrolünde -> varsayılan KAPALI (fail-closed). 17 Eki kanıt kapısı kararı
+    # 'uygulandı' görünüyordu ama .env satırı kaybolmuş, canlı değer True kalmıştı. Kâğıt otonom (global kripto + NASDAQ/Alpaca) etkilenmez.
+    tr_live_entries: bool = False
     tr_live_budget_try: float = 10000.0
     tr_live_max_positions: int = 5
     tr_live_min_net_tp_pct: float = 4.0
