@@ -68,6 +68,16 @@ keys = {x["key"] for x in a["loss_causes_primary"]}
 ok("STOP_OUT ve TEPE_VERILDI etiketleri", "STOP_OUT" in keys and "TEPE_VERILDI" in keys, str(keys))
 ok("tekrarlı giriş etiketi (aynı sembolde 2 önceki kayıp)", "Tekrarlı giriş" in a["loss_causes_multi"], str(a["loss_causes_multi"]))
 ok("içgörü metni üretilir", len(a["insights"]) >= 1)
+# 25 Eki: örtüşmeyen nedenler + tutar sıralı grafik
+d2 = [row("P", -2.0, reason="Zarar Kes (Stop Loss)", mfe=1.0), row("Q", -1.0, reason="Zarar Kes (Stop Loss)"),
+      row("R", 0.1, reason="Kâr Kilidi (başa-baş+maliyet stop)", mfe=2.5), row("S", -0.2, reason="Zaman Stopu & Podyum Rotasyonu (180 dk)", mfe=1.0)]
+a2 = LA.analyze(d2)
+k2 = {x["key"]: x for x in a2["loss_causes_primary"]}
+ok("kârdan stopa dönen ayrı (STOP_KARDAN), hiç kâr görmeyen stop STOP_OUT", "STOP_KARDAN" in k2 and k2["STOP_OUT"]["n"] == 1, str(k2.keys()))
+ok("kâr kilidi altında dolum ayrı (KILIT_KAYMASI), TEPE değil", "KILIT_KAYMASI" in k2 and k2["TEPE_VERILDI"]["n"] == 1, str(k2.keys()))
+ok("nedenler PARA kaybına göre sıralı", [x["key"] for x in a2["loss_causes_primary"]][0] == "STOP_KARDAN")
+lb, vals, _tips = LA.chart_series(a2)
+ok("grafik değeri net kayıp tutarı (adet değil)", vals[0] == round(abs(k2["STOP_KARDAN"]["net_pct"]), 1) and vals[0] > 1)
 ok("veri yokken uydurma yok", LA.analyze([])["n"] == 0 and LA.chart_series({"n": 0})[0] == ["DOĞRULANMIŞ VERİ YOK"])
 # bağlam etiketi taban oranıyla: işlemlerin yarısı kriz rejiminde ve iki yarıda da zarar oranı aynıysa lift ~1 (kriz 'neden' değildir)
 base = ([row(f"K{i}", -1.0 if i < 8 else 3.0, regime="PANIC_CRASH", age_min=i * 400, opened_ago=i * 400 + 30) for i in range(10)]

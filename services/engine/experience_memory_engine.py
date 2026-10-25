@@ -1150,13 +1150,12 @@ class ExperienceMemoryEngine:
             if not getattr(t, 'is_win', pnl > 0) or pnl < 0:
                 reason = getattr(t, 'exit_reason', "Bilinmeyen") or "Bilinmeyen"
                 if len(reason) > 20: reason = reason[:17] + "..."
-                error_counts[reason] += 1
+                error_counts[reason] += abs(float(pnl or 0.0))      # çubuk = kayıp tutarı (adet değil; ana yolla tutarlı)
                 total_errors += 1
         if error_counts is not None:
             bar_labels, bar_values, bar_tooltips = [], [], []
         for r, c in sorted((error_counts or {}).items(), key=lambda x: x[1], reverse=True)[:5]:
-            pct = (c / total_errors * 100) if total_errors > 0 else 0
-            bar_labels.append(r); bar_values.append(c); bar_tooltips.append(f"Neden: {r} | {c} Kez (Ağırlık: %{pct:.1f})")
+            bar_labels.append(r); bar_values.append(round(c, 1)); bar_tooltips.append(f"Neden: {r} | toplam kayıp %{c:.1f}")
         if not bar_labels:
             bar_labels, bar_values, bar_tooltips = ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek işlem kaydı yok"]
 

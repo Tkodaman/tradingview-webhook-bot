@@ -6,12 +6,16 @@ işlem arşivinden (data/shadow_history_archive.json) her ZARARLI (maliyet düş
 
 Etiketler (bir zarar birden fazla etikete sahip olabilir; grafikte BİRİNCİL neden sayılır, toplam = zarar sayısı):
   KRIZ_REJIMI      : PANIC_CRASH/CRASH/CAPITULATION rejiminde açıldı
-  STOP_OUT         : stop-loss tetiklendi
+  STOP_OUT         : stop-loss tetiklendi, öncesinde hiç anlamlı kâr görmedi (ters giriş — asıl sorun giriş)
+  STOP_KARDAN      : stop-loss tetiklendi ama önce MFE >= 1.5 x maliyet görmüştü (kârdan stopa döndü)
+  KILIT_KAYMASI    : kâr kilidi (stop >= giriş) tetiklendi ama zararda kapandı — gölge kontrolü ~40 sn+ gecikmeli fiyatla çalışır,
+                     dolum kilit seviyesinin altına yazılır (25 Eki ölçümü: kilit çıkışlarının %85'i seviyenin altında). Simülasyon kaybı.
   ZAMAN_STOPU_ZARAR: süre dolunca zararda kapandı (getiri yönsüzdü)
   ISLEM_MALIYETI   : brüt getiri >= 0 ya da |kayıp| <= gidiş-dönüş maliyeti (maliyet yedi)
   TEKRAR_GIRIS     : aynı sembolde son 6 saatte zaten >=2 zararlı kapanış vardı
   ACILIS_OYNAKLIGI : ABD seansı açılış penceresi (13:00-15:00 UTC) — haber/açılış oynaklığı
   TEPE_VERILDI     : tepe (MFE) maliyetin 1.5 katını aştı ama zararda bitti (kâr korunamadı) — MFE verisi gerekir
+Grafik (25 Eki): çubuk = NET KAYIP TUTARI (adet değil; 'Stop-loss' adetçe 1,5 kat ama tutarca 8 kat büyüktü), kategoriler örtüşmez.
 """
 from __future__ import annotations
 
@@ -23,16 +27,18 @@ from services.engine import loss_guard as lg
 
 LABELS_TR = {
     "KRIZ_REJIMI": "Kriz rejimi girişi",
-    "STOP_OUT": "Stop-loss",
+    "STOP_OUT": "Ters giriş → stop",
+    "STOP_KARDAN": "Kârdan stopa döndü",
+    "KILIT_KAYMASI": "Kâr kilidi geç doldu",
     "ZAMAN_STOPU_ZARAR": "Zaman stopu (yönsüz)",
     "ISLEM_MALIYETI": "İşlem maliyeti",
     "TEKRAR_GIRIS": "Tekrarlı giriş",
     "ACILIS_OYNAKLIGI": "Seans açılış oynaklığı",
-    "TEPE_VERILDI": "Kâr geri verildi",
+    "TEPE_VERILDI": "Kâr geri verildi (süre/rotasyon)",
     "DIGER": "Diğer",
 }
 CONTEXT_LABELS = ("KRIZ_REJIMI", "ACILIS_OYNAKLIGI", "TEKRAR_GIRIS")   # nedenden çok BAĞLAM: zarar sayısı tek başına neden kanıtlamaz
-PRIORITY = ["STOP_OUT", "TEPE_VERILDI", "TEKRAR_GIRIS", "KRIZ_REJIMI", "ACILIS_OYNAKLIGI", "ZAMAN_STOPU_ZARAR", "ISLEM_MALIYETI"]
+PRIORITY = ["STOP_KARDAN", "STOP_OUT", "KILIT_KAYMASI", "TEPE_VERILDI", "TEKRAR_GIRIS", "KRIZ_REJIMI", "ACILIS_OYNAKLIGI", "ZAMAN_STOPU_ZARAR", "ISLEM_MALIYETI"]
 
 
 def _reason(r: Dict[str, Any]) -> str:
@@ -55,10 +61,13 @@ def label_loss(r: Dict[str, Any], prior: List[Dict[str, Any]]) -> List[str]:
     cost = lg.round_trip_cost_pct(r.get("market_group", "CRYPTO"))
     gross = float(r.get("pnl_pct") or 0.0)
     regime = (r.get("market_conditions") or {}).get("regime")
-    if _is_stop(r):
-        labels.append("STOP_OUT")
     mfe = (r.get("asset_behavior") or {}).get("mfe_pct")
-    if mfe is not None and float(mfe) >= 1.5 * cost:
+    peaked = mfe is not None and float(mfe) >= 1.5 * cost
+    if _is_stop(r):
+        labels.append("STOP_KARDAN" if peaked else "STOP_OUT")
+    if _reason(r).startswith("Kâr Kilidi"):
+        labels.append("KILIT_KAYMASI")
+    if peaked:
         labels.append("TEPE_VERILDI")
     opened = lg._parse_ts(r.get("opened_at"))
     if opened is not None:
@@ -132,7 +141,7 @@ def analyze(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "payoff": None if payoff is None else round(payoff, 2),
         "breakeven_hit_pct": None if breakeven_hit is None else round(breakeven_hit, 1),
         "loss_causes_primary": [{"key": k, "label": LABELS_TR[k], "n": primary[k], "net_pct": round(loss_amount[k], 2)}
-                                for k in sorted(primary, key=lambda x: -primary[x])],
+                                for k in sorted(primary, key=lambda x: loss_amount[x])],   # en çok PARA kaybettiren önce
         "loss_causes_multi": {LABELS_TR[k]: v for k, v in multi.most_common()},
         "by_regime": by_regime, "by_market": by_market, "by_open_hour_utc": by_hour, "worst_symbols": worst,
         "mfe_coverage": f"{mfe_known}/{n}",
@@ -182,7 +191,7 @@ def insights(a: Dict[str, Any]) -> List[str]:
 
 
 def chart_series(a: Dict[str, Any], top: int = 5):
-    """Grafik için (etiketler, değerler, ipuçları). Veri yoksa dürüstçe boş."""
+    """Grafik için (etiketler, değerler, ipuçları). Değer = net kayıp tutarı (|toplam net %|), adet ipucunda. Veri yoksa dürüstçe boş."""
     if not a.get("n") or not a.get("loss_causes_primary"):
         return ["DOĞRULANMIŞ VERİ YOK"], [0], ["Henüz yeterli gerçek zararlı işlem kaydı yok"]
     rows = a["loss_causes_primary"][:top]
@@ -195,7 +204,7 @@ def chart_series(a: Dict[str, Any], top: int = 5):
             t += (f" | tüm işlemlerin %{c['share_of_trades_pct']:.0f}'inde var; zarar oranı %{c['loss_rate_with_pct']:.0f} "
                   f"(yokken %{c['loss_rate_without_pct']:.0f}, lift {c['lift']}) - {c['evidence']}")
         return t
-    return ([r["label"] for r in rows], [r["n"] for r in rows], [tip(r) for r in rows])
+    return ([r["label"] for r in rows], [round(abs(r["net_pct"]), 1) for r in rows], [tip(r) for r in rows])
 
 
 def analyze_archive() -> Dict[str, Any]:

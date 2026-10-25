@@ -204,7 +204,11 @@ class ShadowArchiveEngine:
             "execution_scenario": {
                 "scenario": scenario,
                 "exit_reason": exit_reason,
-                "action_description": action_desc
+                "action_description": action_desc,
+                # 25 Eki: çıkış anındaki seviyeler. Gölge kontrolü gecikmeli fiyatla çalıştığından dolum seviyenin altına yazılabiliyor
+                # (kilit çıkışlarının %85'i); kayma = exit_price / seviye - 1 artık doğrudan ölçülür.
+                "sl_at_exit": float(getattr(pos, "stop_loss_price", 0) or 0) or None,
+                "tp_at_exit": float(getattr(pos, "target_profit_price", 0) or 0) or None,
             },
             "darwinism": {
                 "fitness_score": fitness_score,

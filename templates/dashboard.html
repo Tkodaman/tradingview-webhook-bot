@@ -2626,7 +2626,7 @@
             
             <!-- Yeni: Bar Chart -->
             <div class="ml-chart-box">
-                <div class="ml-chart-title">📊 HATA SINIFLANDIRMASI (ZARAR NEDENİ)</div>
+                <div class="ml-chart-title">📊 HATA SINIFLANDIRMASI (ZARAR NEDENİ — net % kayıp)</div>
             <div style="flex:1; width:100%; height:100%; position: relative; min-height: 0;">
                     <canvas id="mlErrorBarChart"></canvas>
                 </div>
@@ -6725,7 +6725,7 @@ document.addEventListener("DOMContentLoaded", function() {
         }
         if (mlErrorBarChart) {
             mlErrorBarChart.options.plugins.tooltip.callbacks.label = (ctx) =>
-                metrics.bar.tooltips?.[ctx.dataIndex] || `Hata Frekansı: ${ctx.raw}`;
+                metrics.bar.tooltips?.[ctx.dataIndex] || `Net kayıp: %${ctx.raw}`;
         }
         if (mlDrawdownAreaChart) {
             mlDrawdownAreaChart.options.plugins.tooltip.callbacks.label = (ctx) =>
@@ -7008,7 +7008,7 @@ document.addEventListener("DOMContentLoaded", function() {
                             data: {
                                 labels: metrics.bar.labels,
                                 datasets: [{
-                                    label: 'Hata Frekansı',
+                                    label: 'Net kayıp (%)',
                                     data: metrics.bar.data,
                                     backgroundColor: 'rgba(251, 191, 36, 0.6)',
                                     borderColor: '#fbbf24',
