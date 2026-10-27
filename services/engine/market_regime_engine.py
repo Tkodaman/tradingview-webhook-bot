@@ -178,6 +178,14 @@ class MarketRegimeEngine:
         for mkt, reg in result.items():
             logger.info(f"[REGIME ENGINE] {mkt} -> {reg}")
 
+        # BOĞA / MEGA BOĞA geçişi Telegram'a bildirilir (services/engine/regime_alert.py). Verisi olmayan piyasa (n=0) izlenmez:
+        # motorun varsayılan 'SIDEWAYS'ı sahte geçiş üretmesin.
+        try:
+            from services.engine.regime_alert import regime_alerter
+            regime_alerter.on_update({m: r for m, r in result.items() if (self.last_stats.get(m) or {}).get("n", 0) > 0}, self.last_stats)
+        except Exception as e:
+            logger.warning(f"[REJİM BİLDİRİMİ] izleyici hatası: {e}")
+
         return result
 
     @staticmethod
