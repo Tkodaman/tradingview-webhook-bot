@@ -33,6 +33,18 @@ def _base_of(symbol: str) -> str:
     return x
 
 
+def recent_close_blocks_adoption(now: float, closed_at: float, window_s: float = 600.0) -> bool:
+    """SAF: az önce (window_s) GERÇEK satılan varlık yeniden sahiplenilmez (bayat bakiye anlık görüntüsü / satıştan kalan toz)."""
+    return closed_at > 0 and (now - closed_at) < window_s
+
+
+def is_phantom_tr_record(local_qty: float, exchange_qty: float, age_s: float, account_ok: bool,
+                         min_age_s: float = 120.0, frac: float = 0.05) -> bool:
+    """SAF: sahiplenilmiş TR kaydı hayalet mi? Yalnız hesap yanıtı gerçekten dolu geldiyse (account_ok) ve borsadaki miktar yerel miktarın
+    %frac'inin altındaysa ve kayıt yeterince eskiyse. API hatasında bakiyeler boş döner: account_ok False -> asla hayalet sayılmaz."""
+    return bool(account_ok and age_s > min_age_s and local_qty > 0 and exchange_qty < frac * local_qty)
+
+
 
 # TP1 KURALI (kullanıcı kararı 2026-10-15): pozisyon hedefe (TP1) değince %55 satılır, kalan %45 R-birimli iz sürücüyle koşar (önce %80/%20 idi; kullanıcı %55/%45'e çekti).
 # Pozisyon başına `tp1_frac` ile değiştirilebilir. 0 / None yapılırsa eski davranış (TP'de %50 moonbag + +1R kademesi) döner.
@@ -212,6 +224,9 @@ class LiveTradeManager:
         self.trade_history: List[Dict[str, Any]] = []
         self.daily_stats: Dict[str, Dict[str, float]] = {} # Günlük İstatistikler
         self.cooldown_list: Dict[str, float] = {}          # Senaryo 4: İntikam Karantinası (Cooldown)
+        # 27 Eki: GERÇEK pozisyon (borsada satılan) kapanınca taban varlık -> kapanış zamanı. Borsa bakiye anlık görüntüsü satıştan ÖNCE alınmışsa
+        # senkron aynı bakiyeyi 'yeni pozisyon' diye yeniden sahipleniyordu (XRP_TRY: satış doldu 09:10:39, hayalet kayıt 09:10:46).
+        self.recent_real_close: Dict[str, float] = {}
         self.shadow_cooldown: Dict[str, float] = {}        # Gölge Arena Varlık Dinlenme / Karantina Süresi
         self.is_macro_standby: bool = False
         self.macro_standby_reason: str = ""
@@ -457,6 +472,10 @@ class LiveTradeManager:
                     )
                     if already_closed or already_in_recent_history:
                         continue
+                    # Az önce (10 dk) GERÇEK satılan varlık: bakiye anlık görüntüsü bayat olabilir (ya da artık toz kalmıştır) -> yeniden sahiplenme.
+                    # Kullanıcı gerçekten yeniden alırsa 10 dk sonra sahiplenilir.
+                    if recent_close_blocks_adoption(time.time(), self.recent_real_close.get(_b_asset, 0.0)):
+                        continue
                     
                     active_broker_symbols.add(raw_sym)
                     
@@ -568,7 +587,34 @@ class LiveTradeManager:
                             advise_adoption(raw_sym, entry_price, assigned_sl)
                         except Exception as _adv_e:
                             logger.warning(f"[ELLE ALIM DANIŞMANI] {raw_sym}: {_adv_e}")
-            
+
+            # HAYALET TR SAHİPLENME TEMİZLİĞİ (27 Eki): borsadan senkronla sahiplenilen (BINANCE_TR_SYNC) gerçek TR kaydının miktarı borsada YOK
+            # (bayat bakiye anlık görüntüsüyle yeniden sahiplenme, ya da satıştan kalan toz) -> kayıt silinir, SATIŞ EMRİ GÖNDERİLMEZ.
+            # Güvenlik: yalnız hesap yanıtı gerçekten dolu geldiyse (API hatasında bakiyeler boş döner -> 'sıfır' sanılmasın) ve borsadaki miktar
+            # yerel miktarın %5'inin altındaysa; kayıt en az 120 sn eski olmalı. Botun kendi girişi (tr_live) ve kâğıt kayıtlar kapsam dışı.
+            try:
+                _ph = [p for p in self.positions.values()
+                       if p.market == "CRYPTO" and p.status == "OPEN" and getattr(p, "source", "") == "BINANCE_TR_SYNC"
+                       and not getattr(p, "is_paper", False) and not getattr(p, "tr_live", False)]
+                if _ph and binance_pos is not None:
+                    _bb2 = get_broker("BINANCE")
+                    _c2 = getattr(_bb2, "client", None)
+                    _acc2 = _c2.get_account() if _c2 is not None and hasattr(_c2, "get_account") else {}
+                    _bals = {str(b.get("asset", "")).upper(): float(b.get("free", 0) or 0) + float(b.get("locked", 0) or 0)
+                             for b in (_acc2.get("balances") or [])}
+                    if True:
+                        for _p in _ph:
+                            _have = _bals.get(_base_of(_p.symbol).upper(), 0.0)
+                            try:
+                                _age = (datetime.now(timezone.utc) - datetime.fromisoformat(str(_p.opened_at).replace("Z", "+00:00"))).total_seconds()
+                            except Exception:
+                                _age = 0.0
+                            if is_phantom_tr_record(float(_p.quantity or 0), _have, _age, bool(_bals)):
+                                logger.warning(f"👻 [HAYALET TR KAYDI] {_p.symbol}: yerel {_p.quantity} adet, borsada {_have} -> kayıt silindi (satış emri GÖNDERİLMEDİ).")
+                                self.positions.pop(_p.id, None)
+            except Exception as _gh:
+                logger.warning(f"[HAYALET TR TEMİZLİĞİ] atlandı: {_gh}")
+
             # Alpaca Market Kapalıyken Bekleyen Emirler Koruması
             pending_broker_symbols = set()
             is_paper_trade = True
@@ -2169,6 +2215,8 @@ class LiveTradeManager:
             _rc(pos, trade_log)
         except Exception:
             pass
+        if pos.market == "CRYPTO" and not getattr(pos, "is_paper", False) and not pos.id.startswith("SHADOW"):
+            self.recent_real_close[_base_of(pos.symbol)] = time.time()      # senkronun hayalet yeniden sahiplenmesini engeller
         self.trade_history.insert(0, trade_log)
         db_manager.insert_trade_history(trade_log)
         self.save_state()
