@@ -36,6 +36,10 @@ POLICY_MIN_T = 2.0
 POLICY_MIN_GAIN = 0.05            # yüzde puan (eşleştirilmiş ortalama fark)
 POLICY_MIN_GAP_S = 24 * 3600.0    # iki politika değişimi arası asgari bekleme
 DEFAULT_POLICY = "DYN_PLUS"
+# 27 Eki admin kararı: canlı çıkış politikası SABİT (BE + kademe/TP1 + iz sürücü + dinamik TP/SL tüm alınan varlıklarda aktif kalsın).
+# Neden: yönetici 26 Eki 15:13'te DYN_PLUS -> FIXED'e çevirdi (son 300 yarışta +0,05 puan, ince fark); FIXED'de dinamik adım YOK, gerçek TR
+# pozisyonları yalnız sabit SL/TP ile kaldı. Tüm geçmişte (747 yarış) DYN_PLUS FIXED'den hafif iyiydi. None -> yönetici yine seçer.
+PINNED_LIVE_POLICY: Optional[str] = "DYN_PLUS"
 RS_MIN_N, RS_T, RS_STEP, RS_MIN_NEW = 30, 2.0, 0.10, 10
 ACCEL_MIN_N, ACCEL_STEP, ACCEL_MIN_DIFF = 20, 0.05, 0.20
 CONT_MIN_N, CONT_STEP, CONT_MIN_DIFF = 20, 0.05, 0.20
@@ -43,6 +47,11 @@ HISTORY_KEEP = 200
 
 
 # ── saf karar fonksiyonları (test edilebilir) ───────────────────────────────────────────────────────
+def pinned_policy_action(current: str, pinned: Optional[str]) -> Optional[str]:
+    """SAF: sabitleme varsa ve mevcut politika farklıysa uygulanacak politika; yoksa None (yönetici serbest ya da zaten sabit)."""
+    return pinned if (pinned and pinned in XP.RACE_POLICIES and current != pinned) else None
+
+
 def choose_policy(current: str, rows: List[Dict[str, Any]], now: float, last_change: float) -> Tuple[Optional[str], Dict[str, Any]]:
     """Eşleştirilmiş farkla en iyi politika. (yeni_politika | None, kanıt). Bekleme süresi dolmadıysa ya da kanıt yetersizse None."""
     ev: Dict[str, Any] = {"current": current, "n": len(rows)}
@@ -214,7 +223,11 @@ class LearningGovernor:
         decisions: List[str] = []
 
         cur_pol = params.get("live_policy", DEFAULT_POLICY)
-        new_pol, ev = choose_policy(cur_pol, [r["res"] for r in arena.pol_results[-300:]], now, float(self.state.get("last_policy_change", 0.0)))
+        if PINNED_LIVE_POLICY:                               # sabitlenmiş: yönetici politikayı DEĞİŞTİRMEZ (yalnız sabite geri getirir)
+            new_pol = pinned_policy_action(cur_pol, PINNED_LIVE_POLICY)
+            ev = {"current": cur_pol, "pinned": PINNED_LIVE_POLICY, "why": f"admin sabitlemesi: canlı politika {PINNED_LIVE_POLICY} (yarış sonucu yalnız raporlanır)"}
+        else:
+            new_pol, ev = choose_policy(cur_pol, [r["res"] for r in arena.pol_results[-300:]], now, float(self.state.get("last_policy_change", 0.0)))
         self.state["verdicts"]["policy"] = ev
         if new_pol:
             self._apply("live_policy", cur_pol, new_pol, ev, now)

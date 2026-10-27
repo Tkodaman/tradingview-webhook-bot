@@ -262,6 +262,37 @@ def test_learned_params_bounds_and_consumers():
 
 
 def test_governor_run_once_autonomous_end_to_end():
+    _old_pin, LG.PINNED_LIVE_POLICY = LG.PINNED_LIVE_POLICY, None      # 27 Eki: bu test yönetici seçimini sınar; sabitleme ayrı testte
+    try:
+        _governor_run_once_body()
+    finally:
+        LG.PINNED_LIVE_POLICY = _old_pin
+
+
+def test_governor_pinned_live_policy():
+    """27 Eki: sabitlenmiş canlı politika (DYN_PLUS) FIXED'e çevrilemez; yarış kanıtı yalnız raporlanır, sabite geri getirilir."""
+    assert LG.PINNED_LIVE_POLICY == "DYN_PLUS"
+    assert LG.pinned_policy_action("FIXED", "DYN_PLUS") == "DYN_PLUS", "26 Eki olayı: FIXED'e düşmüşse sabite geri getirilir"
+    assert LG.pinned_policy_action("DYN_PLUS", "DYN_PLUS") is None, "zaten sabitse işlem yok"
+    assert LG.pinned_policy_action("FIXED", None) is None, "sabitleme kapalıysa yönetici serbest"
+    assert LG.pinned_policy_action("FIXED", "BOGUS") is None, "geçersiz politika adı uygulanmaz"
+    p = tmp_params({"live_policy": "FIXED"})
+    a, d = mkarena()
+    now = 21_000_000.0
+    # FIXED, DYN_PLUS'tan 'anlamlı' iyi görünse bile (26 Eki durumu) yönetici onu seçmez
+    a.pol_results = [{"id": f"z{i}", "group": "CRYPTO", "tier": 3, "probe": False, "ts": now, "res": r} for i, r in enumerate(rows_for(60, -0.6))]
+    a.state["last_cycle_ts"] = now - 100
+    g = LG.LearningGovernor(path=p)
+    g.state["params"]["live_policy"] = "FIXED"
+    out = g.run_once(a, tick_source=lambda: {}, now=now)
+    assert out["decisions"] == ["live_policy FIXED->DYN_PLUS"], out
+    assert g.state["params"]["live_policy"] == "DYN_PLUS"
+    out = g.run_once(a, tick_source=lambda: {}, now=now + 700)
+    assert "live_policy" not in " ".join(out["decisions"]), "sabitken tekrar değişmez"
+    assert g.state["verdicts"]["policy"]["pinned"] == "DYN_PLUS"
+
+
+def _governor_run_once_body():
     p = tmp_params(None)
     a, d = mkarena()
     now = 20_000_000.0
