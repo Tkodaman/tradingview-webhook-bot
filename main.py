@@ -481,6 +481,18 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Konsey Telegram raporu başlatılamadı: {e}")
 
+    # --- MARUZİYET GÖLGE ÖLÇÜMÜ (yalnız kayıt; gerçek emir ve karar YOK) — saatte bir data/exposure_shadow.jsonl ---
+    async def _exposure_shadow_loop():
+        from services.engine.exposure_shadow import run_once as _exp_once
+        await asyncio.sleep(120)
+        while True:
+            try:
+                await asyncio.to_thread(_exp_once)
+            except Exception as e:
+                logger.error(f"[MARUZİYET GÖLGE] döngü hatası: {e}")
+            await asyncio.sleep(3600)
+    asyncio.create_task(_exposure_shadow_loop())
+
     # --- AKIŞ KAYDI (tasfiye + çeyrek saat açılış dengesizliği; YALNIZ KAYIT, karara bağlı değil; FLOW_RECORDER=0 kapatır) ---
     if os.getenv("FLOW_RECORDER", "1") != "0":
         try:

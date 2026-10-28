@@ -473,6 +473,14 @@ def get_flow_recorder_status():
     return flow_recorder.status()
 
 
+@router.get("/engine/exposure-shadow")
+def get_exposure_shadow():
+    """MARUZİYET GÖLGE ÖLÇÜMÜ (salt okuma): trend+oynaklık kuralının BTC/ETH maruziyeti ve kâğıt defter (gölge) ile al-tut kıyası.
+    Gerçek emir ya da karar kullanmaz; services/engine/exposure_shadow.py başında kaynak kural ve sınır yazılı."""
+    from services.engine.exposure_shadow import exposure_shadow
+    return exposure_shadow.state()
+
+
 @router.get("/engine/btc-trend")
 def get_btc_daily_trend():
     """BTC GÜNLÜK TREND (salt okuma defans göstergesi): MA120/MA60/30g getiri oyları + oynaklık. Kararlara bağlı DEĞİL; kanıt ve sınırları
