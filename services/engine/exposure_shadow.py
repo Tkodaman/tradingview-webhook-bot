@@ -26,7 +26,7 @@ TARGET_VOL = 0.5
 BAND = 0.02
 COST = 0.0025
 REBAL_H = 24
-FETCH_BARS = 3100
+FETCH_BARS = 4000          # 120 gün MA (2880) + 30 gün oynaklık (720) ısınması için en az 3600 bar
 OUT = os.path.join("data", "exposure_shadow.jsonl")
 MAX_FILE_BYTES = 50 * 1024 * 1024
 
