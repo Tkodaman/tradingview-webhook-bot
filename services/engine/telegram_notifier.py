@@ -9,7 +9,7 @@ _telegram_message_cache = {}
 
 _token_warned = False
 
-def send_telegram_alert(message: str, parse_mode: str = "HTML"):
+def send_telegram_alert(message: str, parse_mode: str = "HTML", disable_notification: bool = False):
     """
     Yüce Divan'dan Telegram'a acil istihbarat / İz Sürücü Stop (Trailing Stop) mesajı gönderir.
     """
@@ -29,6 +29,8 @@ def send_telegram_alert(message: str, parse_mode: str = "HTML"):
         "text": message,
         "parse_mode": parse_mode
     }
+    if disable_notification:
+        payload["disable_notification"] = True   # sessiz bildirim (gece mesajları; altın masası)
     
     try:
         response = requests.post(url, json=payload, timeout=5)

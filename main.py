@@ -493,6 +493,14 @@ async def startup_event():
             await asyncio.sleep(3600)
     asyncio.create_task(_exposure_shadow_loop())
 
+    # --- ALTIN MASASI (ons / gram / dolar-TL izleme + önemli kırılımda Telegram; emir YOK; GOLD_WATCH=0 kapatır) ---
+    if os.getenv("GOLD_WATCH", "1") != "0":
+        try:
+            from services.engine.gold_watch import gold_watch
+            asyncio.create_task(gold_watch.run_loop())
+        except Exception as e:
+            logger.error(f"[STARTUP] Altın masası başlatılamadı: {e}")
+
     # --- AKIŞ KAYDI (tasfiye + çeyrek saat açılış dengesizliği; YALNIZ KAYIT, karara bağlı değil; FLOW_RECORDER=0 kapatır) ---
     if os.getenv("FLOW_RECORDER", "1") != "0":
         try:
@@ -633,6 +641,30 @@ async def get_shadow_dashboard(request: Request):
         name="shadow_dashboard.html",
         context={}
     )
+
+@app.get("/gold", response_class=HTMLResponse)
+async def get_gold_dashboard(request: Request):
+    """Altın masası: ons / gram (teorik) / dolar-TL canlı izleme, destek-direnç, kırılım bildirimleri (services/engine/gold_watch.py)."""
+    token = request.cookies.get("auth_token")
+    if not _panel_session_ok(token):
+        return RedirectResponse(url="/login", status_code=303)
+    return templates.TemplateResponse(request=request, name="gold_dashboard.html", context={})
+
+@app.get("/api/gold/state")
+async def gold_state():
+    from services.engine.gold_watch import gold_watch
+    return JSONResponse(content=gold_watch.get())
+
+@app.get("/api/gold/ticker")
+async def gold_ticker():
+    """Ana panel üst şeridi için hafif özet (fiyat + 24s değişim + son Telegram bildirimi)."""
+    from services.engine.gold_watch import gold_watch
+    return JSONResponse(content=gold_watch.ticker())
+
+@app.get("/api/gold/chart")
+async def gold_chart(asset: str = "XAU", tf: str = "4s"):
+    from services.engine.gold_watch import gold_watch
+    return JSONResponse(content=gold_watch.chart(asset.upper(), tf))
 
 @app.post("/api/train")
 async def trigger_bot_training(iterations: int = 200):

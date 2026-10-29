@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Altın Masası — Ons · Gram · Dolar/TL</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root {
+    --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #232321; --border: #33332f;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86;
+    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+    --series-1: #3987e5; --gold: #c98500;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary); font: 13px/1.45 Inter, "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-1); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+  .badge { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+  .badge.live::before { content: "●"; color: var(--good); margin-right: 4px; }
+  .badge.stale::before { content: "●"; color: var(--warning); margin-right: 4px; }
+  .badge.warn { border-color: var(--warning); }
+  main { padding: 12px 16px 40px; display: grid; gap: 12px; }
+  .row { display: grid; gap: 12px; }
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid-main { grid-template-columns: minmax(0, 2.2fr) minmax(320px, 1fr); }
+  .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 1100px) { .tiles, .grid-main, .grid-3 { grid-template-columns: 1fr; } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; }
+  .tile { cursor: pointer; transition: border-color .15s; }
+  .tile.active { border-color: var(--gold); }
+  .tile .name { color: var(--text-secondary); font-size: 12px; display: flex; justify-content: space-between; }
+  .tile .price { font-size: 28px; font-weight: 650; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .tile .chg { display: flex; gap: 12px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+  .up { color: var(--text-primary); } .up::before { content: "▲ "; color: var(--good); }
+  .dn { color: var(--text-primary); } .dn::before { content: "▼ "; color: var(--critical); }
+  .flat::before { content: "■ "; color: var(--text-muted); }
+  .bias { font-weight: 600; font-size: 12px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); white-space: nowrap; }
+  .bias.b-up { border-color: var(--good); } .bias.b-dn { border-color: var(--critical); }
+  .bias.b-up::before { content: "▲ "; color: var(--good); } .bias.b-dn::before { content: "▼ "; color: var(--critical); }
+  .bias.b-flat::before { content: "■ "; color: var(--text-muted); }
+  .tf-btns { display: flex; gap: 4px; }
+  .tf-btns button { background: var(--surface-2); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+  .tf-btns button.on { color: var(--text-primary); border-color: var(--gold); }
+  #chart { height: 440px; position: relative; }
+  #ohlc { position: absolute; left: 8px; top: 6px; z-index: 3; font-size: 11px; color: var(--text-secondary); pointer-events: none; font-variant-numeric: tabular-nums; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--text-secondary); margin-top: 6px; }
+  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px dashed; vertical-align: middle; margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  th { color: var(--text-muted); font-weight: 500; }
+  td.num { text-align: right; }
+  .muted { color: var(--text-muted); } .sec { color: var(--text-secondary); }
+  .scen { border-left: 3px solid var(--border); padding: 4px 8px; margin-bottom: 6px; background: var(--surface-2); border-radius: 0 6px 6px 0; }
+  .scen.up { border-left-color: var(--good); } .scen.down { border-left-color: var(--critical); } .scen.flat { border-left-color: var(--text-muted); }
+  .scen.up::before, .scen.down::before { content: none; }
+  .scen b { display: block; font-size: 11px; color: var(--text-secondary); letter-spacing: .3px; }
+  .feed { max-height: 360px; overflow: auto; }
+  .ev { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .ev .t { color: var(--text-muted); font-size: 11px; }
+  .route { font-size: 10px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); margin-left: 6px; color: var(--text-secondary); }
+  .route.telegram { border-color: var(--warning); color: var(--text-primary); }
+  .news a { color: var(--text-primary); text-decoration: none; } .news a:hover { text-decoration: underline; }
+  .news li { margin-bottom: 6px; } .news ul { padding-left: 16px; margin: 0; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  .note { font-size: 11px; color: var(--text-muted); margin-top: 8px; }
+  .err { color: var(--serious); font-size: 11px; }
+  .meter { height: 6px; background: var(--surface-2); border-radius: 3px; position: relative; margin: 6px 0 2px; }
+  .meter .pos { position: absolute; top: -4px; width: 2px; height: 14px; background: var(--text-primary); }
+  .meter .lbl { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🟡 ALTIN MASASI</h1>
+  <span id="live" class="badge stale">bağlanıyor…</span>
+  <span id="spot" class="badge"></span>
+  <span id="src" class="badge"></span>
+  <span id="sent" class="badge"></span>
+  <span class="badge" style="margin-left:auto">Bilgilendirmedir · al/sat önerisi değildir</span>
+</header>
+<main>
+  <section class="row tiles" id="tiles"></section>
+
+  <section class="row grid-main">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <h2 id="chartTitle" style="margin:0">Grafik</h2>
+        <div class="tf-btns" id="tfBtns">
+          <button data-tf="1s">1 saat</button><button data-tf="4s" class="on">4 saat</button><button data-tf="1g">Günlük</button>
+        </div>
+      </div>
+      <div id="chart"><div id="ohlc"></div></div>
+      <div class="legend">
+        <span><i style="border-color:var(--warning);border-top-style:solid"></i>Telegram eşiği (20G aralık ± tampon)</span>
+        <span><i style="border-color:var(--critical)"></i>Direnç</span>
+        <span><i style="border-color:var(--good)"></i>Destek</span>
+        <span>Kalın çizgi = ana seviye (20 günlük tepe/dip)</span>
+        <span>▲▼ işaret = bildirim (dolu: Telegram, boş: yalnız panel)</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Senaryolar ve Telegram eşikleri</h2>
+      <div id="alarmMeter"></div>
+      <div id="scen"></div>
+      <h2 style="margin-top:12px">Destek / Direnç</h2>
+      <table id="lvTable"></table>
+      <div class="note">Seviyeler 4 saatlik + günlük fraktal tepe/diplerin ATR toleransıyla kümelenmesinden otomatik çıkar; "temas" = kümeye düşen pivot sayısı.</div>
+    </div>
+  </section>
+
+  <section class="row grid-main">
+    <div class="card">
+      <h2>Teknik görünüm — çoklu zaman dilimi</h2>
+      <table id="tfTable"></table>
+      <div class="note">Yön oyu: EMA20/50, fiyat–EMA200, MACD histogram, RSI (55/45), SuperTrend(10,3), +DI/−DI. Bunlar birbiriyle ilişkili TREND göstergeleridir; 6/6, 6 bağımsız onay anlamına gelmez. Betimleyicidir; backtest yön öngörüsü göstermedi.</div>
+      <div id="tfNotes" class="sec" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h2>Bildirim akışı</h2>
+      <div class="feed" id="feed"></div>
+    </div>
+  </section>
+
+  <section class="row grid-3">
+    <div class="card">
+      <h2>Gram ayrıştırma & makro</h2>
+      <div id="decomp" class="sec"></div>
+      <div class="kv" id="macro" style="margin-top:8px"></div>
+    </div>
+    <div class="card news">
+      <h2>Haber başlıkları (son 24 saat)</h2>
+      <ul id="news"></ul>
+      <div class="note">Başlıklar puana/karara bağlanmaz (haber nabzının öngörüsü ölçülmedi).</div>
+    </div>
+    <div class="card">
+      <h2>Kurallar ve backtest</h2>
+      <div id="rules" class="sec"></div>
+      <div id="errs"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const ASSETS = ["XAU", "GRAM", "USDTRY"];
+const TFS = ["1s", "4s", "1g"];
+let cur = ASSETS.includes(localStorage.getItem("goldAsset")) ? localStorage.getItem("goldAsset") : "XAU";
+let tf = TFS.includes(localStorage.getItem("goldTf")) ? localStorage.getItem("goldTf") : "4s";
+let chartReq = 0, refetchedFor = "";
+const TR_OFF = 3 * 3600;   // grafik ekseni TR saati (UTC+3)
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+let state = null, chart = null, series = null, priceLines = [], lastBar = null;
+
+const nf = (v, d) => v == null ? "—" : Number(v).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = v => v == null ? '<span class="flat">—</span>' : `<span class="${v > 0.005 ? "up" : v < -0.005 ? "dn" : "flat"}">%${nf(Math.abs(v), 2)}</span>`;
+const biasCls = b => !b ? "b-flat" : b.includes("YUKARI") ? "b-up" : b.includes("AŞAĞI") ? "b-dn" : "b-flat";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtTime = ts => new Date(ts * 1000).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+function renderTiles() {
+  const el = document.getElementById("tiles");
+  el.innerHTML = ASSETS.map(a => {
+    const x = state.assets[a];
+    if (!x) return `<div class="card tile"><div class="name">${a}</div><div class="muted">veri bekleniyor…</div></div>`;
+    const d1 = x.tf && x.tf["1g"];
+    return `<div class="card tile ${a === cur ? "active" : ""}" data-a="${a}">
+      <div class="name"><span>${esc(x.name)}</span><span class="bias ${biasCls(d1 && d1.bias)}" title="${esc(d1 ? d1.bias_text : "")}">Günlük ${esc(d1 ? d1.bias : "—")}${d1 ? ` ${d1.votes_up}/${d1.votes_n}` : ""}</span></div>
+      <div class="price">${x.unit}${nf(x.price, x.dec)}</div>
+      <div class="chg"><span>1s ${pct(x.chg_1h)}</span><span>24s ${pct(x.chg_24h)}</span><span>7g ${pct(x.chg_7d)}</span><span>30g ${pct(x.chg_30d)}</span></div>
+      <div class="chg" style="margin-top:4px"><span class="muted">Günlük ATR %${nf(x.atr_d_pct, 2)} · Günlük SuperTrend ${x.st_daily > 0 ? "▲ yukarı" : x.st_daily < 0 ? "▼ aşağı" : "—"}${x.live ? "" : " · ⚠ anlık fiyat yok, son kapanış"}</span></div>
+      ${x.crawl ? `<div class="chg"><span class="muted">Kayış: 30 günlük ort. günlük %${nf(x.crawl.avg_daily_pct, 3)} · bugün %${nf(x.crawl.today_pct, 2)}${x.crawl.z != null ? ` (${nf(x.crawl.z, 1)}σ)` : ""}</span></div>` : ""}
+    </div>`;
+  }).join("");
+  el.querySelectorAll(".tile[data-a]").forEach(t => t.onclick = () => { cur = t.dataset.a; localStorage.setItem("goldAsset", cur); lastBar = null; renderAll(); loadChart(); });
+}
+
+function renderScen() {
+  const x = state.assets[cur]; if (!x) return;
+  const sc = x.scenarios || {};
+  document.getElementById("scen").innerHTML = (sc.items || []).map(i => `<div class="scen ${i.side}"><b>${esc(i.title)}</b>${esc(i.text)}</div>`).join("");
+  const m = document.getElementById("alarmMeter");
+  if (sc.up_trigger && sc.down_trigger) {
+    const lo = sc.down_trigger, hi = sc.up_trigger, p = Math.min(Math.max((x.price - lo) / (hi - lo), 0), 1) * 100;
+    m.innerHTML = `<div class="sec" style="font-size:11px">Sessiz bölgede konum (sol = aşağı eşik, sağ = yukarı eşik)</div>
+      <div class="meter"><div class="pos" style="left:calc(${p}% - 1px)"></div></div>
+      <div class="meter lbl" style="background:none;height:auto"><span>${x.unit}${nf(lo, x.dec)}</span><span>${x.unit}${nf(x.price, x.dec)}</span><span>${x.unit}${nf(hi, x.dec)}</span></div>`;
+  } else m.innerHTML = "";
+  const L = x.levels || {}, rows = [];
+  [...(L.resistance || [])].reverse().forEach(r => rows.push(["Direnç", r]));
+  rows.push(["Fiyat", { price: x.price, now: true }]);
+  (L.support || []).forEach(s => rows.push(["Destek", s]));
+  document.getElementById("lvTable").innerHTML = `<tr><th>Tür</th><th class="num">Seviye</th><th class="num">Uzaklık</th><th class="num">ATR</th><th>Kaynak</th></tr>` +
+    rows.map(([k, r]) => r.now
+      ? `<tr><td><b>▶ Şimdi</b></td><td class="num"><b>${nf(r.price, x.dec)}</b></td><td></td><td></td><td></td></tr>`
+      : `<tr><td>${k}${r.major ? " <b>(ana)</b>" : ""}</td><td class="num">${nf(r.price, x.dec)}</td><td class="num">${r.dist_pct > 0 ? "+" : ""}${nf(r.dist_pct, 2)}%</td><td class="num">${nf(r.dist_atr, 1)}</td><td class="muted">${r.touches} temas · ${esc((r.src || []).slice(0, 2).join(", "))}</td></tr>`).join("");
+}
+
+function renderTf() {
+  const x = state.assets[cur]; if (!x) return;
+  const t = x.tf || {}, cols = [["1s", "1 saat"], ["4s", "4 saat"], ["1g", "Günlük"]];
+  const row = (lbl, f) => `<tr><td class="sec">${lbl}</td>${cols.map(([k]) => `<td class="num">${t[k] ? f(t[k]) : "—"}</td>`).join("")}</tr>`;
+  document.getElementById("tfTable").innerHTML = `<tr><th></th>${cols.map(c => `<th class="num">${c[1]}</th>`).join("")}</tr>` +
+    row("Görünüm", v => `<span class="bias ${biasCls(v.bias)}">${esc(v.bias)}</span>`) +
+    row("Trend oyları (yukarı / aşağı)", v => `${v.votes_up} / ${v.votes_down} (toplam ${v.votes_n})`) +
+    row("RSI(14)", v => nf(v.rsi, 1)) +
+    row("MACD hist.", v => `${v.macd_hist > 0 ? "▲" : "▼"} ${nf(v.macd_hist, x.dec)}`) +
+    row("ADX / +DI / −DI", v => `${nf(v.adx, 0)} / ${nf(v.pdi, 0)} / ${nf(v.ndi, 0)}`) +
+    row("Stokastik %K/%D", v => `${nf(v.stoch_k, 0)} / ${nf(v.stoch_d, 0)}`) +
+    row("Bollinger %B · genişlik", v => `${nf(v.bb_pctb, 2)} · %${nf(v.bb_width, 2)}`) +
+    row("EMA20 / 50", v => `${nf(v.ema20, x.dec)} / ${nf(v.ema50, x.dec)}`) +
+    row("EMA200", v => nf(v.ema200, x.dec)) +
+    row("SuperTrend", v => v.supertrend > 0 ? "▲ yukarı" : "▼ aşağı");
+  document.getElementById("tfNotes").innerHTML = cols.map(([k, l]) => t[k] && t[k].notes.length ? `<div><b>${l}:</b> ${t[k].notes.map(esc).join(" · ")}</div>` : "").join("");
+}
+
+function renderFeed() {
+  const evs = state.alerts || [];
+  document.getElementById("feed").innerHTML = evs.length ? evs.map(e => `<div class="ev">
+      <div><b>${esc(e.asset_name)}</b> — ${e.kind.includes("UP") || e.kind === "GOLDEN" ? "▲" : "▼"} ${esc(e.kind_tr)}
+        <span class="route ${e.route === "telegram" ? "telegram" : ""}">${e.route === "telegram" ? (e.sent ? "Telegram'a gitti" : "Telegram bekliyor") : e.route === "panel" ? "yalnız panel" : e.route === "gönderilemedi" ? "⚠ gönderilemedi" : "bastırıldı"}</span></div>
+      <div class="sec">${nf(e.price, e.dec)} · ${esc(e.detail)}${e.reason ? ` <span class="muted">(${esc(e.reason)})</span>` : ""}</div>
+      <div class="t">${fmtTime(e.t)}</div></div>`).join("")
+    : `<div class="muted">Bot açıldığından beri bildirim yok. Sessizlik = fiyat eşiklerin içinde demek.</div>`;
+}
+
+function renderSide() {
+  const d = state.decomp;
+  document.getElementById("decomp").innerHTML = d
+    ? `<div><b>24 saat:</b> ons ${pct(d.ons_pct)} + kur ${pct(d.kur_pct)} ≈ gram ${pct(d.gram_pct)}</div><div class="muted">Gramı bugün süren: <b>${d.driver}</b></div>` : "";
+  const m = state.macro || {}, rows = [];
+  for (const k of ["gc", "dxy", "tnx"]) if (m[k]) rows.push(`<span>${esc(m[k].name)}</span><span>${nf(m[k].value, k === "tnx" ? 3 : 2)} ${pct(m[k].chg_pct)}</span>`);
+  if (state.paxg_spot_pct != null) rows.push(`<span>PAXG − spot (gold-api)${state.paxg_warn ? " ⚠ veri uyarısı" : ""}</span><span>%${nf(state.paxg_spot_pct, 2)}</span>`);
+  if (state.basis_pct != null) rows.push(`<span title="Vadeli kontrat taşıma maliyeti (contango); PAXG hatası değildir">COMEX vadeli − PAXG (taşıma maliyeti)</span><span>%${nf(state.basis_pct, 2)}</span>`);
+  const gm = state.gram_market;
+  if (gm) rows.push(`<span>Piyasa gram alış / satış · has</span><span>₺${nf(gm.buy, 2)} / ₺${nf(gm.sell, 2)} · ₺${nf(gm.has_sell, 2)}</span>`,
+                    `<span>Piyasa gram − teorik</span><span>%${nf(gm.vs_theory_pct, 2)}</span>`);
+  if (state.usdt_premium_pct != null) rows.push(`<span>USDT/TRY − USD/TRY primi</span><span>%${nf(state.usdt_premium_pct, 2)}</span>`);
+  document.getElementById("macro").innerHTML = rows.join("");
+  document.getElementById("news").innerHTML = (state.news || []).slice(0, 14).map(n =>
+    `<li><a href="${esc(safeUrl(n.link))}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a> <span class="muted">${n.lang}${n.ts ? " · " + fmtTime(n.ts) : ""}</span></li>`).join("") || `<li class="muted">Başlık alınamadı.</li>`;
+  const p = state.params || {};
+  document.getElementById("rules").innerHTML = `
+    <div><b>Telegram'a giden (kademe 1):</b> ${p.range_days} işlem günlük tepe/dip ±${p.buf_atr}×günlük ATR tampon ${p.confirm_bars} saatlik kapanışla aşılırsa; günlük SuperTrend dönüşü (seans kapanışı New York 17:00 = TR 00:00 yaz / 01:00 kış); 1 saatte ≥${p.shock_z}× oynaklık şoku; günlük EMA50/200 kesişimi. 24 saatte en fazla ${p.daily_cap} mesaj; TR ${p.night_tr ? p.night_tr[0] : 0}:00–${p.night_tr ? p.night_tr[1] : 8}:00 arası şok dışı mesajlar sessiz bildirimle gelir.</div>
+    <div style="margin-top:4px"><b>Yalnız panel (kademe 2):</b> ara seviye kırılımları, 4 saatlik SuperTrend dönüşü.</div>
+    <div style="margin-top:4px"><b>Gürültü kalkanları:</b> kırılım bekleme ${p.cooldown_h ? p.cooldown_h.BREAK : "?"} sa, trend ${p.cooldown_h ? p.cooldown_h.TREND : "?"} sa; gram, ons/kur aynı olayı bildirdiyse susar; hafta sonu (spot kapalı) yalnız şok; kur şoku Binance USDTTRY ile teyit edilir.</div>
+    <div style="margin-top:4px"><b>Backtest (PAXG 2020–2026, kur/gram 2024–2026):</b> ort. ≈2,2 Telegram mesajı/hafta (medyan 2, en kötü hafta 10, en kötü gün 3); ons 20G kırılımının 12 saatte geri dönme oranı ≈%20. Kırılım sonrası yönde devam iki yarıda tutarsız → <u>öngörü kanıtı yok</u>; bu bir bildirim sistemidir, al/sat sinyali değildir.</div>
+    <div style="margin-top:4px"><b>Telegram:</b> ${state.sent_count || 0} gönderildi${state.failed_count ? `, <b>${state.failed_count} gönderilemedi</b>` : ""} (bu oturum).</div>`;
+  const errs = Object.entries(state.errors || {});
+  document.getElementById("errs").innerHTML = errs.length ? `<div class="err" style="margin-top:8px">Kaynak uyarıları: ${errs.map(([k, v]) => esc(k + ": " + String(v).slice(0, 80))).join(" · ")}</div>` : "";
+}
+
+function renderHeader() {
+  const age = (Date.now() / 1000 - state.ts);
+  const live = document.getElementById("live");
+  live.className = "badge " + (age < 120 ? "live" : "stale");
+  live.textContent = age < 120 ? `canlı · ${new Date(state.ts * 1000).toLocaleTimeString("tr-TR")}` : `veri ${Math.round(age / 60)} dk eski`;
+  const sp = document.getElementById("spot");
+  sp.textContent = state.spot_closed ? "Spot altın/forex KAPALI (hafta sonu) — PAXG ince likidite" : "Spot piyasa açık";
+  sp.className = "badge" + (state.spot_closed ? " warn" : "");
+  document.getElementById("src").textContent = `Ons: Binance PAXG · Kur: ${state.usdtry_source || "—"} · Gram = ons×kur÷31,1035`;
+  document.getElementById("sent").textContent = `Telegram: ${state.sent_count || 0} mesaj (bu oturum)`;
+  document.getElementById("chartTitle").textContent = (state.assets[cur] || {}).name || cur;
+}
+
+function renderAll() { if (!state || !state.ok) return; renderHeader(); renderTiles(); renderScen(); renderTf(); renderFeed(); renderSide(); }
+
+async function loadState() {
+  try {
+    const r = await fetch("/api/gold/state", { cache: "no-store" });
+    const j = await r.json();
+    if (!j.ok) {
+      const errs = Object.entries(j.errors || {}).map(([k, v]) => k + ": " + String(v).slice(0, 60)).join(" · ");
+      document.getElementById("live").textContent = (j.status || "veri bekleniyor…") + (errs ? " — " + errs : "");
+      return;
+    }
+    state = j; renderAll();
+    const x = state.assets[cur];
+    if (series && lastBar && lastBar.asset === cur && lastBar.tf === tf && x && x.live && x.price) {   // anlık fiyatı oluşmakta olan muma işle
+      const step = tf === "1s" ? 3600 : tf === "4s" ? 14400 : 86400;
+      if (Date.now() / 1000 >= lastBar.time + step) {   // mum kapandı: bu mum için YALNIZ BİR KEZ yeniden çek (hafta sonu döngüsü olmasın)
+        if (refetchedFor !== `${cur}|${tf}|${lastBar.time}`) { refetchedFor = `${cur}|${tf}|${lastBar.time}`; loadChart(); }
+        return;
+      }
+      lastBar = { ...lastBar, close: x.price, high: Math.max(lastBar.high, x.price), low: Math.min(lastBar.low, x.price) };
+      series.update({ time: lastBar.time, open: lastBar.open, high: lastBar.high, low: lastBar.low, close: lastBar.close });
+    }
+  } catch (e) { const l = document.getElementById("live"); l.className = "badge stale"; l.textContent = "bağlantı hatası"; }
+}
+
+function ensureChart() {
+  if (chart) return;
+  const el = document.getElementById("chart");
+  chart = LightweightCharts.createChart(el, {
+    layout: { background: { color: "#1a1a19" }, textColor: "#c3c2b7", fontSize: 11 },
+    grid: { vertLines: { color: "#262624" }, horzLines: { color: "#262624" } },
+    rightPriceScale: { borderColor: "#33332f" },
+    timeScale: { borderColor: "#33332f", timeVisible: true, tickMarkFormatter: (t, type) => {
+      const d = new Date((t + TR_OFF) * 1000), p = n => String(n).padStart(2, "0");
+      return type <= 2 ? `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}` : `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; } },
+    crosshair: { mode: 0 }, autoSize: true,
+    localization: { locale: "tr-TR", timeFormatter: t => fmtTime(t) },
+  });
+  series = chart.addCandlestickSeries({ upColor: "#0ca30c", downColor: "#d03b3b", borderUpColor: "#0ca30c", borderDownColor: "#d03b3b", wickUpColor: "#0ca30c", wickDownColor: "#d03b3b" });
+  chart.subscribeCrosshairMove(p => {
+    const o = document.getElementById("ohlc");
+    const d = p && p.seriesData && p.seriesData.get(series);
+    const x = state && state.assets[cur], dec = x ? x.dec : 2;
+    o.innerHTML = d ? `${fmtTime(p.time)} · A ${nf(d.open, dec)} · Y ${nf(d.high, dec)} · D ${nf(d.low, dec)} · K ${nf(d.close, dec)} · ${d.close >= d.open ? "▲" : "▼"} %${nf(Math.abs(d.close / d.open - 1) * 100, 2)}` : "";
+  });
+}
+
+async function loadChart() {
+  ensureChart();
+  const my = ++chartReq, wantA = cur, wantTf = tf;
+  try {
+    const r = await fetch(`/api/gold/chart?asset=${wantA}&tf=${wantTf}`, { cache: "no-store" });
+    const j = await r.json();
+    if (my !== chartReq || wantA !== cur || wantTf !== tf) return;   // eski istek: yok say
+    if (!j.ok) return;
+    const dec = (state && state.assets[cur]) ? state.assets[cur].dec : 2;
+    series.applyOptions({ priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) } });
+    series.setData(j.bars);
+    lastBar = j.bars.length ? { ...j.bars[j.bars.length - 1], asset: wantA, tf: wantTf } : null;
+    priceLines.forEach(l => series.removePriceLine(l)); priceLines = [];
+    const last = j.bars.length ? j.bars[j.bars.length - 1].close : 0;
+    const lo = Math.min(...j.bars.map(b => b.low)), hi = Math.max(...j.bars.map(b => b.high));
+    j.levels.filter(l => l.price >= lo * 0.98 && l.price <= hi * 1.02).forEach(l => {
+      const res = l.price > last;
+      priceLines.push(series.createPriceLine({ price: l.price, color: res ? "#d03b3b" : "#0ca30c", lineWidth: l.major ? 2 : 1,
+        lineStyle: 2, axisLabelVisible: l.major, title: l.major ? (res ? "20G tepe" : "20G dip") : "" }));
+    });
+    if (j.up_trigger) priceLines.push(series.createPriceLine({ price: j.up_trigger, color: "#fab219", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "▲ Telegram" }));
+    if (j.down_trigger) priceLines.push(series.createPriceLine({ price: j.down_trigger, color: "#fab219", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "▼ Telegram" }));
+    const times = j.bars.map(b => b.time), t0 = times.length ? times[0] : 0;
+    const barOf = t => { let lo = 0, hi = times.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (times[m] <= t) lo = m; else hi = m - 1; } return times[lo]; };
+    const markers = j.markers.filter(m => m.time >= t0).map(m => {
+      const up = m.kind.includes("UP") || m.kind === "GOLDEN";
+      return { time: barOf(m.time), position: up ? "belowBar" : "aboveBar", color: m.route === "telegram" ? "#fab219" : "#8f8e86",
+        shape: up ? "arrowUp" : "arrowDown", size: 1.2, text: m.route === "telegram" ? m.kind.replace("_UP", "").replace("_DOWN", "") : "" };
+    }).sort((a, b) => a.time - b.time);
+    series.setMarkers(markers);
+  } catch (e) { console.warn("grafik", e); }
+}
+
+document.querySelectorAll("#tfBtns button").forEach(b => {
+  b.classList.toggle("on", b.dataset.tf === tf);
+  b.onclick = () => { tf = b.dataset.tf; lastBar = null; localStorage.setItem("goldTf", tf); document.querySelectorAll("#tfBtns button").forEach(x => x.classList.toggle("on", x === b)); loadChart(); };
+});
+
+loadState().then(loadChart);
+setInterval(loadState, 15000);
+setInterval(loadChart, 60000);
+</script>
+</body>
+</html>

@@ -1444,6 +1444,9 @@
             <button class="btn-compact" style="border-color: rgba(139,92,246,0.4); color: #c4b5fd; background: rgba(139,92,246,0.08);" id="btnDarwinArena" onclick="openDarwinArenaModal()">
                 <span>⚔️</span> Darwin Arenası: Top-4 Ligi
             </button>
+            <button class="btn-compact" id="btnGoldDesk" style="border-color: rgba(234,179,8,0.45); color: #fde047; background: rgba(234,179,8,0.08); font-variant-numeric: tabular-nums;" onclick="openGoldModal()" title="Altın Masası: ons / gram / dolar-TL canlı izleme — tıkla">
+                <span>🟡</span> <span id="goldTickerText">Altın Masası: yükleniyor…</span>
+            </button>
             <button class="btn-compact" style="border-color: rgba(255,255,255,0.15); color: #cbd5e1;" onclick="calibrateEngine()">
                 <span>🔄</span> Kalibre Et
             </button>
@@ -2771,6 +2774,22 @@
         </div>
     </div>
 
+    <!-- MODAL: ALTIN MASASI (ons / gram / dolar-TL; /gold sayfası panel içinde) -->
+    <div class="modal-overlay" id="goldModal">
+        <div class="modal-box" style="max-width: 96vw; width: 96vw; height: 92vh; max-height: 92vh;">
+            <div class="modal-header">
+                <div class="modal-title">🟡 Altın Masası — Ons · Gram · Dolar/TL (canlı)</div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <button class="btn-compact" onclick="window.open('/gold', '_blank')" title="Ayrı sekmede aç">↗ Yeni sekme</button>
+                    <button class="modal-close-btn" onclick="closeModal('goldModal')">&times;</button>
+                </div>
+            </div>
+            <div style="flex:1; min-height:0;">
+                <iframe id="goldFrame" title="Altın Masası" style="width:100%; height:100%; border:0; border-radius: 0 0 12px 12px; background:#121211;"></iframe>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: KÜMÜLATİF PERFORMANS METRİKLERİ -->
     <div class="modal-overlay" id="perfModal">
         <div class="modal-box">
@@ -3149,6 +3168,33 @@
             const m = document.getElementById(id);
             if (m) m.classList.remove('active');
         }
+
+        // --- ALTIN MASASI: üst şeritte canlı fiyat + panel içi pencere (iframe ilk açılışta yüklenir) ---
+        window.openGoldModal = function() {
+            const f = document.getElementById('goldFrame');
+            if (f && !f.src) f.src = '/gold';
+            openModal('goldModal');
+        };
+        async function refreshGoldTicker() {
+            const el = document.getElementById('goldTickerText');
+            if (!el) return;
+            try {
+                const r = await fetch('/api/gold/ticker', { cache: 'no-store' });
+                const j = await r.json();
+                if (!j.ok) { el.textContent = 'Altın Masası: ' + (j.status || 'veri bekleniyor…'); return; }
+                const f = (v, d) => v == null ? '—' : Number(v).toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+                const ch = v => v == null ? '' : ` ${v >= 0 ? '▲' : '▼'}%${f(Math.abs(v), 2)}`;
+                const a = j.assets || {};
+                const part = (k, lbl, unit, d) => a[k] ? `${lbl} ${unit}${f(a[k].price, d)}${ch(a[k].chg_24h)}` : '';
+                let txt = [part('XAU', 'ONS', '$', 2), part('GRAM', 'GRAM', '₺', 2), part('USDTRY', 'USD/TRY', '₺', 4)].filter(Boolean).join(' · ');
+                if (j.last_alert) txt += ` · 🔔 ${j.last_alert}`;
+                el.textContent = txt;
+                const b = document.getElementById('btnGoldDesk');
+                if (b) b.title = `Altın Masası (24 saat değişim) — ${j.spot_closed ? 'spot piyasa kapalı (hafta sonu)' : 'spot açık'} · güncelleme ${new Date(j.ts * 1000).toLocaleTimeString('tr-TR')} — tıkla`;
+            } catch (e) { el.textContent = 'Altın Masası: bağlantı hatası'; }
+        }
+        refreshGoldTicker();
+        setInterval(refreshGoldTicker, 15000);
         window.addEventListener('click', (e) => {
             if (e.target.classList.contains('modal-overlay')) {
                 e.target.classList.remove('active');
