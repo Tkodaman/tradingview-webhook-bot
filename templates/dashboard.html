@@ -3195,6 +3195,26 @@
         }
         refreshGoldTicker();
         setInterval(refreshGoldTicker, 15000);
+
+        // --- A1 satır rozetleri: borsadaki KULLANICI emri (elle girilen TP) + botun bekleyen kapatması (29 Eki) ---
+        function posFlagsHtml(p, cs) {
+            const out = [];
+            const n = v => Number(v).toLocaleString('tr-TR', { maximumFractionDigits: 6 });
+            const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            (p.exchange_orders || []).forEach(o => {
+                const pct = p.current_price > 0 ? ((o.price / p.current_price - 1) * 100) : null;
+                out.push(`<span title="Borsada senin girdiğin emir (bot dokunmaz). Dolarsa coinler bu fiyattan satılır." style="display:inline-block; margin-top:3px; font-size:9px; font-weight:700; background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.4); padding:2px 5px; border-radius:4px;">🔒 BORSADA ${o.side === 'SELL' ? 'SATIŞ (TP)' : 'ALIŞ'} EMRİN: ${cs}${n(o.price)} × ${n(o.qty)}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}</span>`);
+            });
+            if (p.status === 'PENDING_CLOSE') {
+                const why = String(p.pending_close_reason || '').replace('CLOSED_', '').replace('TRAILING', 'İZ SÜREN STOP').replace('SL', 'ZARAR KES');
+                const locked = String(p.close_error || '').toLowerCase().includes('kilitli');
+                out.push(`<span title="${esc(p.close_error || '')}" style="display:inline-block; margin-top:3px; font-size:9px; font-weight:700; background:rgba(248,113,113,0.15); color:#fca5a5; border:1px solid rgba(248,113,113,0.45); padding:2px 5px; border-radius:4px;">⏳ BOT SATMAK İSTİYOR (${esc(why || 'kapatma')})${locked ? ' — coinler emrinde kilitli, satamıyor' : ''}</span>`);
+            }
+            if (p.entry_estimated) {
+                out.push(`<span title="Binance TR spot bakiyesi alış maliyetini vermiyor; giriş, bot varlığı gördüğü andaki fiyattır. Kâr/zarar yaklaşıktır." style="display:inline-block; margin-top:3px; font-size:9px; color:#94a3b8; border:1px dashed rgba(148,163,184,0.4); padding:1px 4px; border-radius:4px;">≈ giriş tahmini</span>`);
+            }
+            return out.join(' ');
+        }
         window.addEventListener('click', (e) => {
             if (e.target.classList.contains('modal-overlay')) {
                 e.target.classList.remove('active');
@@ -3670,6 +3690,7 @@
                                         ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : p.source === 'BINANCE_TR_SYNC' ? `<span title="Borsada elle alındı; bot sahiplenip SL/TP ile yönetiyor" style="font-size:9px; background:rgba(245,158,11,0.2); color:#fbbf24; padding:2px 4px; border-radius:4px;">ELLE · BOT YÖNETİR</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
                                     </div>
                                     <div style="font-size:10px; color:var(--text-muted); margin-top:2px;">${p.id.substring(0, 15)}...</div>
+                                    <div id="posFlags-${p.symbol}">${posFlagsHtml(p, currSym)}</div>
                                 </div>
                             </div>
                         </td>
@@ -3730,6 +3751,9 @@
                         tbody.appendChild(tr);
                     } else {
                         // MEVCUT POZİSYON: Sadece değişen hücreleri güncelle (BLINK YOK!)
+                        // 0. Durum rozetleri (borsadaki kullanıcı emri / bot kapatma bekliyor)
+                        const flagsEl = document.getElementById('posFlags-' + p.symbol);
+                        if (flagsEl) flagsEl.innerHTML = posFlagsHtml(p, currSym);
                         // 1. Broker hücresi
                         const brokerEl = document.getElementById('posBroker-' + p.symbol);
                         if (brokerEl) {

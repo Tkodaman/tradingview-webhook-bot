@@ -137,7 +137,8 @@ async def live_data_broadcaster(live_trade_manager: LiveTradeManager):
                 alpaca_comm = sum(float(t.get("alpaca_commission", 0.0) or 0.0) for t in live_trade_manager.trade_history if t.get("market") != "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
                 from core.config import settings
                 binance_budget_limit = float(getattr(settings, "crypto_paper_budget", 1600.0)) + crypto_realized - crypto_comm
-                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in positions_for_dashboard if p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT")))
+                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in positions_for_dashboard
+                                      if p.get("status", "OPEN") == "OPEN" and (p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT"))))
                 binance_cash = max(0.0, round(binance_budget_limit - crypto_invested, 2))
 
                 try:

@@ -72,6 +72,39 @@ def _attach_backup_stops(active_list):
         pass
 
 
+def _shown(p) -> bool:
+    """Panelde listelenir mi? OPEN her zaman; PENDING_CLOSE yalnız GERÇEK (kâğıt değil) pozisyonda — borsada satılamayıp bekleyen
+    varlık (örn. coinler kullanıcının kendi limit satış emrinde kilitli) panelden kaybolmasın (29 Eki: RENDER/ALGO/ICP görünmüyordu)."""
+    return p.status == "OPEN" or (p.status == "PENDING_CLOSE" and not getattr(p, "is_paper", False))
+
+
+_orders_cache: dict = {}
+
+
+def _tr_open_orders(symbol: str, ttl: float = 60.0) -> list:
+    """Binance TR'deki açık emirler (kullanıcının elle girdiği TP dahil). SALT OKUMA, sembol başına 60 sn önbellek."""
+    sym = str(symbol).upper()
+    hit = _orders_cache.get(sym)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    out = []
+    try:
+        from services.broker.factory import get_broker
+        b = get_broker("BINANCE")
+        cl = getattr(b, "client", None)
+        if cl is not None and hasattr(cl, "get_open_orders") and getattr(b, "is_tr", False):
+            for o in cl.get_open_orders(sym) or []:
+                out.append({"side": "SELL" if str(o.get("side")) == "1" else "BUY", "type": "LIMIT" if str(o.get("type")) == "1" else str(o.get("type")),
+                            "price": float(o.get("price") or 0), "qty": float(o.get("origQty") or 0),
+                            "filled": float(o.get("executedQty") or 0), "created": int(o.get("createTime") or 0) // 1000})
+    except Exception as e:
+        logger.warning(f"[TR AÇIK EMİR] {sym} okunamadı: {e}")
+        if hit:
+            return hit[1]
+    _orders_cache[sym] = (time.time(), out)
+    return out
+
+
 @router.get("/active")
 def get_active_positions():
     """
@@ -125,7 +158,7 @@ def get_active_positions():
                         
                         crypto_syms = []
                         for p in live_trade_manager.positions.values():
-                            if p.status == "OPEN" and p.market == "CRYPTO":
+                            if _shown(p) and p.market == "CRYPTO":
                                 crypto_syms.append(p.symbol.replace("BINANCE:", "").replace("CRYPTO:", ""))
                         
                         if crypto_syms:
@@ -153,7 +186,7 @@ def get_active_positions():
                     # Ayrıca Alpaca'da aynı sembol var diye Binance (CRYPTO) pozisyonunu gizleme.
                     is_alpaca_overlap = (lp.market != "CRYPTO") and (local_sym in alpaca_symbols)
                     is_ghost_stock = (lp.market != "CRYPTO") and api_health.get("alpaca", False) and (local_sym not in alpaca_symbols)
-                    if lp.status == "OPEN" and not is_alpaca_overlap and not is_ghost_stock:
+                    if _shown(lp) and not is_alpaca_overlap and not is_ghost_stock:
                         # Yerel pozisyonu Alpaca formatında hazırla (Paper Trading)
                         is_btr_local = (getattr(settings, "binance_is_tr", False) and lp.market == "CRYPTO") or "binance_tr" in pos_id.lower() or "TRY" in local_sym
                         local_p = {
@@ -167,7 +200,8 @@ def get_active_positions():
                             "current_price": str(lp.current_price or lp.entry_price),
                             "market_value": str(lp.nominal_value),
                             "unrealized_pl": str(lp.unrealized_pnl),
-                            "unrealized_plpc": str(lp.unrealized_pnl_pct / 100.0)
+                            "unrealized_plpc": str(lp.unrealized_pnl_pct / 100.0),
+                            "_lp_id": lp.id,   # aşağıda kayıtla id üzerinden eşleşsin (PENDING_CLOSE için hayalet OPEN kopya üretilmesin)
                         }
                         raw_positions.append(local_p)
                 
@@ -183,8 +217,8 @@ def get_active_positions():
                     # We match if local symbol ends with tv_sym or matches sym.
                     clean_sym = sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
                     clean_tv_sym = tv_sym.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
-                    local_pos = None
-                    for lp in live_trade_manager.positions.values():
+                    local_pos = live_trade_manager.positions.get(p.get("_lp_id")) if p.get("_lp_id") else None
+                    for lp in ([] if local_pos is not None else live_trade_manager.positions.values()):
                         if lp.status == "OPEN":
                             clean_lp = lp.symbol.upper().replace("BINANCE:", "").replace("CRYPTO:", "")
                             if clean_lp in [clean_sym, clean_tv_sym]:
@@ -376,7 +410,11 @@ def get_active_positions():
                         "unrealized_pnl": float(real_pnl if tv_price > 0 else (p.get("unrealized_pl") or 0.0)),
                         "unrealized_pnl_pct": float(real_pnl_pct if tv_price > 0 else float(p.get("unrealized_plpc") or 0.0) * 100),
                         "opened_at": opened_at_val,
-                        "status": "OPEN",
+                        "status": (local_pos.status if local_pos is not None else "OPEN"),
+                        "pending_close_reason": getattr(local_pos, "pending_close_reason", "") if local_pos is not None else "",
+                        "close_error": getattr(local_pos, "close_error", "") if local_pos is not None else "",
+                        "entry_estimated": bool(getattr(local_pos, "entry_estimated", False)) if local_pos is not None else False,
+                        "exchange_orders": _tr_open_orders(sym) if (is_binance_tr and not is_paper_pos) else [],
                         "session_badge": session_badge,
                         "is_manual": getattr(local_pos, "is_manual", (True if local_pos and hasattr(local_pos, "reason") and local_pos.reason and "MANUAL" in str(local_pos.reason).upper() else False)) if local_pos else False,
                         "source": "MANUEL" if (getattr(local_pos, "is_manual", False) or (local_pos and hasattr(local_pos, "reason") and local_pos.reason and "MANUAL" in str(local_pos.reason).upper())) else getattr(local_pos, "source", "OTONOM"),
@@ -395,7 +433,8 @@ def get_active_positions():
                 alpaca_comm = sum(float(t.get("alpaca_commission", 0.0) or 0.0) for t in live_trade_manager.trade_history if t.get("market") != "CRYPTO" and t.get("reason") not in ["CLOSED_OFFLINE_SYNC", "SIMULATION_CLOSE"])
                 
                 binance_budget_limit = float(getattr(settings, "crypto_paper_budget", 1600.0)) + crypto_realized - crypto_comm
-                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in active_list if p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT")))
+                crypto_invested = sum(float(p.get("nominal_value", 0.0) or 0.0) for p in active_list
+                                      if p.get("status", "OPEN") == "OPEN" and (p.get("market") == "CRYPTO" or (p.get("symbol", "").endswith("USDT"))))
                 binance_cash = max(0.0, round(binance_budget_limit - crypto_invested, 2))
                 
                 _attach_backup_stops(active_list)
