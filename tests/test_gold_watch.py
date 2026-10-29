@@ -386,3 +386,72 @@ def test_ticker_light_and_not_ok_before_data():
     tk = w.ticker()
     assert tk["ok"] and set(tk["assets"]) == {"XAU"} and "YUKARI KIRILIM" in tk["last_alert"]
     assert len(__import__("json").dumps(tk)) < 1000
+
+
+# ----------------------------------------------------------------------------- uzun vade (haftalık / aylık)
+def daily_bars(closes, t0):
+    c = np.asarray(closes, float)
+    ts = (t0 + np.arange(len(c)) * gw.D1).astype(np.int64)
+    return {"ts": ts, "o": c, "h": c * 1.01, "l": c * 0.99, "c": c}
+
+
+def test_resample_weekly_monday_aligned():
+    import calendar
+    mon = calendar.timegm((2026, 10, 5, 4, 0, 0))                 # Pazartesi 04:00 UTC (Yahoo günlük zamanı)
+    w = gw.resample_weekly(daily_bars(np.arange(1, 15), mon))      # 14 gün -> 2 hafta
+    assert len(w["ts"]) == 2
+    assert time.gmtime(int(w["ts"][0])).tm_wday == 0 and w["c"][0] == 7 and w["h"][1] == pytest.approx(14 * 1.01)
+
+
+def test_month_keys_and_align_prev():
+    import calendar
+    ts = np.array([calendar.timegm((2026, 9, 1, 4, 0, 0)), calendar.timegm((2026, 10, 1, 4, 0, 0))])
+    assert list(gw.month_keys(ts)) == [2026 * 12 + 8, 2026 * 12 + 9]
+    got = gw.align_prev(np.array([5, 15, 25]), np.array([10, 20]), np.array([1.0, 2.0]))
+    assert np.isnan(got[0]) and list(got[1:]) == [1.0, 2.0]          # ileriye bakmaz
+
+
+def test_long_levels_use_completed_bars():
+    w = daily_bars(list(range(1, 61)) + [500], 0)                    # son mum oluşmakta (500) -> 52 hafta/geçen hafta'ya girmez
+    m = daily_bars([10, 30, 20, 25], 0)
+    lv = gw.long_levels(w, m)
+    assert lv["w52"]["high"] == pytest.approx(60 * 1.01) and lv["prev_week"]["close"] == 60
+    assert lv["ath"]["price"] == pytest.approx(30 * 1.01) and lv["prev_month"]["close"] == 20
+
+
+def test_refresh_long_scales_comex_to_paxg(monkeypatch):
+    import calendar
+    t0 = calendar.timegm((2017, 1, 2, 4, 0, 0))
+    n = 24 * 0 + 2600
+    gc_d = daily_bars(np.linspace(1200, 4000, n), t0)
+    m0 = calendar.timegm((2005, 1, 1, 4, 0, 0))
+    gc_m = {k: v for k, v in daily_bars(np.linspace(400, 4000, 260), m0).items()}
+    gc_m["ts"] = np.array([calendar.timegm((2005 + i // 12, i % 12 + 1, 1, 4, 0, 0)) for i in range(260)], dtype=np.int64)
+    ut_d = daily_bars(np.linspace(3, 50, n), t0)
+    ut_m = dict(gc_m, c=np.linspace(1.3, 50, 260), o=np.linspace(1.3, 50, 260), h=np.linspace(1.3, 50, 260), l=np.linspace(1.3, 50, 260))
+    data = {("GC=F", "1d"): gc_d, ("GC=F", "1mo"): gc_m, ("TRY=X", "1d"): ut_d, ("TRY=X", "1mo"): ut_m}
+    monkeypatch.setattr(gw, "fetch_yahoo", lambda sym, iv, rng, get=None: (data[(sym, iv)], {}))
+    w = gw.GoldWatch(sender=lambda m: None)
+    last = gc_d["ts"][-1]
+    hours = np.arange(last - 80 * gw.D1, last + gw.D1, gw.H1, dtype=np.int64)
+    w.raw["XAU"] = {"ts": hours, "o": None, "h": None, "l": None, "c": np.interp(hours, gc_d["ts"], gc_d["c"]) * 0.997}
+    w._refresh_long()
+    assert w.long_basis == pytest.approx(0.997, rel=1e-3)                 # vadeli -> spot ölçeği
+    x = w.long_an["XAU"]
+    assert x["tf"]["1hf"] and x["tf"]["1ay"] and x["weeks"] > 300 and x["months"] == 260
+    assert x["levels"]["ath"]["price"] == pytest.approx(4000 * 1.01 * 0.997, rel=1e-3)
+    g = w.long_an["GRAM"]["chart"]["1hf"][-1]["close"]
+    assert g == pytest.approx(4000 * 0.997 * 50 / gw.GRAM_PER_OZ, rel=1e-3)
+    ch = w.chart("XAU", "1ay")
+    assert ch["ok"] is False or ch["long"]                                  # snapshot kurulmadan da çökmez
+
+
+def test_merge_monthly_collapses_live_duplicate_row():
+    import calendar
+    ts = np.array([calendar.timegm((2026, 9, 1, 4, 0, 0)), calendar.timegm((2026, 10, 1, 4, 0, 0)),
+                   calendar.timegm((2026, 10, 29, 15, 11, 0))], dtype=np.int64)       # Yahoo: son satır 'şu an' zamanlı
+    b = {"ts": ts, "o": np.array([1.0, 2.0, 2.5]), "h": np.array([3.0, 4.0, 5.0]), "l": np.array([0.5, 1.5, 1.0]), "c": np.array([2.0, 2.4, 2.6])}
+    m = gw.merge_monthly(b)
+    assert len(m["ts"]) == 2 and m["o"][1] == 2.0 and m["h"][1] == 5.0 and m["l"][1] == 1.0 and m["c"][1] == 2.6
+    lv = gw.long_levels(gw.resample_weekly(daily_bars(np.arange(1, 30), int(ts[0]))), m)
+    assert lv["prev_month"]["high"] == 3.0                                             # geçen ay = Eylül, Ekim değil

@@ -68,7 +68,7 @@
   .err { color: var(--serious); font-size: 11px; }
   .meter { height: 6px; background: var(--surface-2); border-radius: 3px; position: relative; margin: 6px 0 2px; }
   .meter .pos { position: absolute; top: -4px; width: 2px; height: 14px; background: var(--text-primary); }
-  .meter .lbl { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-muted); }
+  .mlbl { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; margin-bottom: 8px; }
 </style>
 </head>
 <body>
@@ -88,7 +88,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
         <h2 id="chartTitle" style="margin:0">Grafik</h2>
         <div class="tf-btns" id="tfBtns">
-          <button data-tf="1s">1 saat</button><button data-tf="4s" class="on">4 saat</button><button data-tf="1g">Günlük</button>
+          <button data-tf="1s">1 saat</button><button data-tf="4s" class="on">4 saat</button><button data-tf="1g">Günlük</button><button data-tf="1hf">Haftalık</button><button data-tf="1ay">Aylık</button>
         </div>
       </div>
       <div id="chart"><div id="ohlc"></div></div>
@@ -106,6 +106,9 @@
       <div id="scen"></div>
       <h2 style="margin-top:12px">Destek / Direnç</h2>
       <table id="lvTable"></table>
+      <h2 style="margin-top:12px">Uzun vade (haftalık / aylık)</h2>
+      <table id="longTable"></table>
+      <div class="note" id="longNote"></div>
       <div class="note">Seviyeler 4 saatlik + günlük fraktal tepe/diplerin ATR toleransıyla kümelenmesinden otomatik çıkar; "temas" = kümeye düşen pivot sayısı.</div>
     </div>
   </section>
@@ -144,7 +147,7 @@
 
 <script>
 const ASSETS = ["XAU", "GRAM", "USDTRY"];
-const TFS = ["1s", "4s", "1g"];
+const TFS = ["1s", "4s", "1g", "1hf", "1ay"];
 let cur = ASSETS.includes(localStorage.getItem("goldAsset")) ? localStorage.getItem("goldAsset") : "XAU";
 let tf = TFS.includes(localStorage.getItem("goldTf")) ? localStorage.getItem("goldTf") : "4s";
 let chartReq = 0, refetchedFor = "";
@@ -184,7 +187,7 @@ function renderScen() {
     const lo = sc.down_trigger, hi = sc.up_trigger, p = Math.min(Math.max((x.price - lo) / (hi - lo), 0), 1) * 100;
     m.innerHTML = `<div class="sec" style="font-size:11px">Sessiz bölgede konum (sol = aşağı eşik, sağ = yukarı eşik)</div>
       <div class="meter"><div class="pos" style="left:calc(${p}% - 1px)"></div></div>
-      <div class="meter lbl" style="background:none;height:auto"><span>${x.unit}${nf(lo, x.dec)}</span><span>${x.unit}${nf(x.price, x.dec)}</span><span>${x.unit}${nf(hi, x.dec)}</span></div>`;
+      <div class="mlbl"><span>${x.unit}${nf(lo, x.dec)}</span><span>${x.unit}${nf(x.price, x.dec)}</span><span>${x.unit}${nf(hi, x.dec)}</span></div>`;
   } else m.innerHTML = "";
   const L = x.levels || {}, rows = [];
   [...(L.resistance || [])].reverse().forEach(r => rows.push(["Direnç", r]));
@@ -196,9 +199,22 @@ function renderScen() {
       : `<tr><td>${k}${r.major ? " <b>(ana)</b>" : ""}</td><td class="num">${nf(r.price, x.dec)}</td><td class="num">${r.dist_pct > 0 ? "+" : ""}${nf(r.dist_pct, 2)}%</td><td class="num">${nf(r.dist_atr, 1)}</td><td class="muted">${r.touches} temas · ${esc((r.src || []).slice(0, 2).join(", "))}</td></tr>`).join("");
 }
 
+function renderLong() {
+  const x = state.assets[cur]; if (!x) return;
+  const L = x.long, t = x.tf || {};
+  const el = document.getElementById("longTable"), note = document.getElementById("longNote");
+  if (!L) { el.innerHTML = '<tr><td class="muted">Haftalık/aylık veri yükleniyor (6 saatte bir yenilenir)…</td></tr>'; note.textContent = ""; return; }
+  const trend = k => t[k] ? `<span class="bias ${biasCls(t[k].bias)}">${esc(t[k].bias)} ${t[k].votes_up}/${t[k].votes_n}</span> · SuperTrend ${t[k].supertrend > 0 ? "▲" : "▼"} · RSI ${nf(t[k].rsi, 0)}` : "—";
+  el.innerHTML = `<tr><td class="sec">Haftalık trend</td><td colspan="2">${trend("1hf")}</td></tr>
+    <tr><td class="sec">Aylık trend</td><td colspan="2">${trend("1ay")}</td></tr>` +
+    L.rows.map(r => `<tr><td class="sec">${esc(r.label)}${r.ts ? ` <span class="muted">(${new Date(r.ts * 1000).toLocaleDateString("tr-TR", { month: "2-digit", year: "numeric" })})</span>` : ""}</td>
+      <td class="num">${x.unit}${nf(r.price, x.dec)}</td><td class="num">${r.dist_pct > 0 ? "+" : ""}${nf(r.dist_pct, 2)}%</td></tr>`).join("");
+  note.textContent = `Kaynak: ${cur === "USDTRY" ? "Yahoo TRY=X" : "COMEX GC=F (vadeli) PAXG'ye ölçekli" + (L.basis_ratio ? ` ×${nf(L.basis_ratio, 4)}` : "")}${cur === "GRAM" ? " × kur ÷ 31,1035" : ""}; ${L.weeks} hafta, ${L.since_month}'den beri ${L.months} ay. Uzun vade yalnız panelde gösterilir, Telegram eşiklerini değiştirmez.`;
+}
+
 function renderTf() {
   const x = state.assets[cur]; if (!x) return;
-  const t = x.tf || {}, cols = [["1s", "1 saat"], ["4s", "4 saat"], ["1g", "Günlük"]];
+  const t = x.tf || {}, cols = [["1s", "1 saat"], ["4s", "4 saat"], ["1g", "Günlük"], ["1hf", "Haftalık"], ["1ay", "Aylık"]];
   const row = (lbl, f) => `<tr><td class="sec">${lbl}</td>${cols.map(([k]) => `<td class="num">${t[k] ? f(t[k]) : "—"}</td>`).join("")}</tr>`;
   document.getElementById("tfTable").innerHTML = `<tr><th></th>${cols.map(c => `<th class="num">${c[1]}</th>`).join("")}</tr>` +
     row("Görünüm", v => `<span class="bias ${biasCls(v.bias)}">${esc(v.bias)}</span>`) +
@@ -263,7 +279,7 @@ function renderHeader() {
   document.getElementById("chartTitle").textContent = (state.assets[cur] || {}).name || cur;
 }
 
-function renderAll() { if (!state || !state.ok) return; renderHeader(); renderTiles(); renderScen(); renderTf(); renderFeed(); renderSide(); }
+function renderAll() { if (!state || !state.ok) return; renderHeader(); renderTiles(); renderScen(); renderLong(); renderTf(); renderFeed(); renderSide(); }
 
 async function loadState() {
   try {
@@ -277,7 +293,7 @@ async function loadState() {
     state = j; renderAll();
     const x = state.assets[cur];
     if (series && lastBar && lastBar.asset === cur && lastBar.tf === tf && x && x.live && x.price) {   // anlık fiyatı oluşmakta olan muma işle
-      const step = tf === "1s" ? 3600 : tf === "4s" ? 14400 : 86400;
+      const step = ({ "1s": 3600, "4s": 14400, "1g": 86400, "1hf": 7 * 86400, "1ay": 31 * 86400 })[tf] || 86400;
       if (Date.now() / 1000 >= lastBar.time + step) {   // mum kapandı: bu mum için YALNIZ BİR KEZ yeniden çek (hafta sonu döngüsü olmasın)
         if (refetchedFor !== `${cur}|${tf}|${lastBar.time}`) { refetchedFor = `${cur}|${tf}|${lastBar.time}`; loadChart(); }
         return;
@@ -297,7 +313,7 @@ function ensureChart() {
     rightPriceScale: { borderColor: "#33332f" },
     timeScale: { borderColor: "#33332f", timeVisible: true, tickMarkFormatter: (t, type) => {
       const d = new Date((t + TR_OFF) * 1000), p = n => String(n).padStart(2, "0");
-      return type <= 2 ? `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}` : `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; } },
+      return type === 0 ? `${d.getUTCFullYear()}` : type === 1 ? `${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}` : type === 2 ? `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}` : `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; } },
     crosshair: { mode: 0 }, autoSize: true,
     localization: { locale: "tr-TR", timeFormatter: t => fmtTime(t) },
   });
@@ -328,7 +344,7 @@ async function loadChart() {
     j.levels.filter(l => l.price >= lo * 0.98 && l.price <= hi * 1.02).forEach(l => {
       const res = l.price > last;
       priceLines.push(series.createPriceLine({ price: l.price, color: res ? "#d03b3b" : "#0ca30c", lineWidth: l.major ? 2 : 1,
-        lineStyle: 2, axisLabelVisible: l.major, title: l.major ? (res ? "20G tepe" : "20G dip") : "" }));
+        lineStyle: 2, axisLabelVisible: j.long ? true : l.major, title: j.long ? (l.label || "") : (l.major ? (res ? "20G tepe" : "20G dip") : "") }));
     });
     if (j.up_trigger) priceLines.push(series.createPriceLine({ price: j.up_trigger, color: "#fab219", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "▲ Telegram" }));
     if (j.down_trigger) priceLines.push(series.createPriceLine({ price: j.down_trigger, color: "#fab219", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "▼ Telegram" }));

@@ -803,6 +803,71 @@ def is_quiet_hour(t: float) -> bool:
 
 
 # =========================================================================== canlı izleyici
+# =========================================================================== uzun vade (haftalık / aylık) — yalnız panel analizi
+W1 = 7 * D1
+LONG_REFRESH_S = 6 * 3600     # Yahoo uzun geçmiş: 6 saatte bir (günlük 10 yıl + aylık 2000'den beri)
+
+
+def resample_weekly(bars: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    """Günlük mumlardan Pazartesi hizalı (UTC) haftalık mumlar."""
+    ts = bars["ts"]
+    if len(ts) == 0:
+        return {"ts": np.array([], dtype=np.int64), **{k: np.array([]) for k in ("o", "h", "l", "c")}}
+    key = ((ts + 3 * D1) // W1) * W1 - 3 * D1        # 1970-01-01 Perşembe -> +3 gün = Pazartesi hizası
+    idx = np.flatnonzero(np.diff(key, prepend=key[0] - 1))
+    ends = np.append(idx[1:], len(ts))
+    return {"ts": key[idx].astype(np.int64), "o": bars["o"][idx], "h": np.maximum.reduceat(bars["h"], idx),
+            "l": np.minimum.reduceat(bars["l"], idx), "c": bars["c"][ends - 1]}
+
+
+def month_keys(ts: np.ndarray) -> np.ndarray:
+    """Yahoo aylık mum zamanı ay başı (borsa saatiyle) -> +12 sa ile UTC ay anahtarı (yıl*12+ay)."""
+    out = np.empty(len(ts), dtype=np.int64)
+    for i, t in enumerate(ts):
+        g = time.gmtime(int(t) + 12 * H1)
+        out[i] = g.tm_year * 12 + g.tm_mon - 1
+    return out
+
+
+def merge_monthly(bars: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    """Yahoo aylık serisinde son satır 'şu an' zamanlı ayrı bir mum olarak gelebiliyor (aynı ayın kopyası): aynı aya düşen satırlar
+    tek muma birleştirilir (açılış ilk, tepe en yüksek, dip en düşük, kapanış son). Aksi halde 'geçen ay' içinde bulunulan ay olurdu."""
+    ts = bars["ts"]
+    if len(ts) == 0:
+        return bars
+    key = month_keys(ts)
+    idx = np.flatnonzero(np.diff(key, prepend=key[0] - 1))
+    ends = np.append(idx[1:], len(ts))
+    return {"ts": ts[idx].astype(np.int64), "o": bars["o"][idx], "h": np.maximum.reduceat(bars["h"], idx),
+            "l": np.minimum.reduceat(bars["l"], idx), "c": bars["c"][ends - 1]}
+
+
+def align_prev(base_ts: np.ndarray, other_ts: np.ndarray, other_c: np.ndarray) -> np.ndarray:
+    """base'in her zamanı için other'ın o ana kadarki son kapanışı (ileri doldurma)."""
+    if len(other_ts) == 0:
+        return np.full(len(base_ts), np.nan)
+    idx = np.searchsorted(other_ts, base_ts, side="right") - 1
+    return np.where(idx >= 0, other_c[np.clip(idx, 0, None)], np.nan)
+
+
+def scale_bars(b: Dict[str, np.ndarray], f) -> Dict[str, np.ndarray]:
+    return {"ts": b["ts"], "o": b["o"] * f, "h": b["h"] * f, "l": b["l"] * f, "c": b["c"] * f}
+
+
+def long_levels(bw: Dict[str, np.ndarray], bm: Dict[str, np.ndarray]) -> Dict[str, Any]:
+    """Uzun vade anahtar seviyeleri (TAMAMLANMIŞ mumlardan; son mum oluşmakta): zirve/dip, 52 hafta, geçen ay/hafta."""
+    out: Dict[str, Any] = {}
+    if len(bm["h"]) >= 2:
+        j = int(np.argmax(bm["h"]))
+        out["ath"] = {"price": float(bm["h"][j]), "ts": int(bm["ts"][j])}
+        out["prev_month"] = {"high": float(bm["h"][-2]), "low": float(bm["l"][-2]), "close": float(bm["c"][-2]), "ts": int(bm["ts"][-2])}
+    if len(bw["h"]) >= 2:
+        wh, wl = bw["h"][max(0, len(bw["h"]) - 53):-1], bw["l"][max(0, len(bw["l"]) - 53):-1]
+        out["w52"] = {"high": float(wh.max()), "low": float(wl.min())}
+        out["prev_week"] = {"high": float(bw["h"][-2]), "low": float(bw["l"][-2]), "close": float(bw["c"][-2]), "ts": int(bw["ts"][-2])}
+    return out
+
+
 def _chart(b: Dict[str, np.ndarray], n: int) -> List[Dict[str, float]]:
     return [{"time": int(t0), "open": round(float(o), 4), "high": round(float(h), 4), "low": round(float(l), 4), "close": round(float(c), 4)}
             for t0, o, h, l, c in zip(b["ts"][-n:], b["o"][-n:], b["h"][-n:], b["l"][-n:], b["c"][-n:])]
@@ -844,6 +909,9 @@ class GoldWatch:
         self._yahoo_backoff_until = 0.0
         self._last_news = 0.0
         self._last_analyze = 0.0
+        self.long_an: Dict[str, Dict[str, Any]] = {}    # haftalık/aylık analiz (6 saatte bir)
+        self._last_long = 0.0
+        self.long_basis = None
         self._sig: Tuple = ()
         self.sent_count = 0
         self.failed_count = 0
@@ -998,6 +1066,45 @@ class GoldWatch:
         self.analysis = out
         self._last_analyze = time.time()
 
+    def _refresh_long(self) -> None:
+        """Haftalık/aylık analiz. Ons: COMEX GC=F (vadeli) PAXG'ye ölçeklenir (son 60 günün medyan PAXG/GC oranı; vadeli taşıma
+        maliyeti ~%0,2–0,5 düşülür). Kur: TRY=X. Gram = ölçekli ons × kur ÷ 31,1035. Telegram kurallarına BAĞLI DEĞİL (yalnız panel)."""
+        gc_d, _ = fetch_yahoo("GC=F", "1d", "10y")
+        gc_m = merge_monthly(fetch_yahoo("GC=F", "1mo", "max")[0])
+        ut_d, _ = fetch_yahoo("TRY=X", "1d", "10y")
+        ut_m = merge_monthly(fetch_yahoo("TRY=X", "1mo", "max")[0])
+        if min(len(gc_d["ts"]), len(gc_m["ts"]), len(ut_d["ts"]), len(ut_m["ts"])) < 50:
+            raise ValueError("uzun geçmiş eksik geldi")
+        ratio = 1.0
+        xr = self.raw.get("XAU")
+        if xr is not None and len(xr["ts"]):
+            tail = {k: v[-60:] for k, v in gc_d.items()}
+            px = align_prev(tail["ts"], xr["ts"], xr["c"])
+            ok = ~np.isnan(px) & (tail["c"] > 0)
+            if ok.sum() >= 10:
+                ratio = float(np.median(px[ok] / tail["c"][ok]))
+        self.long_basis = ratio
+        xau_d, xau_m = scale_bars(gc_d, ratio), scale_bars(gc_m, ratio)
+        usd_on_d = align_prev(xau_d["ts"], ut_d["ts"], ut_d["c"])
+        okd = ~np.isnan(usd_on_d)
+        gram_d = {k: v[okd] for k, v in scale_bars(xau_d, usd_on_d / GRAM_PER_OZ).items()}
+        mk_x, mk_u = month_keys(xau_m["ts"]), month_keys(ut_m["ts"])
+        u_by_m = dict(zip(mk_u.tolist(), ut_m["c"].tolist()))
+        usd_on_m = np.array([u_by_m.get(int(k), np.nan) for k in mk_x])
+        okm = ~np.isnan(usd_on_m)
+        gram_m = {k: v[okm] for k, v in scale_bars(xau_m, usd_on_m / GRAM_PER_OZ).items()}
+        out: Dict[str, Dict[str, Any]] = {}
+        for asset, d, m in (("XAU", xau_d, xau_m), ("USDTRY", ut_d, ut_m), ("GRAM", gram_d, gram_m)):
+            w = resample_weekly(d)
+            crawl = bool(ASSETS[asset].get("crawl"))
+            out[asset] = {"tf": {"1hf": tf_snapshot(w, crawl=crawl), "1ay": tf_snapshot(m, crawl=crawl)},
+                          "chart": {"1hf": _chart(w, 520), "1ay": _chart(m, 320)},
+                          "levels": long_levels(w, m), "weeks": len(w["ts"]), "months": len(m["ts"]),
+                          "since_month": time.strftime("%Y-%m", time.gmtime(int(m["ts"][0]) + 12 * H1))}
+        self.long_an = out
+        self._last_long = time.time()
+        self.errors.pop("long", None)
+
     def _build_snapshot(self) -> Dict[str, Any]:
         tk = self.ticks
         now = time.time()
@@ -1036,9 +1143,25 @@ class GoldWatch:
                 "st_daily": an["st_daily"], "breaks_enabled": cfg.get("breaks", True),
                 "all_levels": sorted([{"price": x["price"], "touches": x["touches"], "src": x["src"], "major": is_major(x)}
                                       for x in an["levels_all"]], key=lambda x: x["price"]),
-                "tf": an["tf"], "scenarios": build_scenarios(price, near, atr_d, cfg["dec"], an["range20"], cfg.get("breaks", True)),
+                "tf": {**an["tf"], **((self.long_an.get(asset) or {}).get("tf") or {})},
+                "scenarios": build_scenarios(price, near, atr_d, cfg["dec"], an["range20"], cfg.get("breaks", True)),
                 "last_bar_ts": int(ts[-1]),
             }
+            la = self.long_an.get(asset)
+            if la and la.get("levels"):
+                lv_ = la["levels"]
+                d_ = lambda x: (x / price - 1) * 100 if price and x else None
+                rows = []
+                if lv_.get("ath"):
+                    rows.append({"key": "ath", "label": "Tüm zamanların zirvesi (aylık)", "price": lv_["ath"]["price"], "ts": lv_["ath"]["ts"]})
+                for k, lbl in (("w52", "52 hafta"), ("prev_month", "Geçen ay"), ("prev_week", "Geçen hafta")):
+                    if lv_.get(k):
+                        rows.append({"key": k + "_h", "label": f"{lbl} tepe", "price": lv_[k]["high"]})
+                        rows.append({"key": k + "_l", "label": f"{lbl} dip", "price": lv_[k]["low"]})
+                for r_ in rows:
+                    r_["dist_pct"] = d_(r_["price"])
+                item["long"] = {"rows": rows, "weeks": la["weeks"], "months": la["months"], "since_month": la["since_month"],
+                                "basis_ratio": self.long_basis if asset != "USDTRY" else None}
             if an.get("crawl"):
                 cr = an["crawl"]
                 today = (price / cr["ref_close"] - 1) * 100
@@ -1123,6 +1246,13 @@ class GoldWatch:
                 self._next_bars_at = now + backoff
                 self.errors["bars"] = f"{e} (yeniden deneme {backoff} sn sonra)"
                 logger.warning(f"[ALTIN] mum verisi alınamadı: {e}")
+        if now - self._last_long >= LONG_REFRESH_S and "XAU" in self.raw and now >= self._yahoo_backoff_until:
+            try:
+                self._refresh_long()
+            except Exception as e:
+                self._last_long = now - LONG_REFRESH_S + 600           # hata: 10 dk sonra yeniden dene
+                self.errors["long"] = f"haftalık/aylık veri: {str(e)[:120]}"
+                logger.warning(f"[ALTIN] uzun vade verisi alınamadı: {e}")
         if now - self._last_news >= self.NEWS_S:
             self._last_news = now
             try:
@@ -1189,10 +1319,18 @@ class GoldWatch:
 
     def chart(self, asset: str, tf: str) -> Dict[str, Any]:
         """Grafik verisi ayrı uç noktada (durum yanıtı hafif kalsın). Seviyeler + tetik eşikleri ile birlikte."""
+        a = (self.get().get("assets") or {}).get(asset) or {}
+        if tf in ("1hf", "1ay"):                       # haftalık / aylık: uzun vade seviyeleri çizilir (kısa vade kümeleri değil)
+            la = self.long_an.get(asset)
+            if not la:
+                return {"ok": False, "status": "haftalık/aylık veri yükleniyor"}
+            lv = [{"price": r["price"], "touches": 0, "src": [r["label"]], "major": r["key"] in ("ath", "w52_h", "w52_l"), "label": r["label"]}
+                  for r in ((a.get("long") or {}).get("rows") or [])]
+            return clean_json({"ok": True, "asset": asset, "tf": tf, "bars": la["chart"][tf], "levels": lv, "long": True,
+                               "up_trigger": None, "down_trigger": None, "markers": []})
         an = self.analysis.get(asset)
         if not an or tf not in an["chart"]:
             return {"ok": False}
-        a = (self.get().get("assets") or {}).get(asset) or {}
         alerts = list(self.alerts)
         return clean_json({"ok": True, "asset": asset, "tf": tf, "bars": an["chart"][tf], "levels": a.get("all_levels") or [],
                            "up_trigger": (a.get("scenarios") or {}).get("up_trigger"),
