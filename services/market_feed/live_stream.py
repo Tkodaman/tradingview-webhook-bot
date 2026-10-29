@@ -632,6 +632,11 @@ class LiveTradeManager:
             except Exception as e:
                 logger.error(f"[PENDING ORDERS SYNC ERROR] {e}")
 
+            try:
+                self._sync_user_managed()
+            except Exception as _ue:
+                logger.error(f"[KULLANICI EMRİ] izleme hatası: {_ue}")
+
             # Hayalet Pozisyon Temizligi (Ghost Position Cleanup)
             # KULLANICI KORUMASI: Sistem Paper/Sanal modda çalışıyorsa (Binance veya Alpaca),
             # gerçek API'de (broker) pozisyon aranmaz! Senkronizasyon (Ghost Cleanup) iptal edilir.
@@ -1726,6 +1731,8 @@ class LiveTradeManager:
             return
 
         pos = self.positions.get(pos_id)
+        if pos is not None and LiveTradeManager._user_order_hold(self, pos, "PARTIAL_TP"):
+            return                                        # kullanıcı yönetiminde: kısmi satış da yapılmaz
         if not pos or pos.status != "OPEN" or pos.partial_profit_taken or getattr(pos, '_is_partial_locked', False):
             return
         
@@ -1968,6 +1975,78 @@ class LiveTradeManager:
             logger.error(f"[OFFLINE CLOSE] {pos.symbol} son dolum sorgulanamadı: {e}")
         return "CLOSED_OFFLINE_SYNC", None
 
+    def _user_order_hold(self, pos: "ActivePosition", reason: str) -> bool:
+        """True: kapatma/satış UYGULANMAZ. Gerçek TR varlığında kullanıcının borsada kendi satış emri varsa (botun yedek stopu hariç)
+        varlık kalıcı olarak 'kullanıcı yönetiminde' işaretlenir; emir sonradan iptal edilse de bot satmaz (services/broker/user_order_hold.py)."""
+        from services.broker import user_order_hold as uoh
+        if not uoh.applies(pos, reason):
+            return False
+        if not getattr(pos, "user_managed", False):
+            try:
+                from services.broker.factory import get_broker
+                cl = getattr(get_broker("BINANCE"), "client", None)
+                if cl is None or not hasattr(cl, "get_open_orders"):
+                    return False
+                orders = uoh.user_sell_orders(cl.get_open_orders(pos.symbol), getattr(pos, "backup_stop_order_id", None))
+            except Exception as e:
+                logger.warning(f"[KULLANICI EMRİ] {pos.symbol} açık emirler okunamadı ({e}); normal akış.")
+                return False
+            if not orders:
+                return False
+            pos.user_managed = True
+            pos.user_orders = orders
+            pos.user_managed_since = datetime.now(timezone.utc).isoformat()
+            desc = ", ".join("%s @ %s" % (o["qty"], o["price"]) for o in orders)
+            logger.warning(f"👤 [KULLANICI EMRİ] {pos.symbol}: borsada kullanıcının satış emri var ({desc}). "
+                           f"Bot bu varlığı SATMAYACAK ({reason} uygulanmadı); yalnız izlenir.")
+        changed = False
+        if pos.status == "PENDING_CLOSE":
+            pos.status = "OPEN"
+            pos.held_close_reason = getattr(pos, "pending_close_reason", "") or reason
+            pos.pending_close_reason = ""
+            pos.close_error = ""
+            changed = True
+        elif not getattr(pos, "held_close_reason", ""):
+            pos.held_close_reason = reason
+            changed = True
+        if changed:
+            self.save_state()
+        return True
+
+    def _sync_user_managed(self) -> None:
+        """Kullanıcı yönetimindeki TR kayıtları: borsadaki emirleri tazele; bakiye art arda doğrulanmış okumalarda yoksa (kullanıcının
+        emri doldu) kaydı kapat. Borsaya emir GİTMEZ (CLOSED_BY_BROKER_TP_SL_OR_MANUAL). Hesap okunamazsa hiçbir şey kapanmaz."""
+        from services.broker import user_order_hold as uoh
+        held = [p for p in self.positions.values() if p.status == "OPEN" and getattr(p, "user_managed", False)]
+        if not held:
+            return
+        from services.broker.factory import get_broker
+        cl = getattr(get_broker("BINANCE"), "client", None)
+        if cl is None:
+            return
+        acc = cl.get_account()
+        bals = acc.get("balances") if isinstance(acc, dict) else None
+        if not bals:
+            return                                        # boş/bozuk yanıt kanıt sayılmaz
+        have = {str(b.get("asset", "")).upper(): float(b.get("free") or 0.0) + float(b.get("locked") or 0.0) for b in bals}
+        for p in held:
+            q = have.get(_base_of(p.symbol), 0.0)
+            if uoh.vanished(p.quantity, q):
+                p.user_vanish_strikes = int(getattr(p, "user_vanish_strikes", 0) or 0) + 1
+                if p.user_vanish_strikes >= uoh.VANISH_STRIKES:
+                    px = uoh.exit_price_for_vanished(p, self.market_prices.get(p.symbol, {}).get("price", p.current_price))
+                    logger.warning(f"👤 [KULLANICI EMRİ] {p.symbol} borsada artık yok (kullanıcının emri doldu ya da elle satıldı): "
+                                   f"kayıt kapatılıyor @ {px} (borsaya emir gönderilmedi).")
+                    self.close_position(p.id, "CLOSED_BY_BROKER_TP_SL_OR_MANUAL", exit_price=px)
+                continue
+            p.user_vanish_strikes = 0
+            try:
+                fresh = uoh.user_sell_orders(cl.get_open_orders(p.symbol), getattr(p, "backup_stop_order_id", None))
+                if fresh:
+                    p.user_orders = fresh                 # son görülen emir (dolum fiyatı tahmini için) korunur
+            except Exception:
+                pass
+
     def close_position(self, pos_id: str, reason: str = "MANUAL_CLOSE", exit_price: Optional[float] = None) -> Optional[Dict[str, Any]]:
         # [KARARGAH DÜZELTMESİ] Tekil VPS sunucusunda High Availability kilit mekanizması TP/SL çıkışlarını engelliyordu. Bypass edildi.
         # from services.engine.ha_manager import ha_manager
@@ -1981,6 +2060,9 @@ class LiveTradeManager:
         # PENDING_CLOSE da kapatılabilir: askıdaki kapatmaları yeniden deneyen kuyruk (sync_with_broker) eskiden
         # bu satırda her seferinde None dönüp HİÇ çalışmıyordu.
         if pos.status not in ("OPEN", "PENDING_CLOSE") or getattr(pos, '_is_close_locked', False):
+            return None
+        # KULLANICI EMRİ KORUMASI (29 Eki, kullanıcı kararı): borsada kullanıcının kendi satış emri olan gerçek TR varlığını bot SATMAZ.
+        if LiveTradeManager._user_order_hold(self, pos, reason):
             return None
             
         # Çift kapanışı ve duplicate kaydı engellemek için kilit
@@ -2466,6 +2548,8 @@ class LiveTradeManager:
         for pos_id, pos in list(self.positions.items()):
             if pos.status != "OPEN":
                 continue
+            if getattr(pos, "user_managed", False):
+                continue                                  # KULLANICI YÖNETİMİNDE (borsada kendi emri): bot SL/TP/kısmi/zaman çıkışı uygulamaz
 
             # DOKTRİN REFORMU: 6 saat gibi rastgele süre kısıtlarıyla kârdaki veya sağlıklı pozisyonları
             # alakasız şekilde kapatma (CLOSED_MAX_6H_TIMEOUT) iptal edildi.

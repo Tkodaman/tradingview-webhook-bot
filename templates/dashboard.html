@@ -3201,6 +3201,13 @@
             const out = [];
             const n = v => Number(v).toLocaleString('tr-TR', { maximumFractionDigits: 6 });
             const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            if (p.user_managed) {
+                const held = String(p.held_close_reason || '').replace('CLOSED_', '').replace('TRAILING', 'iz süren stop').replace('SL', 'zarar kes').replace('PARTIAL_TP', 'kısmi kâr');
+                out.push(`<span title="Borsada kendi satış emrin olduğu için bot bu varlığı SATMAZ, stop koymaz, kısmi kâr almaz; yalnız izler. Emrini iptal etsen de bot satmaz. Panelden 'Kapat' dersen satış denenir." style="display:inline-block; margin-top:3px; font-size:9px; font-weight:700; background:rgba(167,139,250,0.15); color:#c4b5fd; border:1px solid rgba(167,139,250,0.45); padding:2px 5px; border-radius:4px;">👤 SENİN YÖNETİMİNDE · bot satmaz${held ? ` (bot kuralı uygulanmadı: ${esc(held)})` : ''}</span>`);
+                if (!(p.exchange_orders || []).some(o => o.side === 'SELL')) {
+                    out.push(`<span style="display:inline-block; margin-top:3px; font-size:9px; font-weight:700; background:rgba(250,178,25,0.15); color:#fcd34d; border:1px solid rgba(250,178,25,0.5); padding:2px 5px; border-radius:4px;">⚠ Borsada satış emrin yok — varlık korumasız (stop yok)</span>`);
+                }
+            }
             (p.exchange_orders || []).forEach(o => {
                 const pct = p.current_price > 0 ? ((o.price / p.current_price - 1) * 100) : null;
                 out.push(`<span title="Borsada senin girdiğin emir (bot dokunmaz). Dolarsa coinler bu fiyattan satılır." style="display:inline-block; margin-top:3px; font-size:9px; font-weight:700; background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.4); padding:2px 5px; border-radius:4px;">🔒 BORSADA ${o.side === 'SELL' ? 'SATIŞ (TP)' : 'ALIŞ'} EMRİN: ${cs}${n(o.price)} × ${n(o.qty)}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}</span>`);
@@ -3687,7 +3694,7 @@
                                     <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                                         <b style="color:#f8fafc; font-size:14px; letter-spacing:0.5px;">${p.symbol}</b> 
                                         ${p.session_badge ? `<span style="font-size:9px; background:rgba(245,158,11,0.2); color:#f59e0b; padding:2px 4px; border-radius:4px;">${p.session_badge}</span>` : ''}
-                                        ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : p.source === 'BINANCE_TR_SYNC' ? `<span title="Borsada elle alındı; bot sahiplenip SL/TP ile yönetiyor" style="font-size:9px; background:rgba(245,158,11,0.2); color:#fbbf24; padding:2px 4px; border-radius:4px;">ELLE · BOT YÖNETİR</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
+                                        ${p.source === 'MANUEL' ? `<span style="font-size:9px; background:rgba(96,165,250,0.2); color:#60a5fa; padding:2px 4px; border-radius:4px;">MANUEL</span>` : p.source === 'BINANCE_TR_SYNC' ? `<span id="posSrc-${p.symbol}" title="${p.user_managed ? 'Borsada elle alındı; borsada kendi emrin olduğu için bot satmaz, yalnız izler' : 'Borsada elle alındı; bot sahiplenip SL/TP ile yönetiyor'}" style="font-size:9px; background:rgba(245,158,11,0.2); color:#fbbf24; padding:2px 4px; border-radius:4px;">${p.user_managed ? 'ELLE · SENİN YÖNETİMİNDE' : 'ELLE · BOT YÖNETİR'}</span>` : `<span style="font-size:9px; background:rgba(74,222,128,0.2); color:#4ade80; padding:2px 4px; border-radius:4px;">OTONOM</span>`}
                                     </div>
                                     <div style="font-size:10px; color:var(--text-muted); margin-top:2px;">${p.id.substring(0, 15)}...</div>
                                     <div id="posFlags-${p.symbol}">${posFlagsHtml(p, currSym)}</div>
@@ -3754,6 +3761,8 @@
                         // 0. Durum rozetleri (borsadaki kullanıcı emri / bot kapatma bekliyor)
                         const flagsEl = document.getElementById('posFlags-' + p.symbol);
                         if (flagsEl) flagsEl.innerHTML = posFlagsHtml(p, currSym);
+                        const srcEl = document.getElementById('posSrc-' + p.symbol);
+                        if (srcEl) srcEl.textContent = p.user_managed ? 'ELLE · SENİN YÖNETİMİNDE' : 'ELLE · BOT YÖNETİR';
                         // 1. Broker hücresi
                         const brokerEl = document.getElementById('posBroker-' + p.symbol);
                         if (brokerEl) {

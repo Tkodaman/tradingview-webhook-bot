@@ -363,6 +363,8 @@ def get_active_positions():
                             session_badge = "KAPALI"
                             
                     pos_id_to_send = local_pos.id if local_pos else (p.get("id") or f"POS-{sym}")
+                    _live_pnl = bool(local_pos is not None and final_current_price > 0 and entry_price > 0
+                                     and (local_pos.status == "PENDING_CLOSE" or getattr(local_pos, "user_managed", False)))
                     # Kâğıt (simülasyon) pozisyonu mu? Gerçek Binance pozisyonu ile karıştırılmasın: rozet ve borsa buna göre.
                     is_paper_pos = bool(local_pos and getattr(local_pos, "is_paper", False))
                     
@@ -407,13 +409,17 @@ def get_active_positions():
                         "nominal_value": final_current_price * qty if final_current_price > 0 else float(p.get("market_value") or 0.0),
                         "target_profit_price": round(tp_price, 4),
                         "stop_loss_price": round(sl_price, 4),
-                        "unrealized_pnl": float(real_pnl if tv_price > 0 else (p.get("unrealized_pl") or 0.0)),
-                        "unrealized_pnl_pct": float(real_pnl_pct if tv_price > 0 else float(p.get("unrealized_plpc") or 0.0) * 100),
+                        # Bot çıkış döngüsü dışında kalan gerçek TR kayıtlarının (kapatılıyor / kullanıcı yönetiminde) kayıtlı PnL'i
+                        # bayattır -> canlı fiyattan hesaplanan değer kullanılır (29 Eki: ICP +%0,46 görünüyordu, gerçekte −%1,2).
+                        "unrealized_pnl": float(real_pnl if (tv_price > 0 or _live_pnl) else (p.get("unrealized_pl") or 0.0)),
+                        "unrealized_pnl_pct": float(real_pnl_pct if (tv_price > 0 or _live_pnl) else float(p.get("unrealized_plpc") or 0.0) * 100),
                         "opened_at": opened_at_val,
                         "status": (local_pos.status if local_pos is not None else "OPEN"),
                         "pending_close_reason": getattr(local_pos, "pending_close_reason", "") if local_pos is not None else "",
                         "close_error": getattr(local_pos, "close_error", "") if local_pos is not None else "",
                         "entry_estimated": bool(getattr(local_pos, "entry_estimated", False)) if local_pos is not None else False,
+                        "user_managed": bool(getattr(local_pos, "user_managed", False)) if local_pos is not None else False,
+                        "held_close_reason": getattr(local_pos, "held_close_reason", "") if local_pos is not None else "",
                         "exchange_orders": _tr_open_orders(sym) if (is_binance_tr and not is_paper_pos) else [],
                         "session_badge": session_badge,
                         "is_manual": getattr(local_pos, "is_manual", (True if local_pos and hasattr(local_pos, "reason") and local_pos.reason and "MANUAL" in str(local_pos.reason).upper() else False)) if local_pos else False,

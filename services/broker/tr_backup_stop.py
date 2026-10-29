@@ -48,6 +48,7 @@ def eligible(pos: Any) -> bool:
             and not str(getattr(pos, "id", "")).startswith("SHADOW")
             and getattr(pos, "status", "") == "OPEN"
             and str(getattr(pos, "side", "BUY")).upper() == "BUY"
+            and not bool(getattr(pos, "user_managed", False))      # kullanıcı yönetiminde (borsada kendi emri): bot stop koymaz
             and (bool(getattr(pos, "is_binance_tr", False)) or bool(getattr(pos, "tr_live", False))))
 
 
