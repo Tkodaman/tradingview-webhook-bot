@@ -38,6 +38,12 @@ def recent_close_blocks_adoption(now: float, closed_at: float, window_s: float =
     return closed_at > 0 and (now - closed_at) < window_s
 
 
+def closed_guard_active(now: float, closed_ts: float, window_s: float = 86400.0) -> bool:
+    """SAF: kapanış kaydı pencere içindeyse yeniden sahiplenmeyi engeller. closed_ts bilinmiyorsa (0) ENGELLEMEZ: kayıt kanıtı yoksa
+    gerçek borsa bakiyesi yönetimsiz bırakılmaz."""
+    return closed_ts > 0 and (now - closed_ts) < window_s
+
+
 def is_phantom_tr_record(local_qty: float, exchange_qty: float, age_s: float, account_ok: bool,
                          min_age_s: float = 120.0, frac: float = 0.05) -> bool:
     """SAF: sahiplenilmiş TR kaydı hayalet mi? Yalnız hesap yanıtı gerçekten dolu geldiyse (account_ok) ve borsadaki miktar yerel miktarın
@@ -461,13 +467,27 @@ class LiveTradeManager:
                     def _hist_paper(_t):
                         _p = self.positions.get(_t.get("pos_id"))
                         return bool(getattr(_p, "is_paper", False)) if _p is not None else False
+                    # 27 Eki: bu iki koruma SÜRESİZDİ -> borsada kalan/yeniden alınan bakiye (DYDX_TRY: kayıt 25 Eki CLOSED_SL_BORSA, borsada 1.221 adet
+                    # ≈ 6.390 TRY) sonsuza dek stopsuz/yönetimsiz kaldı. Artık yalnız SON 24 SAAT içindeki kapanışlar engeller (stop döngüsü korunur).
+                    _now_ts = time.time()
+
+                    def _close_ts(_t) -> float:
+                        try:
+                            return datetime.strptime(str(_t.get("closed_at", "")), "%Y-%m-%d %H:%M:%S").replace(tzinfo=TRT).timestamp()
+                        except Exception:
+                            return 0.0
+
+                    def _hist_close_ts_of(_pid) -> float:
+                        return max([_close_ts(_t) for _t in self.trade_history[:200] if _t.get("pos_id") == _pid] or [0.0])
                     already_closed = any(
                         _base_of(p.symbol) == _b_asset and not getattr(p, "is_paper", False)
-                        and (str(p.status).startswith("CLOSED") or p.status == "RETRY_PENDING_CLOSE")
+                        and (p.status == "RETRY_PENDING_CLOSE"
+                             or (str(p.status).startswith("CLOSED") and closed_guard_active(_now_ts, _hist_close_ts_of(p.id))))
                         for p in self.positions.values()
                     )
                     already_in_recent_history = any(
                         _base_of(t.get("symbol", "")) == _b_asset and str(t.get("reason", "")).startswith("CLOSED") and not _hist_paper(t)
+                        and closed_guard_active(_now_ts, _close_ts(t))
                         for t in self.trade_history[:50]
                     )
                     if already_closed or already_in_recent_history:

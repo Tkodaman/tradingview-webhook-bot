@@ -1752,10 +1752,13 @@ async def get_live_buy_sell_wait_matrix():
         for rev_sym in reversal_engine.target_symbols:
             raw_sym = rev_sym.split(":")[-1] if ":" in rev_sym else rev_sym
             rev_data = live_data.get(raw_sym, {})
-            rev_price = rev_data.get("price", 0.0)
-            rev_rsi = rev_data.get("rsi", 0.0)
-            rev_vol = rev_data.get("volume_ratio", 0.0)
-            rev_chg = rev_data.get("change_pct", 0.0)
+            # Veri eksikse anahtar None gelebiliyor (.get varsayılanı devreye girmez) -> None>=float hatası tüm döngüyü düşürüyordu.
+            rev_price = float(rev_data.get("price") or 0.0)
+            rev_rsi = float(rev_data.get("rsi") or 0.0)
+            rev_vol = float(rev_data.get("volume_ratio") or 0.0)
+            rev_chg = float(rev_data.get("change_pct") or 0.0)
+            if rev_price <= 0:
+                continue  # fiyatı olmayan sembol için sahte 'dip' kutusu üretme
             
             # Gerçekçi Güven Skoru & Durum Mesajı:
             if rev_chg < 0:
