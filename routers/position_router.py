@@ -6,6 +6,7 @@ from services.market_feed.live_stream import live_trade_manager, ActivePosition
 from core.config import settings
 from core.logger import logger
 from core.security import verify_ip
+from services.engine.blink_guard import blink_adopt_blocked, _BlinkSkip
 
 
 router = APIRouter(dependencies=[Depends(verify_ip)])
@@ -234,6 +235,12 @@ def get_active_positions():
                         try:
                             from services.market_feed.live_stream import ActivePosition
                             sync_pid = f"alpaca_{sym.replace('/', '_')}"
+                            # [HAYALET DİRİLME FIX] Alpaca kripto hafızaya alınmaz (KULLANICI EMRİ, sync_with_broker ile
+                            # aynı kural); günlükte zaten kapanmış kayıt (aynı pos_id) ya da yakın zamanda kapanan sembol
+                            # yeniden OPEN yapılmaz. Aksi halde her panel yenilemesinde SL -> kapatma başarısız ->
+                            # çift kapanış engeli -> sil -> yeniden al döngüsü oluşuyordu.
+                            if blink_adopt_blocked(p, sync_pid, sym, live_trade_manager):
+                                raise _BlinkSkip()
                             entry_p = float(p.get("avg_entry_price") or 0.0)
                             curr_p = float(p.get("current_price") or entry_p)
                             q_val = float(p.get("qty") or 0.0)
@@ -255,6 +262,8 @@ def get_active_positions():
                                 unrealized_pnl_pct=float(p.get("unrealized_plpc") or 0.0) * 100.0
                             )
                             live_trade_manager.positions[sync_pid] = local_pos
+                        except _BlinkSkip:
+                            local_pos = None
                         except Exception:
                             pass
 
