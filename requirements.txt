@@ -10,6 +10,10 @@ pydantic>=2.7.1
 numpy
 pandas
 httpx
+# Bilinen pip check uyarıları (4 Ara 2026, çalışmayı etkilemiyor):
+#  - alpaca-trade-api websockets<11 ister; bot yalnız REST kullanıyor (Stream yok), websockets 16 python-binance için gerekli.
+#  - alpaca-trade-api urllib3<2 ister, ccxt urllib3 2.x pinler; ikisi de 1.26 ile çalışıyor. Kalıcı çözüm: alpaca-py'ye geçiş
+#    (services/broker/alpaca_bridge.py + services/agents/backtest_engine.py), ayrı ve test edilmiş bir değişiklik olarak.
 alpaca-trade-api
 pytest
 pandas-ta

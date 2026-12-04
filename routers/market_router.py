@@ -1817,6 +1817,14 @@ async def get_live_buy_sell_wait_matrix():
     except Exception as _cfe:
         print("Kovalama filtresi hatası:", _cfe)
 
+    # REJİME DUYARLI KOVALAMA KAPISI (4 Ara, Darwin Ar-Ge raporu): 24s>%1.5 / RSI>55 / geç adaylar yalnız kanıtlı rejimlerde
+    # (MEGA_BULL, CHOPPY_WHIPSAW: iki zaman yarısında da kalanlardan kötü) podyumdan çıkar; diğer rejimlerde yalnız işaretlenir.
+    try:
+        from services.engine import regime_chase_gate as _rcg
+        _rcg.apply([m for m in matrix_results if m.get("market") == "CRYPTO" and not m.get("is_reversal")])
+    except Exception as _rcge:
+        print("Rejim kovalama kapısı hatası:", _rcge)
+
     # DAVRANIŞ ATLASI + OLASILIK ALANI (Darwin SS birimi): günde bir arka planda kurulur; her kripto satıra varlığın bu rejimdeki
     # sonuç dağılımı (TP önce / SL önce / zaman aşımı) ve 'yapmadığı' hükmü eklenir. Zorlama (podyumdan eleme) yalnız
     # kanıtlı rejimde (behavior_atlas.VETO_REGIMES = AŞAĞI; ileriye-yürüyen sınama 180 gün); diğer rejimde gözlem + kayıt.
