@@ -267,6 +267,8 @@ async def start_shadow_scanner():
 app = FastAPI(title="TradingView AI Webhook Gateway, Risk Engine & 10-Skill Financial AI Analyst")
 from core.access_guard import AccessGuard   # DASHBOARD_PASSWORD tanımlıysa tüm panel/API istekleri şifre ister (aksi halde etkisiz)
 app.add_middleware(AccessGuard)
+from core.panel_session import PanelSessionGuard   # /api ve /ws için oturum zorunlu; misafir = salt-okuma
+app.add_middleware(PanelSessionGuard)
 
 from fastapi.exceptions import RequestValidationError
 @app.exception_handler(RequestValidationError)
@@ -551,8 +553,9 @@ def _panel_session_token() -> str:
 
 
 def _panel_session_ok(token) -> bool:
-    import hmac
-    return bool(token) and hmac.compare_digest(str(token).encode("utf-8"), _panel_session_token().encode("utf-8"))
+    """Sayfa görüntüleme: admin veya (tanımlıysa) salt-okuma misafir çerezi."""
+    from core.panel_session import role_of_token
+    return role_of_token(token) is not None
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -570,17 +573,9 @@ async def login_post(request: Request, username: str = Form(...), password: str 
     
     # Panel girişi: PANEL_USER / PANEL_PASSWORD (.env). PANEL_PASSWORD tanımlıysa webhook passphrase'i ile panele GİRİLEMEZ
     # (passphrase TradingView uyarılarında dolaşır); tanımlı değilse eski davranış (kodaman + passphrase). Sabit zamanlı karşılaştırma.
-    import hmac
-    _panel_user = os.getenv("PANEL_USER", "kodaman")
-    _panel_pw = os.getenv("PANEL_PASSWORD") or settings.passphrase
-    valid_token = None
-    u_in = (username or "").strip().lower()
-    u_ref = (_panel_user or "kodaman").strip().lower()
-    p_in = (password or "").strip()
-    p_ref = (_panel_pw or "").strip()
-    if hmac.compare_digest(u_in.encode("utf-8"), u_ref.encode("utf-8")) and \
-            hmac.compare_digest(p_in.encode("utf-8"), p_ref.encode("utf-8")):
-        valid_token = _panel_session_token()
+    from core.panel_session import check_login, admin_token, guest_token
+    _role = check_login(username, password)
+    valid_token = admin_token() if _role == "admin" else guest_token() if _role == "guest" else None
 
     if valid_token:
         response = RedirectResponse(url="/", status_code=303)
