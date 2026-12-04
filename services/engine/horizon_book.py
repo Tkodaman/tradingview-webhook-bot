@@ -140,6 +140,34 @@ def _g(row: Dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _be_min(p: Dict[str, Any]) -> float:
+    """Pozisyonun başabaş tabanı (%), bir kez hesaplanıp pozisyonda saklanır (dynamic_exit.be_floor: kripto >= %2)."""
+    v = p.get("be_min")
+    if v is None:
+        try:
+            from services.risk_engine.dynamic_exit import be_floor
+            v = float(be_floor(p.get("symbol", ""), p.get("market", "CRYPTO"), float(p.get("entry") or 0)))
+        except Exception:
+            v = 2.0 if str(p.get("market", "CRYPTO")).upper() == "CRYPTO" else 0.0
+        p["be_min"] = v
+    return float(v)
+
+
+def _pf_enforced(row: Dict[str, Any]) -> bool:
+    """Olasılık alanı vetosu zorlanıyor mu: router satırı -> behavior_atlas.enforced (yalnız VETO_REGIMES); tahta satırı -> pf_enf,
+    eski tahta kaydında (pf_enf yok) eski davranış (pf_veto)."""
+    pf = row.get("pfield")
+    if isinstance(pf, dict):
+        try:
+            from services.engine.behavior_atlas import enforced
+            return bool(enforced(pf))
+        except Exception:
+            return bool(pf.get("veto"))
+    if "pf_enf" in row:
+        return bool(row.get("pf_enf"))
+    return bool(row.get("pf_veto"))
+
+
 def maturity(row: Dict[str, Any], require_gate: bool = True) -> Optional[Tuple[str, List[str]]]:
     """SAF — TEK HUNİ (otonom yürütücü ve Darwin turnuvası aynı tanımı kullanır). Router satırı (matrix) ya da tahta anlık satırı (board) okur.
     Sert kapılar: giriş izni, rütbe>=1, olasılık vetosu yok, çöküş/tuzak/GEÇ MOMENTUM fazı değil, geç kalınmış/ince değil, ulaşılabilir (ATR, hacim).
@@ -151,7 +179,9 @@ def maturity(row: Dict[str, Any], require_gate: bool = True) -> Optional[Tuple[s
         return None
     if int(_f(row.get("tier"), 0)) < 1:
         return None
-    if (row.get("pfield") or {}).get("veto") if isinstance(row.get("pfield"), dict) else row.get("pf_veto"):
+    if _pf_enforced(row):        # olasılık alanı vetosu yalnız router'ın zorladığı (kanıtlı) rejimde (konsey R3-K1)
+        return None
+    if row.get("regime_chase_enf") or row.get("rchase_enf"):   # rejim kovalama kapısı (MEGA_BULL: RSI>55 / geç) -> hiçbir katmandan girilmez
         return None
     phase = _g(row, "momentum_phase", "phase")
     if phase in BAD_PHASES or phase == LATE_PHASE:
@@ -336,12 +366,15 @@ class HorizonBook:
                         self._refresh_atr(p, now)
                     except Exception:
                         pass
-                    if not p["be_done"] and peak_pnl >= 0.5 * p["sl0"]:          # başabaş çekme: stop girişin maliyet kadar üstüne
+                    if not p["be_done"] and peak_pnl >= max(0.5 * p["sl0"], _be_min(p)):   # başabaş: kullanıcı kuralı '+%2 görmeden başabaş yok' (be_floor)
                         p["stop_pct"] = max(p["stop_pct"], p["cost"] + 0.05)
                         p["be_done"] = True
                     if peak_pnl >= p["trail_arm_pct"]:                             # ilerleyen iz sürücü (yalnız yukarı)
                         p["armed"] = True
-                        p["stop_pct"] = max(p["stop_pct"], peak_pnl - p["trail_pct"])
+                        _cand = peak_pnl - p["trail_pct"]
+                        if peak_pnl < _be_min(p):                                  # taban görülmeden stop girişe/üstüne çıkamaz
+                            _cand = min(_cand, -0.05)
+                        p["stop_pct"] = max(p["stop_pct"], _cand)
                     if pnl >= p["tp_pct"]:
                         outcome = "TP"
                     elif pnl <= p["stop_pct"]:
@@ -390,6 +423,8 @@ class HorizonBook:
         row.update({"closed_ts": now, "outcome": outcome, "pnl_pct": round(pnl, 3), "net_pct": round(net, 3),
                     "mfe_pct": round((p["peak"] / e - 1.0) * 100.0, 3), "mae_pct": round((p["trough"] / e - 1.0) * 100.0, 3),
                     "held_h": round((now - p["opened_ts"]) / 3600.0, 2)})
+        if outcome != "NO_DATA" and now - p["opened_ts"] > p.get("hold_s", 0) + 1800:
+            row["stale"] = True            # kesinti sonrası ilk tikte kapandı: karneye/evrime girmez (konsey R3-K3)
         if net < 0 and outcome != "NO_DATA":
             self.state["cooldown"][p["symbol"]] = now + LOSS_COOLDOWN_S
         return row
@@ -410,7 +445,7 @@ class HorizonBook:
         c = self.state.get("_evo_cache")
         if c and now - _f(c.get("ts")) < 600:
             return c["ev"]
-        rows = [r for r in self._all_closed() if r.get("outcome") != "NO_DATA"]
+        rows = [r for r in self._all_closed() if r.get("outcome") != "NO_DATA" and not r.get("stale")]
         trials = len(HORIZONS) + len(TIERS)
         by_h = {h: cluster_verdict([r for r in rows if r.get("horizon") == h], trials) for h in HORIZONS}
         by_t = {t: cluster_verdict([r for r in rows if r.get("tier") == t], trials) for t in TIERS}

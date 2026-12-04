@@ -32,6 +32,24 @@ def fresh(atr=3.0):
     return H.HorizonBook(data_dir=d, bars_fn=lambda s, m: bars(atr), open_fn=lambda s, m: True, cap_fn=lambda m: 3), d
 
 
+def test_be_floor_rule_and_stale_close():
+    """Kullanıcı kuralı: zirve +%2 (be_min) görülmeden stop girişe/üstüne çıkamaz; kesinti sonrası bayat kapanış karneye girmez."""
+    b, _ = fresh(atr=1.0)
+    assert b.consider([row()], {"XUSDT": {"price": 100.0}}, NOW)
+    p = b.open[0]
+    p["be_min"] = 2.0
+    p["trail_arm_pct"] = 0.5
+    p["tp_pct"] = 50.0
+    b.step({"XUSDT": {"price": 101.5}}, NOW + 60)           # zirve +1.5 < 2
+    assert p["stop_pct"] < 0, p["stop_pct"]
+    b.step({"XUSDT": {"price": 103.0}}, NOW + 120)          # zirve +3 >= 2 -> stop kâra çekilebilir
+    assert p["stop_pct"] > 0, p["stop_pct"]
+    b2, _ = fresh()
+    assert b2.consider([row()], {"XUSDT": {"price": 100.0}}, NOW)
+    q = b2.open[0]
+    done = b2.step({"XUSDT": {"price": 100.1}}, NOW + q["hold_s"] + 7200)
+    assert done and done[0]["stale"] is True
+
 def test_levels_scale_with_horizon_and_keep_net_rr():
     pl = H.plan_levels(3.0, 0.4)
     assert pl["DAILY"]["sl_pct"] < pl["WEEKLY"]["sl_pct"] < pl["MONTHLY"]["sl_pct"]
@@ -53,7 +71,9 @@ def test_entry_requires_bot_signal_no_veto_and_data():
     b, _ = fresh()
     ticks = {"XUSDT": {"price": 100.0}}
     assert not b.consider([row(volume_ratio=1.0)], ticks, NOW), "MUAZZAM/FLASH sinyali yok"
-    assert not b.consider([row(pfield={"veto": True})], ticks, NOW), "olasılık vetosu"
+    assert not b.consider([row(pfield={"veto": True, "regime": "AŞAĞI"})], ticks, NOW), "olasılık vetosu (zorlanan rejim)"
+    b2, _ = fresh()
+    assert b2.consider([row(pfield={"veto": True, "regime": "YUKARI"})], ticks, NOW), "zorlanmayan rejimde veto yalnız gözlem (router ile aynı)"
     assert not b.consider([row(momentum_phase="PANIC_DUMP")], ticks, NOW), "çöküş fazı"
     assert not b.consider([row(market="BIST")], ticks, NOW), "BIST kapsam dışı"
     nodata, _ = fresh(); nodata.bars_fn = lambda s, m: None

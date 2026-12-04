@@ -186,7 +186,8 @@ def feat_of(brow: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {"tape": b.get("tape"), "rs_4h": _opt(b.get("rs_4h")), "squeeze_pct": _opt(b.get("squeeze_pct")),
             "squeeze_min": _opt(b.get("squeeze_min")), "catalyst": b.get("catalyst"),
             "phase": b.get("momentum_phase"), "runway_real": _opt(b.get("runway_real")), "persist_s": _opt(b.get("persist_s")),
-            "entry_ready": b.get("entry_ready")}
+            "entry_ready": b.get("entry_ready"),
+            "rchase": bool(b.get("regime_chase")), "rchase_enf": bool(b.get("regime_chase_enf"))}
 
 
 def shadow_room_from(quota: Dict[str, int], used: Dict[str, int], total_max: int) -> Dict[str, int]:
@@ -592,7 +593,7 @@ class DarwinArenaRotation:
                 if not brow.get("podium_eligible"):
                     pk = self._probe_key(brow, g)
                     if pk is None:
-                        _to_fill(g, sym, t, ctx, brow, bool(brow.get("is_late_fomo")))
+                        _to_fill(g, sym, t, ctx, brow, bool(brow.get("is_late_fomo") or brow.get("late_override")))
                         continue
                     t = dict(t)
                     t["confidence"] = min(float(brow.get("rank_key") or brow.get("confidence_score") or 50.0), 110.0)
@@ -1087,7 +1088,11 @@ class DarwinArenaRotation:
                         p["t_mae_min"] = round(amin, 1)
                     self._dynamic_step(p, t, px, now)
                     if peak_pnl >= p["trail_arm_pct"]:               # iz sürücü kurulur
-                        p["stop_pct"] = max(p["stop_pct"], peak_pnl - p["trail_pct"], 0.1)
+                        _bm = _f(p.get("be_min") if p.get("be_min") is not None else p.setdefault("be_min", _be_floor_safe(p["symbol"], p["group"], e)), 0.0)
+                        if peak_pnl >= _bm:                          # taban görüldü: stop kâra (>= +0.1) çekilebilir
+                            p["stop_pct"] = max(p["stop_pct"], peak_pnl - p["trail_pct"], 0.1)
+                        else:                                        # '+%2 görmeden başabaş yok': yalnız girişin altında sıkılaşır
+                            p["stop_pct"] = max(p["stop_pct"], min(peak_pnl - p["trail_pct"], -0.05))
                     if pnl >= p["tp_pct"]:
                         outcome = "TP"
                     elif pnl <= p["stop_pct"]:
@@ -1388,6 +1393,8 @@ class DarwinArenaRotation:
     def _close(self, p, px, outcome, ticks, now) -> Dict[str, Any]:
         from core.markets import get_profile
         e = p["entry"]
+        # kesinti sonrası ilk tikte kapanan bayat seçim (ör. 210 sa) öğrenmeye girmez (konsey R3-K3)
+        _stale = outcome != "NO_DATA" and now - _f(p.get("opened_ts"), now) > MAX_TRACK_SECONDS + 1800
         pnl = ((px / e - 1.0) * 100.0) if px > 0 else 0.0
         gap_raw = None
         if outcome == "SL" and px > 0:
@@ -1412,7 +1419,7 @@ class DarwinArenaRotation:
         row = dict(p)
         row.update({"closed_ts": now, "exit": px, "outcome": outcome, "pnl_pct": round(pnl, 3),
                     "net_pct": round(net, 3), "universe_ret_pct": None if uni is None else round(uni, 3),
-                    "alpha_pct": alpha, "win": bool(win), "learn": outcome not in ("NO_DATA", "NO_MOVEMENT"),
+                    "alpha_pct": alpha, "win": bool(win), "learn": outcome not in ("NO_DATA", "NO_MOVEMENT") and not _stale,
                     "mfe_pct": round((p["peak"] / e - 1.0) * 100.0, 3),
                     "mae_pct": round((p["trough"] / e - 1.0) * 100.0, 3)})
         if gap_raw is not None:

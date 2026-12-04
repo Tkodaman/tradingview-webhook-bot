@@ -20,7 +20,8 @@ FIELDS = ("tier", "confidence_score", "rank_key", "runway_pct", "momentum_phase"
           "peak_drawdown_pct", "is_late_fomo", "is_coiled_spring", "podium_eligible", "market", "rank_index", "mtf", "accel",
           "tape", "tape_block", "rs_4h", "squeeze_pct", "squeeze_min", "squeeze_src", "catalyst", "plan",
           "runway_real", "runway_wall", "runway_wall_swing", "persist_s", "cell_pts", "rank_delta", "entry_ready", "is_continuation",
-          "band", "pfield", "chase_block", "is_flash", "late_runway", "late_override", "rsi", "darwin_boost")
+          "band", "pfield", "chase_block", "is_flash", "late_runway", "late_override", "rsi", "darwin_boost",
+          "regime_chase", "regime_chase_enf", "regime_chase_why", "hour_watch")
 
 
 def publish(items: Iterable[Dict[str, Any]], now: Optional[float] = None) -> int:

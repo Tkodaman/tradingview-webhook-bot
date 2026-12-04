@@ -19,6 +19,14 @@ TOP_N = 30
 MAX_BYTES = 40 * 1024 * 1024
 
 
+def _pf_enf(it):
+    try:
+        from services.engine.behavior_atlas import enforced
+        return bool(enforced(it.get("pfield")))
+    except Exception:
+        return None
+
+
 def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
     raw = it.get("mtf_raw") or {}
     return {"ts": round(now, 1), "symbol": str(it.get("symbol", "")).upper(),
@@ -39,10 +47,11 @@ def row_of(it: Dict[str, Any], now: float) -> Dict[str, Any]:
             "accel_static": it.get("accel_static") or [],
             "surge": _surge(it),
             "chase": bool(it.get("chase_block")),
+            "rchase": bool(it.get("regime_chase")), "rchase_enf": bool(it.get("regime_chase_enf")),   # rejim kovalama kapısı (ölçüm + huni)
             "thin": _thin(it),   # likidite katmanı: 24 sa hacmi $2M-$5M (liquidity_tier denetiminden geçmiş) mi
             # olasılık alanı (behavior_atlas): canlı sınama için varlığın rejimdeki P(TP önce), başabaş ve 'yapmıyor' hükmü
             "pf_p": (it.get("pfield") or {}).get("p_tp_first"), "pf_be": (it.get("pfield") or {}).get("breakeven"),
-            "pf_veto": (it.get("pfield") or {}).get("veto"), "pf_n": (it.get("pfield") or {}).get("n")}   # kovalama filtresi (chase_filter): podyumdan çıkarıldı mı
+            "pf_veto": (it.get("pfield") or {}).get("veto"), "pf_enf": _pf_enf(it), "pf_n": (it.get("pfield") or {}).get("n")}   # kovalama filtresi (chase_filter): podyumdan çıkarıldı mı
 
 
 def _thin(it: Dict[str, Any]) -> bool:

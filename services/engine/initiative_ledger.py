@@ -36,7 +36,10 @@ def eligible(row: Dict[str, Any]) -> bool:
         return False
     if row.get("momentum_phase") in BAD_PHASES:
         return False
-    if (row.get("pfield") or {}).get("veto"):
+    from services.engine.horizon_book import _pf_enforced
+    if _pf_enforced(row):               # yalnız zorlanan rejimde (router ile aynı)
+        return False
+    if row.get("regime_chase_enf"):     # rejim kovalama kapısının dışladığı aday inisiyatifle de girilmez
         return False
     return any(s in ("MUAZZAM", "FLASH") for s in signals_of(row))
 

@@ -1817,11 +1817,14 @@ async def get_live_buy_sell_wait_matrix():
     except Exception as _cfe:
         print("Kovalama filtresi hatası:", _cfe)
 
-    # REJİME DUYARLI KOVALAMA KAPISI (4 Ara, Darwin Ar-Ge raporu): 24s>%1.5 / RSI>55 / geç adaylar yalnız kanıtlı rejimlerde
-    # (MEGA_BULL, CHOPPY_WHIPSAW: iki zaman yarısında da kalanlardan kötü) podyumdan çıkar; diğer rejimlerde yalnız işaretlenir.
+    # REJİME DUYARLI KOVALAMA KAPISI v2 (4 Ara, Darwin Ar-Ge + konsey): MEGA_BULL'da RSI>55 / geç (late_override) adaylar podyumdan
+    # çıkar (30 dk rejim kilidi + RSI histerezisi); diğer rejimlerde ve 24s/geniş-geç bileşenlerinde yalnız işaretlenir.
     try:
         from services.engine import regime_chase_gate as _rcg
-        _rcg.apply([m for m in matrix_results if m.get("market") == "CRYPTO" and not m.get("is_reversal")])
+        _rc_n = _rcg.apply([m for m in matrix_results if m.get("market") == "CRYPTO" and not m.get("is_reversal")])
+        if _rc_n and time.time() - globals().get("_RCG_LOG_TS", 0.0) > 300:
+            globals()["_RCG_LOG_TS"] = time.time()
+            print("Rejim kovalama kapısı:", _rcg.stats())
     except Exception as _rcge:
         print("Rejim kovalama kapısı hatası:", _rcge)
 

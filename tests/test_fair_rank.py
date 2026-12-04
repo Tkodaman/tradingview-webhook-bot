@@ -8,6 +8,11 @@ os.environ.setdefault("PASSPHRASE", "test-pass")
 lg = types.ModuleType("core.logger"); lg.logger = logging.getLogger("t"); sys.modules["core.logger"] = lg
 
 from services.engine import fair_rank as FR, rank_bridge as RB, darwin_arena_rotation as R
+# Ortamdan bağımsız: sunucudaki öğrenilmiş parametreler (data/learned_params: accel_scale, cont_slack) eşikleri değiştirip
+# testi kırıyordu (4 Ara deploy geri dönüşü). Test varsayılanlarla koşar; dosya sonunda geri alınır.
+from services.engine import learned_params as _LP  # noqa: E402
+_LP_LOAD = _LP._load
+_LP._load = lambda: {}
 
 PASS = 0
 def ok(name, cond, extra=""):
@@ -167,3 +172,4 @@ for k, v in dict(peak_drawdown_pct=1.5, rsi=72.2, chg_pct=13.7, runway_pct=1.8, 
 assert not FR.is_continuation(**{**_base, "xray_ratio": 1.0, "cmf": 0.0}), "akış kanıtı yok -> DEVAM değil"
 assert FR.accel_reasons(None, 6.0, None, "CRYPTO", scale=FR.cont_limits(0.5)["accel_scale"]) == [] and FR.accel_reasons(None, 9.0, None, "CRYPTO", scale=FR.cont_limits(0.5)["accel_scale"])
 print("TAMAM: DEVAM kontrolleri geçti")
+_LP._load = _LP_LOAD

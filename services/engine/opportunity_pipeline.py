@@ -65,6 +65,8 @@ def checklist(row: Dict[str, Any], min_runway: float = MIN_RUNWAY) -> List[Tuple
         ("geç kalma", not row.get("is_late_fomo"),
          "yükselmiş; geri çekilme bekleniyor" + (f" (gün %{chg:+.1f})" if chg is not None else "")),
         ("kovalama", not row.get("chase_block"), "son 1 saatin en güçlü %20'sinde (kovalama)"),
+        ("rejim kovalama", not row.get("regime_chase_enf"),
+         "rejim kovalama kapısı: " + ", ".join(str(x) for x in (row.get("regime_chase_why") or [])) if row.get("regime_chase_enf") else ""),
         ("yön", not row.get("tape_block"), f"piyasa yönü {row.get('tape') or 'zayıf'}"),
         ("olasılık", not pf.get("veto"),
          (f"olasılık alanı: P(hedef önce) %{pf['p_tp_first'] * 100:.0f} < başabaş %{pf['breakeven'] * 100:.0f} (n={pf.get('n')})"

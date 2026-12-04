@@ -65,6 +65,8 @@ def why_not_podium(row: Dict[str, Any]) -> str:
     if row.get("podium_eligible") and not row.get("is_late_fomo"):
         return "ana podyuma uygun"
     r = []
+    if row.get("regime_chase_enf"):
+        r.append("rejim kovalama kapısı (" + ", ".join(str(x) for x in (row.get("regime_chase_why") or [])) + ")")
     if row.get("is_late_fomo"):
         r.append("router 'yükselmiş / geç kalınmış' sayıyor (yüksekten alınmaz kuralı)")
     if row.get("chase_block"):

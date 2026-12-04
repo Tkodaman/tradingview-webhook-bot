@@ -108,20 +108,20 @@ class AutonomousEngine:
                     last_retrospective_day = current_day
 
                 # ARDIŞIK KAYIP (CONSECUTIVE LOSS) DEVRE KESİCİSİ
-                import os, json
-                consecutive_loss_file = os.path.join("scratch", "consecutive_loss_state.json")
-                if os.path.exists(consecutive_loss_file):
-                    try:
-                        with open(consecutive_loss_file, "r") as f:
-                            loss_state = json.load(f)
-                            if loss_state.get("consecutive_losses", 0) >= 3:
-                                # Eskiden döngü 1 saat UYUTULUYORDU: bu sürede açık pozisyonların stop/iz yönetimi de duruyordu (risk kapısı riski artırıyordu).
-                                logger.warning("🛑 [KILL SWITCH] 3 ardışık kayıp: YENİ girişler 1 saat durdu (açık pozisyon yönetimi sürüyor)")
-                                self.entry_pause_until = time.time() + KILL_PAUSE_S
-                                with open(consecutive_loss_file, "w") as f2:
-                                    json.dump({"consecutive_losses": 0}, f2)
-                    except Exception:
-                        pass
+                # Konsey R3-K2: eskiden scratch/ altındaki, hiç yazılmayan bir dosyayı okuyordu (anahtar ölüydü) ve tetiklenince kesicinin
+                # dosyasını ezerdi. Artık kesici nesnesinin sayacı okunur, dosyaya yazılmaz; aynı seri için bir kez tetiklenir.
+                try:
+                    from services.risk_engine.consecutive_loss_breaker import consecutive_loss_breaker as _clb
+                    _cl = int(getattr(_clb, "consecutive_losses", 0) or 0)
+                    if _cl >= 3 and _cl != getattr(self, "_kill_seen", 0):
+                        self._kill_seen = _cl
+                        # Eskiden döngü 1 saat UYUTULUYORDU: bu sürede açık pozisyonların stop/iz yönetimi de duruyordu.
+                        logger.warning(f"🛑 [KILL SWITCH] {_cl} ardışık kayıp: YENİ girişler 1 saat durdu (açık pozisyon yönetimi sürüyor)")
+                        self.entry_pause_until = time.time() + KILL_PAUSE_S
+                    elif _cl < 3:
+                        self._kill_seen = 0
+                except Exception as _kse:
+                    logger.debug(f"kill switch okunamadı: {_kse}")
 
                 from services.engine.ha_manager import ha_manager
                 if ha_manager.is_leader:

@@ -255,7 +255,8 @@ def podium(items: Iterable[Dict[str, Any]], n: int = 4) -> List[Dict[str, Any]]:
     """Sıralı listeden yalnızca podyum-uygun ilk n kayıt (sıra korunur)."""
     out = []
     for it in items:
-        if podium_eligible(it):
+        # Router kapıları (rejim kovalama, davranış atlası...) bayrağı False yaptıysa podyum sayılmaz
+        if it.get("podium_eligible", True) is not False and podium_eligible(it):
             out.append(it)
             if len(out) >= n:
                 break
