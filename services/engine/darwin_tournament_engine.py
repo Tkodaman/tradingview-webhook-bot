@@ -51,20 +51,17 @@ class DarwinTournamentEngine:
     def _ensure_genetics_initialized(self):
         """Genetik dosyada sıralama çarpanlarının olmasını garanti eder."""
         try:
-            genes = {}
-            if os.path.exists(self.genetics_file):
-                with open(self.genetics_file, "r", encoding="utf-8") as f:
-                    genes = json.load(f)
-            
-            modified = False
-            for k, v in self.default_ranking_genes.items():
-                if k not in genes:
-                    genes[k] = v
-                    modified = True
-            
-            if modified:
-                with open(self.genetics_file, "w", encoding="utf-8") as f:
-                    json.dump(genes, f, indent=2, ensure_ascii=False)
+            from services.engine.json_store import update_json
+
+            def _fill(genes):
+                modified = False
+                for k, v in self.default_ranking_genes.items():
+                    if k not in genes:
+                        genes[k] = v
+                        modified = True
+                return modified
+
+            update_json(self.genetics_file, _fill)
         except Exception as e:
             logger.error(f"❌ [ARENA GENETICS INIT ERROR]: {e}")
 
@@ -460,8 +457,12 @@ class DarwinTournamentEngine:
 
     def _save_json(self, filepath: str, data: Any):
         try:
-            with open(filepath, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            from services.engine.json_store import atomic_write_json, update_json
+            if filepath == self.genetics_file and isinstance(data, dict):
+                # Ortak genetik dosya: başka motorun eklediği anahtarlar silinmesin (birleştir), atomik yaz.
+                update_json(filepath, lambda g: g.update(data))
+            else:
+                atomic_write_json(filepath, data)
         except Exception as e:
             logger.error(f"❌ [SAVE JSON ERROR] {filepath}: {e}")
 

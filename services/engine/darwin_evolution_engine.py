@@ -46,8 +46,8 @@ class DarwinEvolutionEngine:
             with open(CUMULATIVE_FILE, "w", encoding="utf-8") as f:
                 json.dump([], f, indent=2)
         if not os.path.exists(GENETICS_FILE):
-            with open(GENETICS_FILE, "w", encoding="utf-8") as f:
-                json.dump({}, f, indent=2)
+            from services.engine.json_store import atomic_write_json
+            atomic_write_json(GENETICS_FILE, {})
 
     def _load_cumulative_trades(self) -> List[Dict[str, Any]]:
         try:
@@ -201,20 +201,18 @@ class DarwinEvolutionEngine:
             
             # Genetik dosyayı güncelle
             try:
-                genetics = {}
-                if os.path.exists(GENETICS_FILE):
-                    with open(GENETICS_FILE, "r", encoding="utf-8") as f:
-                        genetics = json.load(f) or {}
-                
-                genetics["crash_defense_shield"] = 1.0
-                genetics["whale_needle_avg_distance_pct"] = crash_stats.get("avg_needle_depth_pct", 5.65)
-                genetics["falling_knife_strictness"] = 1.5
-                genetics["wai_confirmation_threshold"] = 65.0
-                genetics["last_crash_learning_timestamp"] = now
-                genetics["last_crash_learning_str"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                
-                with open(GENETICS_FILE, "w", encoding="utf-8") as f:
-                    json.dump(genetics, f, indent=2)
+                from services.engine.json_store import update_json
+                _now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+                def _crash(genetics):
+                    genetics["crash_defense_shield"] = 1.0
+                    genetics["whale_needle_avg_distance_pct"] = crash_stats.get("avg_needle_depth_pct", 5.65)
+                    genetics["falling_knife_strictness"] = 1.5
+                    genetics["wai_confirmation_threshold"] = 65.0
+                    genetics["last_crash_learning_timestamp"] = now
+                    genetics["last_crash_learning_str"] = _now_str
+
+                update_json(GENETICS_FILE, _crash)
             except Exception as ge:
                 logger.error(f"[DARWIN] Genetics kaydetme hatası: {ge}")
                 

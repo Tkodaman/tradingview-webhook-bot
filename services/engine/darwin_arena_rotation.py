@@ -383,12 +383,15 @@ class DarwinArenaRotation:
         return out
 
     def _write_genes(self, genes: Dict[str, float], win_rate: float) -> None:
-        g = _read_json(self.genetics_file, {})
-        g.update({k: round(v, 4) for k, v in genes.items()})
-        g["total_arena_rounds"] = int(g.get("total_arena_rounds", 0) or 0) + 1
-        g["arena_win_rate_pct"] = round(win_rate, 2)
-        g["last_mutation_time"] = time.time()
-        _atomic_write(self.genetics_file, g)
+        from services.engine.json_store import update_json
+
+        def _mut(g):
+            g.update({k: round(v, 4) for k, v in genes.items()})
+            g["total_arena_rounds"] = int(g.get("total_arena_rounds", 0) or 0) + 1
+            g["arena_win_rate_pct"] = round(win_rate, 2)
+            g["last_mutation_time"] = time.time()
+
+        update_json(self.genetics_file, _mut)
 
     # ------------------------------------------------------------------ rejim / konsey
     def _regime(self) -> Dict[str, str]:
