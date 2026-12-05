@@ -1115,10 +1115,15 @@ class ExperienceMemoryEngine:
             radar_labels = ["DOĞRULANMIŞ VERİ YOK"]
             radar_data = [0]
             radar_tooltips = ["Henüz gerçek işlem rejimi kaydı yok"]
+        # Rejim başına ortalama NET getiri (%): 'lider' etiketi yalnız isabete değil, kazandırıp kazandırmadığına da bakar
+        radar_net = []
+        if _la.get("n", 0) >= 3 and _la.get("by_regime"):
+            radar_net = [v.get("avg_net") for v in list(_la["by_regime"].values())[:6]]
 
         # 2. Donut Chart: İndikatör Ağırlıkları
         indicator_usage = defaultdict(int)
-        excluded_keys = {'price', 'timestamp', 'market', 'reason', 'action', 'symbol', 'entry_price', 'pnl_pct', 'is_win', 'exit_reason', 'duration_minutes'}
+        excluded_keys = {'price', 'timestamp', 'market', 'reason', 'action', 'symbol', 'entry_price', 'pnl_pct', 'is_win', 'exit_reason', 'duration_minutes',
+                         'is_shadow', 'source', 'is_paper', 'tier', 'regime', 'market_regime', 'opened_at', 'closed_at'}   # indikatör değil, kayıt üst verisi
         for t in self.trade_history:
             inds = getattr(t, 'indicators_at_entry', {})
             if isinstance(inds, dict):
@@ -1229,7 +1234,7 @@ class ExperienceMemoryEngine:
         return {
             "sample_size": len(self.trade_history),
             "data_quality": "REAL_TRADE_HISTORY_ONLY",
-            "radar": {"labels": radar_labels, "data": radar_data, "tooltips": radar_tooltips},
+            "radar": {"labels": radar_labels, "data": radar_data, "tooltips": radar_tooltips, "net_avg": radar_net},
             "donut": donut_data,
             "scatter": scatter_data,
             "bar": {"labels": bar_labels, "data": bar_values, "tooltips": bar_tooltips},

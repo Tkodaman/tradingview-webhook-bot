@@ -6882,7 +6882,13 @@ document.addEventListener("DOMContentLoaded", function() {
                         const nameEl = document.getElementById('mlTopRegimeName');
                         const valEl = document.getElementById('mlTopRegimeVal');
                         if (nameEl) nameEl.textContent = radarLabels[maxIdx] || 'LİDER';
-                        if (valEl) valEl.textContent = `%${maxVal.toFixed(0)}`;
+                        if (valEl) {
+                            const na = (metrics.radar.net_avg || [])[maxIdx];
+                            valEl.textContent = (na === undefined || na === null) ? `%${maxVal.toFixed(0)}`
+                                : `%${maxVal.toFixed(0)} isabet · net ${Number(na) >= 0 ? '+' : ''}${Number(na).toFixed(2)}%`;
+                            const chip = document.getElementById('mlTopRegimeChip');
+                            if (chip) chip.title = 'En yüksek NET isabet oranlı rejim. Yanındaki net ortalama negatifse isabet var ama kazandırmıyor.';
+                        }
                     }
 
                     const maxRadarVal = Math.max(5, ...radarData.map(v => Number(v) || 0));
