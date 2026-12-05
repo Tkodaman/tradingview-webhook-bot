@@ -437,6 +437,14 @@ async def startup_event():
     except Exception as e:
         logger.error(f"[STARTUP] Haber Nabzı başlatılamadı: {e}")
 
+    # --- BIST TAM LİSTE YARIŞI (tüm BIST hisseleri: teknik + haber + küresel + LLM hakem; yalnız sıralama/simülasyon) ---
+    try:
+        from services.engine.bist_full_race import bist_full_race
+        asyncio.create_task(bist_full_race.run_loop())
+        logger.info("🇹🇷 [STARTUP] BIST tam liste yarışı başlatıldı.")
+    except Exception as e:
+        logger.error(f"[STARTUP] BIST tam liste yarışı başlatılamadı: {e}")
+
     # --- CANLI MATRİS YENİLEYİCİ: otonom motor (ccxt yok) başlamadığı için matris yalnız tarayıcı açıkken hesaplanıyordu; gece rank_bridge
     #     bayatlayıp Darwin arena eski (momentum ödüllü) skora düşüyor, gölge giriş/haber/özellik laboratuvarı duruyordu. 40 sn'de bir hesaplanır
     #     (6 sn önbellekli; tarayıcı da açıksa ek maliyet yok).

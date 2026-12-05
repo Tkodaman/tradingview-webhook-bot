@@ -519,6 +519,15 @@ class AssetUniverseManager:
             # PİYASA KAPALI: Sadece izleme için listeyi sabit tut, boş array gönderme (TradingView tüm borsayı çeker yoksa)
             self.active_bist_targets = self.master_bist_universe[:self.target_bist_count]
             
+        # BIST TAM LİSTE YARIŞI: tüm BIST taramasının ilk adayları canlı listeye eklenir (BIST yalnız simülasyon; gerçek emir yok)
+        if is_bist_open:
+            try:
+                from services.engine.bist_full_race import bist_full_race
+                for t in bist_full_race.top_tickers():
+                    if t not in self.active_bist_targets:
+                        self.active_bist_targets.append(t)
+            except Exception:
+                pass
         if "BIST:XU100" not in self.active_bist_targets: self.active_bist_targets.append("BIST:XU100")
             
         # NASDAQ: 16:30 - 23:00 arası açıktır (Kış saati 17:30)

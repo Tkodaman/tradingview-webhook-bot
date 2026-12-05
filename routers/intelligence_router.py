@@ -51,3 +51,10 @@ async def evaluate_advanced_symbol(symbol: str):
 async def get_seasonal_evaluation():
     """Son sezonluk/dönemsel LLM değerlendirmesini (Evaluation Bubble) döner."""
     return JSONResponse(content=advanced_analytics_engine.get_seasonal_evaluation())
+
+
+@router.get("/bist-race")
+async def get_bist_full_race():
+    """BIST tam liste yarışı: tüm BIST hisselerinin teknik + haber + küresel + LLM puanıyla sıralaması ve ileriye dönük isabet ölçümü."""
+    from services.engine.bist_full_race import bist_full_race
+    return JSONResponse(content=bist_full_race.status())

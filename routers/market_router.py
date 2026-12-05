@@ -194,7 +194,11 @@ def _hysteresis_sort(items, market_name: str):
         # [ADİL YARIŞ R5] (tier, KIRPILMAMIŞ rank_key + histerezis): 95 tavanında eşitlik olmaz.
         # FLASH ÖNCELİĞİ: flash_priority işaretli satırlar önce (kendi aralarında yine tier/skor); ayar kapalıysa bayrak hiç yazılmaz.
         # Veto (olasılık alanı vb.) podium_eligible=False yaptıysa flash önceliği de geçersiz: vetolu satır tepede kalamaz (19 Eki: HBAR/SOXLB/RUNE/SAND vakası)
-        return (1 if (item.get("flash_priority") and item.get("podium_eligible") is not False) else 0,) + tuple(_fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999)))
+        # KAPI SONRASI SIRA (5 Ara): rejim kovalama / olasılık alanı kapıları podium_eligible=False yapar ama tier'ı düşürmez; eskiden
+        # elenen satır yüksek tier'ıyla uygunların ÖNÜNDE kalıyordu (MEGA_BULL'da geri testte 150 kesitin 35'i). Uygunluk tier'dan önce gelir;
+        # bayrağı hiç olmayan satır (eski davranış) uygun sayılır.
+        _elig = item.get("podium_eligible") is not False
+        return (1 if (item.get("flash_priority") and _elig) else 0, 1 if _elig else 0) + tuple(_fair_sort_key(item, prev_ranks.get(item.get("symbol", ""), 999)))
 
     # [R6] Tam eşitlikte sonuç girdi sırasına (dict sırası) bağlı olmasın: sembole göre deterministik ön sıra.
     items = sorted(items, key=lambda _i: str(_i.get("symbol", "")))
