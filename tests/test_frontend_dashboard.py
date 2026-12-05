@@ -14,7 +14,11 @@ HTML = re.sub(r"\{\{[^}]*\}\}", "", HTML)
 try:
     from playwright.sync_api import sync_playwright
 except Exception:
-    print("playwright yok: ön yüz testi ATLANDI"); sys.exit(0)
+    print("playwright yok: ön yüz testi ATLANDI")
+    if "pytest" in sys.modules:
+        import pytest
+        pytest.skip("playwright yok", allow_module_level=True)   # sys.exit pytest toplamayı tümden durduruyordu
+    sys.exit(0)
 
 NOW = time.time()
 def it(sym, tier, conf, **kw):

@@ -33,6 +33,24 @@ def spread_pct(item: Dict[str, Any]) -> float | None:
     return (ask - bid) / ((ask + bid) / 2.0) * 100.0
 
 
+# Son 24 sa ticker taramasındaki makaslar (ölçüm: gerçek maliyet, rapor önerisi C3). Davranışı değiştirmez; yalnız kayda geçer.
+_LAST_SPREAD: Dict[str, float] = {}
+_LAST_SPREAD_TS: float = 0.0
+SPREAD_MAX_AGE_S = 3600.0
+
+
+def spread_of(symbol: str, now: float | None = None) -> float | None:
+    """Sembolün son ölçülen makası (%); yoksa ya da 1 saatten eskiyse None."""
+    import time as _t
+    if not _LAST_SPREAD or ((now or _t.time()) - _LAST_SPREAD_TS) > SPREAD_MAX_AGE_S:
+        return None
+    s = str(symbol or "").upper().replace("BINANCE:", "").replace("/", "").replace("_", "")
+    for k in (s, s + "T" if s.endswith("USD") else None):
+        if k and k in _LAST_SPREAD:
+            return _LAST_SPREAD[k]
+    return None
+
+
 def audit_thin(item: Dict[str, Any]) -> Tuple[bool, str]:
     """İnce katman adayı (24 sa ticker satırı) için denetim: (geçti mi, neden kodu: makas_olculemedi | makas_genis | islem_az | ok)."""
     sp = spread_pct(item)
@@ -55,6 +73,7 @@ def split_pairs(rows: Iterable[Dict[str, Any]], is_junk: Callable[[str], bool]) 
     main: List[Dict[str, Any]] = []
     thin: List[Dict[str, Any]] = []
     rejected: Dict[str, int] = {}
+    spreads: Dict[str, float] = {}
     for item in rows:
         sym = item.get("symbol", "")
         if is_junk(sym):
@@ -64,6 +83,9 @@ def split_pairs(rows: Iterable[Dict[str, Any]], is_junk: Callable[[str], bool]) 
             chg = float(item.get("priceChangePercent", 0) or 0)
         except (TypeError, ValueError):
             continue
+        _sp = spread_pct(item)
+        if _sp is not None and q_vol >= THIN_MIN_QV:
+            spreads[str(sym).upper()] = round(_sp, 4)
         if q_vol >= MAIN_MIN_QV:
             main.append({"symbol": sym, "chg": chg, "vol": q_vol})
         elif q_vol >= THIN_MIN_QV:
@@ -72,6 +94,10 @@ def split_pairs(rows: Iterable[Dict[str, Any]], is_junk: Callable[[str], bool]) 
                 thin.append({"symbol": sym, "chg": chg, "vol": q_vol, "spread": round(spread_pct(item) or 0.0, 3)})
             else:
                 rejected[why] = rejected.get(why, 0) + 1
+    if spreads:
+        global _LAST_SPREAD, _LAST_SPREAD_TS
+        import time as _t
+        _LAST_SPREAD, _LAST_SPREAD_TS = spreads, _t.time()
     return {"main": main, "thin": thin, "thin_rejected": rejected}
 
 

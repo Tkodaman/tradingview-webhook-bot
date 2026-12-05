@@ -180,6 +180,17 @@ def entry_context(tick: Dict[str, Any]) -> Dict[str, Optional[float]]:
             "rsi": _opt(tick.get("rsi_mtf", tick.get("rsi"))), "vol": _opt(tick.get("volume_ratio")), "cmf": _opt(tick.get("cmf"))}
 
 
+def _spread0(symbol: str, group: str) -> Optional[float]:
+    """Giriş anı makas (%) ölçümü: yalnız kayıt (gerçek maliyet raporu), seçim/çıkışı etkilemez."""
+    if group != "CRYPTO":
+        return None
+    try:
+        from services.data_ingestion.liquidity_tier import spread_of
+        return spread_of(symbol)
+    except Exception:
+        return None
+
+
 def feat_of(brow: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Router satırından erken-sinyal kanıt alanları (yoksa hepsi None)."""
     b = brow or {}
@@ -904,6 +915,7 @@ class DarwinArenaRotation:
                     "trail_arm_pct": lv["trail_arm_pct"], "stop_pct": -lv["sl_pct"],
                     "opened_ts": now, "shadow_opened": bool(shadow_ok), "council": self._regime(),
                     "tick_age_s": (round(now - _f(t.get("last_updated_ts")), 1) if t and t.get("last_updated_ts") else None),
+                    "spread0": _spread0(r["symbol"], g),
                 }
                 picks.append(pick)
                 self._start_race(pick, now)

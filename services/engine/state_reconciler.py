@@ -5,6 +5,15 @@ from services.market_feed.live_stream import live_trade_manager
 
 logger = logging.getLogger("bot_logger")
 
+
+def _is_crypto_position(p: dict) -> bool:
+    """Alpaca pozisyon satırı kripto mu (asset_class=crypto; alan yoksa XXX/USD veya XXXUSD biçimi)."""
+    ac = str(p.get("asset_class") or "").lower()
+    if ac:
+        return ac == "crypto"
+    sym = str(p.get("symbol") or "").upper()
+    return "/" in sym or (len(sym) >= 6 and sym.endswith("USD"))
+
 class StateReconciler:
     def __init__(self):
         self.broker = get_broker(settings.active_broker)
@@ -24,7 +33,10 @@ class StateReconciler:
                 logger.warning("[RECONCILER] Alpaca returned None for positions (Network error?). Skipping this cycle.")
                 return
                 
-            broker_symbols = {p.get("symbol") for p in raw_positions if p.get("symbol")}
+            # Yalnız hisse/ETF karşılaştırılır (yerel taraf da yalnız NASDAQ sayıyor). Alpaca'daki kripto KULLANICI EMRİ gereği
+            # izlenmez; eskiden "Broker'da açık ancak lokalde eksik" sayılıp sistemi koruma moduna alıyor ve TÜM webhook
+            # girişlerini 403 ile durduruyordu (BCHUSD/LTCUSD/RENDERUSD vakası, 5 Ara).
+            broker_symbols = {p.get("symbol") for p in raw_positions if p.get("symbol") and not _is_crypto_position(p)}
             
             # Format local symbols to match broker symbols (e.g. LINKUSDT -> LINKUSD)
             local_open_positions = set()
