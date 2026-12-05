@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
 CRASH_REGIMES = {"PANIC_CRASH", "CRASH", "CAPITULATION"}
@@ -33,7 +34,11 @@ STREAK_WINDOW_S = 6 * 3600
 
 
 def _parse_ts(s: Any) -> Optional[float]:
-    s = str(s or "")
+    return _parse_ts_str(str(s or ""))
+
+
+@lru_cache(maxsize=65536)     # aynı zaman damgası metni tekrar tekrar ayrıştırılmasın (strptime pahalı)
+def _parse_ts_str(s: str) -> Optional[float]:
     for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M UTC", "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(s.strip(), fmt).replace(tzinfo=timezone.utc).timestamp()

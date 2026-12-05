@@ -55,6 +55,19 @@ def _open_hour_utc(r: Dict[str, Any]) -> Optional[int]:
     return None if ts is None else int(time.gmtime(ts).tm_hour)
 
 
+def _sym_positions(rows: List[Dict[str, Any]]) -> Dict[Any, List[int]]:
+    """Sembol -> satır konumları (artan). Önceki-işlem taramasını O(n²)'den sembol başına küçültür."""
+    pos: Dict[Any, List[int]] = defaultdict(list)
+    for j, r in enumerate(rows):
+        pos[r.get("symbol")].append(j)
+    return pos
+
+
+def _prior_same(rows: List[Dict[str, Any]], pos: Dict[Any, List[int]], i: int) -> List[Dict[str, Any]]:
+    """i'den önce gelen ve aynı sembole ait işlemler (label_loss yalnız bunları kullanır)."""
+    return [rows[j] for j in pos[rows[i].get("symbol")] if j < i]
+
+
 def label_loss(r: Dict[str, Any], prior: List[Dict[str, Any]]) -> List[str]:
     """Bir zararlı işlem için neden etiketleri (öncelik sırasıyla)."""
     labels: List[str] = []
@@ -104,10 +117,11 @@ def analyze(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     primary, multi = Counter(), Counter()
     loss_amount = defaultdict(float)
+    pos = _sym_positions(rows)
     for i, r in enumerate(rows):
         if nets[i] > 0:
             continue
-        lab = label_loss(r, rows[:i])
+        lab = label_loss(r, _prior_same(rows, pos, i))
         multi.update(lab)
         first = next((x for x in PRIORITY if x in lab), lab[0])
         primary[first] += 1
@@ -157,8 +171,9 @@ def context_lift(rows: List[Dict[str, Any]], nets: List[float]) -> Dict[str, Dic
     lift ~1 -> bağlam zararı artırmıyor (yalnız sık görülüyor); >1.2 anlamlı olabilir (örnek küçükse kanıt değildir)."""
     out: Dict[str, Dict[str, Any]] = {}
     flags: Dict[str, List[bool]] = {k: [] for k in CONTEXT_LABELS}
+    pos = _sym_positions(rows)
     for i, r in enumerate(rows):
-        lab = set(label_loss(r, rows[:i]))
+        lab = set(label_loss(r, _prior_same(rows, pos, i)))
         for k in CONTEXT_LABELS:
             flags[k].append(k in lab)
     for k, fl in flags.items():
